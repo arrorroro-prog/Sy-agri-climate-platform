@@ -58,6 +58,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const navItems = [
     { id: 'map-section', labelAr: 'خريطة المحاصيل', labelEn: 'Crop Map' },
     { id: 'ecosystem-section', labelAr: 'البوابات الزراعية', labelEn: 'Ecosystem' },
+    { id: 'elso-section', labelAr: 'حاسبة ELSO', labelEn: 'ELSO Sizing' },
     { id: 'market-section', labelAr: 'سوق الربط', labelEn: 'Direct Market' },
     { id: 'datahub-section', labelAr: 'مركز البيانات', labelEn: 'Data Hub' },
   ];

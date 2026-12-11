@@ -41,6 +41,7 @@ import { TopHeader } from './components/TopHeader';
 import { ClimateForecastHeader } from './components/ClimateForecastHeader';
 import { SyriaCropMap } from './components/SyriaCropMap';
 import { EcosystemSection } from './components/EcosystemSection';
+import { ElsoSizingEngine } from './components/ElsoSizingEngine';
 import { DirectMarketSection } from './components/DirectMarketSection';
 import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
@@ -458,6 +459,15 @@ function MainPlatform() {
           onRequireSignIn={handleSignIn}
           onOpenChatTopic={(topic, subject, targetUid) =>
             openGuidedChat(topic, subject, targetUid || 'support_admin')
+          }
+        />
+
+        <ElsoSizingEngine
+          lang={lang}
+          selectedGov={selectedGov}
+          onSelectGov={setSelectedGovId}
+          onSendSpecsToChat={(summarySubject) =>
+            openGuidedChat('agronomy', summarySubject, 'support_admin')
           }
         />
 

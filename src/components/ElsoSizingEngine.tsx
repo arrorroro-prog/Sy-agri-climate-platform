@@ -1,0 +1,525 @@
+import React, { useMemo, useState } from 'react';
+import {
+  BatteryCharging,
+  Calculator,
+  Flame,
+  MessageSquare,
+  Snowflake,
+  Sprout,
+  Sun,
+  ThermometerSun,
+  Zap,
+} from 'lucide-react';
+import { GovernorateInfo, Language } from '../types';
+import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
+import {
+  ELSO_APPLICATIONS,
+  ELSO_CLIMATE_2021_2025,
+  ElsoApplicationType,
+  calculateElsoSizing,
+} from '../data/elsoDataset';
+
+interface ElsoSizingEngineProps {
+  lang: Language;
+  selectedGov: GovernorateInfo;
+  onSelectGov: (govId: string) => void;
+  onSendSpecsToChat: (summarySubject: string) => void;
+}
+
+export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
+  lang,
+  selectedGov,
+  onSelectGov,
+  onSendSpecsToChat,
+}) => {
+  const isAr = lang === 'ar';
+  const [application, setApplication] = useState<ElsoApplicationType>('greenhouse_heating');
+  const [loadKw, setLoadKw] = useState<number>(ELSO_APPLICATIONS.greenhouse_heating.defaultLoadKw);
+  const [operatingHours, setOperatingHours] = useState<number>(
+    ELSO_APPLICATIONS.greenhouse_heating.defaultHours
+  );
+
+  const handleApplicationChange = (nextApp: ElsoApplicationType) => {
+    setApplication(nextApp);
+    setLoadKw(ELSO_APPLICATIONS[nextApp].defaultLoadKw);
+    setOperatingHours(ELSO_APPLICATIONS[nextApp].defaultHours);
+  };
+
+  const gov = useMemo(() => getGovernorateById(selectedGov.id), [selectedGov.id]);
+  const climate2125 =
+    ELSO_CLIMATE_2021_2025[gov.id] || ELSO_CLIMATE_2021_2025.damascus;
+
+  const result = useMemo(
+    () =>
+      calculateElsoSizing(
+        gov.id,
+        gov.nameAr,
+        gov.nameEn,
+        gov.lat,
+        application,
+        loadKw,
+        operatingHours
+      ),
+    [gov.id, gov.nameAr, gov.nameEn, gov.lat, application, loadKw, operatingHours]
+  );
+
+  const appIcon = (appId: ElsoApplicationType) => {
+    if (appId === 'greenhouse_heating') return <Flame className="w-4 h-4" />;
+    if (appId === 'cold_storage') return <Snowflake className="w-4 h-4" />;
+    return <Sprout className="w-4 h-4" />;
+  };
+
+  const maxPvBar = Math.max(1, result.actualPvKwp);
+  const maxBatBar = Math.max(1, result.safeBatteryKwh);
+
+  return (
+    <section
+      id="elso-section"
+      className="py-10 lg:py-14 bg-[#FBF9F5] border-t border-[#052E1C]/10"
+    >
+      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
+        {/* Section Heading */}
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-8">
+          <div>
+            <p className="text-xs font-bold text-emerald-700 mb-1">
+              {isAr
+                ? 'الهندسة الشمسية والتخزين المستقل · بيانات سوريا 2021–2025'
+                : 'Off-Grid Solar & Storage Engineering · Syria 2021–2025 Dataset'}
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-[#052E1C] text-balance">
+              {isAr
+                ? 'حاسبة تحجيم أنظمة الطاقة والتخزين المستقلة (ELSO Sizing Engine)'
+                : 'ELSO Off-Grid Solar & Battery Safety Sizing Engine'}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs text-[#052E1C]/70 font-mono-tabular">
+            <span>
+              {isAr ? 'ذروة الشمس:' : 'Peak Sun:'} {climate2125.avgPeakSunHours.toFixed(2)} h/d
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {isAr ? 'أسوأ حالة غائمة:' : 'Worst Cloudy:'}{' '}
+              {climate2125.worstCaseSunHours.toFixed(2)} h/d
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {isAr ? 'أقصى حرارة:' : 'Peak Temp:'} {climate2125.peakSummerTempC}°C
+            </span>
+          </div>
+        </div>
+
+        {/* Main Split: Inputs (Left 5 cols) & Engineering Results + Charts (Right 7 cols) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* INPUT PANEL */}
+          <div className="lg:col-span-5 bg-white border border-[#052E1C]/10 rounded-2xl p-6 space-y-5">
+            <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#052E1C]/10">
+              <div className="flex items-center gap-2 text-sm font-extrabold text-[#052E1C]">
+                <Calculator className="w-4 h-4 text-emerald-700" />
+                <span>{isAr ? 'معطيات الحمل والموقع' : 'Site & Load Parameters'}</span>
+              </div>
+              <span className="text-xs font-mono-tabular text-emerald-800 font-semibold">
+                {result.dailyEnergyKwh} kWh/{isAr ? 'يوم' : 'day'}
+              </span>
+            </div>
+
+            {/* 1. Governorate Selection */}
+            <div>
+              <label
+                htmlFor="elso-gov-select"
+                className="block text-xs font-bold text-[#052E1C] mb-1.5"
+              >
+                {isAr ? 'المحافظة السورية (14 محافظة)' : 'Syrian Governorate (14 Regions)'}
+              </label>
+              <select
+                id="elso-gov-select"
+                value={gov.id}
+                onChange={(e) => onSelectGov(e.target.value)}
+                className="w-full h-11 px-3 rounded-xl border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-bold text-[#052E1C] focus:outline-none focus:border-emerald-600 cursor-pointer"
+              >
+                {SYRIA_GOVERNORATES.map((g) => {
+                  const c = ELSO_CLIMATE_2021_2025[g.id];
+                  return (
+                    <option key={g.id} value={g.id}>
+                      {isAr
+                        ? `${g.nameAr} — سطوع ${c.avgPeakSunHours} kWh/m² · حرارة ذروة ${c.peakSummerTempC}°C`
+                        : `${g.nameEn} — ${c.avgPeakSunHours} kWh/m² · Peak ${c.peakSummerTempC}°C`}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            {/* 2. Agricultural Application Type */}
+            <div>
+              <span className="block text-xs font-bold text-[#052E1C] mb-2">
+                {isAr ? 'نوع التطبيق الزراعي' : 'Agricultural Application'}
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(Object.keys(ELSO_APPLICATIONS) as ElsoApplicationType[]).map((appKey) => {
+                  const profile = ELSO_APPLICATIONS[appKey];
+                  const active = application === appKey;
+                  return (
+                    <button
+                      key={appKey}
+                      type="button"
+                      onClick={() => handleApplicationChange(appKey)}
+                      className={`p-3 rounded-xl border text-start transition-colors cursor-pointer flex flex-col gap-1.5 ${
+                        active
+                          ? 'gloss-emerald text-white border-emerald-600 shadow-sm'
+                          : 'bg-[#FBF9F5] text-[#052E1C] border-[#052E1C]/15 hover:border-emerald-600/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        {appIcon(appKey)}
+                        <span
+                          className={`text-[10px] font-mono-tabular ${
+                            active ? 'text-emerald-100' : 'text-[#052E1C]/55'
+                          }`}
+                        >
+                          {Math.round(profile.nightShare * 100)}% {isAr ? 'ليلي' : 'night'}
+                        </span>
+                      </div>
+                      <span className="text-xs font-bold leading-snug">
+                        {isAr ? profile.labelAr : profile.labelEn}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[11px] text-[#052E1C]/65">
+                {isAr
+                  ? ELSO_APPLICATIONS[application].criticalModeAr
+                  : ELSO_APPLICATIONS[application].criticalModeEn}
+              </p>
+            </div>
+
+            {/* 3. Load kW & Operating Hours */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <div className="p-3.5 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <label
+                    htmlFor="elso-load-kw"
+                    className="text-xs font-bold text-[#052E1C]"
+                  >
+                    {isAr ? 'الحمل الكهربائي (kW)' : 'Electrical Load (kW)'}
+                  </label>
+                  <span className="text-sm font-extrabold text-emerald-700 font-mono-tabular">
+                    {loadKw} kW
+                  </span>
+                </div>
+                <input
+                  id="elso-load-kw"
+                  type="number"
+                  min={0.5}
+                  max={500}
+                  step={0.5}
+                  value={loadKw}
+                  onChange={(e) =>
+                    setLoadKw(Math.max(0.5, Math.min(500, Number(e.target.value) || 0.5)))
+                  }
+                  className="w-full h-9 px-2.5 rounded-lg border border-[#052E1C]/20 bg-white text-sm font-mono-tabular mb-2.5"
+                />
+                <input
+                  type="range"
+                  min={1}
+                  max={100}
+                  step={0.5}
+                  value={Math.min(100, loadKw)}
+                  onChange={(e) => setLoadKw(Number(e.target.value))}
+                  className="w-full accent-emerald-600 cursor-pointer"
+                />
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <label
+                    htmlFor="elso-hours"
+                    className="text-xs font-bold text-[#052E1C]"
+                  >
+                    {isAr ? 'ساعات التشغيل اليومية' : 'Daily Operating Hours'}
+                  </label>
+                  <span className="text-sm font-extrabold text-emerald-700 font-mono-tabular">
+                    {operatingHours} {isAr ? 'ساعة' : 'h'}
+                  </span>
+                </div>
+                <input
+                  id="elso-hours"
+                  type="number"
+                  min={1}
+                  max={24}
+                  step={1}
+                  value={operatingHours}
+                  onChange={(e) =>
+                    setOperatingHours(Math.max(1, Math.min(24, Number(e.target.value) || 1)))
+                  }
+                  className="w-full h-9 px-2.5 rounded-lg border border-[#052E1C]/20 bg-white text-sm font-mono-tabular mb-2.5"
+                />
+                <input
+                  type="range"
+                  min={1}
+                  max={24}
+                  step={1}
+                  value={operatingHours}
+                  onChange={(e) => setOperatingHours(Number(e.target.value))}
+                  className="w-full accent-emerald-600 cursor-pointer"
+                />
+              </div>
+            </div>
+
+            {/* 2021-2025 Regional Climatology Summary Strip */}
+            <div className="pt-3 border-t border-[#052E1C]/10 grid grid-cols-3 gap-3 text-center">
+              <div>
+                <div className="text-[11px] text-[#052E1C]/60">
+                  {isAr ? 'حرارة الخلية' : 'Cell Temp'}
+                </div>
+                <div className="text-sm font-extrabold text-[#052E1C] font-mono-tabular">
+                  {result.cellOperatingTempC}°C
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[#052E1C]/60">
+                  {isAr ? 'زاوية الميل المثلى' : 'Optimal Tilt'}
+                </div>
+                <div className="text-sm font-extrabold text-[#052E1C] font-mono-tabular">
+                  {result.optimalTiltDeg}°
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-[#052E1C]/60">
+                  {isAr ? 'استقلالية الغيوم' : 'Cloudy Autonomy'}
+                </div>
+                <div className="text-sm font-extrabold text-[#052E1C] font-mono-tabular">
+                  {result.autonomyDaysUsed} {isAr ? 'يوم' : 'd'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* OUTPUT CARDS + COMPARATIVE CHART + RECOMMENDATION */}
+          <div className="lg:col-span-7 space-y-5">
+            {/* 4 Clear Numeric Engineering Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              {/* Card 1: Thermal Loss % */}
+              <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-4">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-700 mb-2">
+                  <ThermometerSun className="w-4 h-4 shrink-0" />
+                  <span>{isAr ? 'الفقد والتدهور الحراري' : 'Thermal Derating'}</span>
+                </div>
+                <div className="text-2xl font-extrabold text-[#052E1C] font-mono-tabular">
+                  {result.thermalLossPct}%
+                </div>
+                <p className="text-[11px] text-[#052E1C]/65 mt-1 font-mono-tabular">
+                  {isAr
+                    ? `فقد كلي مع العاكس: ${result.totalDeratingPct}%`
+                    : `Total w/ BOS: ${result.totalDeratingPct}%`}
+                </p>
+              </div>
+
+              {/* Card 2: Required Actual PV Array (kWp) */}
+              <div className="bg-white border border-emerald-600/30 rounded-2xl p-4">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 mb-2">
+                  <Sun className="w-4 h-4 shrink-0" />
+                  <span>{isAr ? 'القدرة الشمسية الفعلية' : 'Actual PV Capacity'}</span>
+                </div>
+                <div className="text-2xl font-extrabold text-[#052E1C] font-mono-tabular">
+                  {result.actualPvKwp}{' '}
+                  <span className="text-xs font-bold text-[#052E1C]/60">kWp</span>
+                </div>
+                <p className="text-[11px] text-emerald-800 font-semibold mt-1 font-mono-tabular">
+                  +{result.thermalCompensationKwp} kWp {isAr ? 'تعويض حراري' : 'thermal comp.'}
+                </p>
+              </div>
+
+              {/* Card 3: Battery Safety Scaling (kWh) */}
+              <div className="deep-forest-surface text-white rounded-2xl p-4">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300 mb-2">
+                  <BatteryCharging className="w-4 h-4 shrink-0" />
+                  <span>{isAr ? 'سعة البطاريات الآمنة' : 'Safe Battery Bank'}</span>
+                </div>
+                <div className="text-2xl font-extrabold text-white font-mono-tabular">
+                  {result.safeBatteryKwh}{' '}
+                  <span className="text-xs font-bold text-emerald-200">kWh</span>
+                </div>
+                <p className="text-[11px] text-emerald-200/85 mt-1 font-mono-tabular">
+                  +{result.safetyDeltaKwh} kWh {isAr ? 'هامش أمان مناخي' : 'weather buffer'}
+                </p>
+              </div>
+
+              {/* Card 4: Inverter & Daily Demand */}
+              <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-4">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#052E1C]/80 mb-2">
+                  <Zap className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>{isAr ? 'قدرة العاكس المطلوبة' : 'Inverter Sizing'}</span>
+                </div>
+                <div className="text-2xl font-extrabold text-[#052E1C] font-mono-tabular">
+                  {result.recommendedInverterKva}{' '}
+                  <span className="text-xs font-bold text-[#052E1C]/60">kVA</span>
+                </div>
+                <p className="text-[11px] text-[#052E1C]/65 mt-1 font-mono-tabular">
+                  {isAr ? 'طاقة يومية:' : 'Daily load:'} {result.dailyEnergyKwh} kWh
+                </p>
+              </div>
+            </div>
+
+            {/* Comparative Chart: Nominal vs ELSO + 2021-2025 Seasonal Profile */}
+            <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-5 grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Left Chart: Nominal Sizing vs ELSO Compensated Sizing */}
+              <div>
+                <h3 className="text-sm font-extrabold text-[#052E1C] mb-1">
+                  {isAr
+                    ? 'مقارنة التحجيم التقليدي مقابل تحجيم ELSO'
+                    : 'Nominal vs. ELSO Safety-Compensated Sizing'}
+                </h3>
+                <p className="text-[11px] text-[#052E1C]/65 mb-4">
+                  {isAr
+                    ? 'الفارق الإضافي يحمي النظام من الهبوط الحراري والأيام الغائمة'
+                    : 'Added capacity prevents thermal output drop and cloudy-day outages'}
+                </p>
+
+                <div className="space-y-4">
+                  {/* PV Comparison */}
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold mb-1.5">
+                      <span>{isAr ? 'قدرة الألواح (kWp)' : 'PV Array (kWp)'}</span>
+                      <span className="font-mono-tabular text-emerald-800">
+                        {result.nominalPvKwp} → {result.actualPvKwp} kWp
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="h-3.5 w-full bg-[#F3EFE6] rounded-md overflow-hidden">
+                        <div
+                          style={{
+                            width: `${Math.round((result.nominalPvKwp / maxPvBar) * 100)}%`,
+                          }}
+                          className="h-full bg-[#052E1C]/45 rounded-md transition-all duration-300"
+                        />
+                      </div>
+                      <div className="h-3.5 w-full bg-[#F3EFE6] rounded-md overflow-hidden">
+                        <div
+                          style={{ width: '100%' }}
+                          className="h-full gloss-emerald rounded-md transition-all duration-300"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Battery Comparison */}
+                  <div>
+                    <div className="flex justify-between text-xs font-semibold mb-1.5">
+                      <span>{isAr ? 'سعة التخزين (kWh)' : 'Battery Storage (kWh)'}</span>
+                      <span className="font-mono-tabular text-emerald-800">
+                        {result.nominalBatteryKwh} → {result.safeBatteryKwh} kWh
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="h-3.5 w-full bg-[#F3EFE6] rounded-md overflow-hidden">
+                        <div
+                          style={{
+                            width: `${Math.round((result.nominalBatteryKwh / maxBatBar) * 100)}%`,
+                          }}
+                          className="h-full bg-[#052E1C]/45 rounded-md transition-all duration-300"
+                        />
+                      </div>
+                      <div className="h-3.5 w-full bg-[#F3EFE6] rounded-md overflow-hidden">
+                        <div
+                          style={{ width: '100%' }}
+                          className="h-full bg-[#052E1C] rounded-md transition-all duration-300"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-4 text-[11px] text-[#052E1C]/70 pt-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#052E1C]/45 inline-block" />
+                      {isAr ? 'تحجيم تقليدي' : 'Standard Nominal'}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600 inline-block" />
+                      {isAr ? 'تحجيم ELSO الآمن' : 'ELSO Safety-Scaled'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Chart: 2021-2025 Seasonal Solar & Thermal Derating */}
+              <div>
+                <h3 className="text-sm font-extrabold text-[#052E1C] mb-1">
+                  {isAr
+                    ? `الأداء الفصلي في ${gov.nameAr} (2021–2025)`
+                    : `Seasonal Profile in ${gov.nameEn} (2021–2025)`}
+                </h3>
+                <p className="text-[11px] text-[#052E1C]/65 mb-4">
+                  {isAr
+                    ? 'الإشعاع الشمسي (kWh/m²) مقابل نسبة الفقد الحراري (%)'
+                    : 'Solar irradiance (kWh/m²) vs. thermal derating loss (%)'}
+                </p>
+
+                <div className="grid grid-cols-4 gap-3 items-end h-36 pt-2">
+                  {result.seasonalBreakdown.map((s) => {
+                    const solarHeight = Math.max(18, Math.round((s.solarKwh / 9.0) * 100));
+                    const lossHeight = Math.max(12, Math.round((s.thermalLossPct / 25) * 100));
+                    return (
+                      <div
+                        key={s.seasonKey}
+                        className="flex flex-col items-center justify-end h-full gap-1.5"
+                      >
+                        <div className="text-[10px] font-mono-tabular text-[#052E1C]/75 whitespace-nowrap">
+                          {s.solarKwh.toFixed(1)} · -{s.thermalLossPct}%
+                        </div>
+                        <div className="w-full flex-1 flex items-end justify-center gap-1.5 px-1">
+                          <div
+                            style={{ height: `${solarHeight}%` }}
+                            title={`${s.solarKwh} kWh/m²`}
+                            className="w-1/2 rounded-t-md gloss-emerald"
+                          />
+                          <div
+                            style={{ height: `${lossHeight}%` }}
+                            title={`-${s.thermalLossPct}%`}
+                            className="w-1/2 rounded-t-md bg-amber-500"
+                          />
+                        </div>
+                        <span className="text-[11px] font-bold text-[#052E1C]">
+                          {isAr ? s.labelAr : s.labelEn}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Operational Recommendation Box */}
+            <div className="bg-white border border-[#052E1C]/15 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="text-xs font-bold text-emerald-700">
+                  {isAr
+                    ? 'التوصية الهندسية والتشغيلية الجاهزة'
+                    : 'Ready-to-Deploy Engineering Recommendation'}
+                </div>
+                <p className="text-xs sm:text-sm text-[#052E1C]/85 leading-relaxed">
+                  {isAr ? result.recommendationAr : result.recommendationEn}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onSendSpecsToChat(
+                    isAr
+                      ? `مراجعة تحجيم ELSO (${gov.nameAr}): ${result.actualPvKwp} kWp ألواح · ${result.safeBatteryKwh} kWh بطاريات`
+                      : `ELSO Sizing Review (${gov.nameEn}): ${result.actualPvKwp} kWp PV · ${result.safeBatteryKwh} kWh Battery`
+                  )
+                }
+                className="px-4 py-2.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>{isAr ? 'مراجعة مع المهندس' : 'Consult Engineer'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
