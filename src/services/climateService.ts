@@ -1,0 +1,155 @@
+import { DailyClimatePoint, GovernorateInfo, PredictiveRecommendation } from '../types';
+
+const AR_DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const EN_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function buildFallbackForecast(gov: GovernorateInfo): DailyClimatePoint[] {
+  const today = new Date();
+  const points: DailyClimatePoint[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(today);
+    d.setDate(today.getDate() + i);
+    const wave = Math.sin((i + gov.lat) * 1.1);
+    const rainSpike = i === 2 || i === 5 ? Math.max(0, Number((gov.baseRainMm * (0.6 + Math.abs(wave) * 0.5)).toFixed(1))) : Number((gov.baseRainMm * 0.15).toFixed(1));
+    const solar = Number(Math.max(2.6, gov.baseSolarKwh - rainSpike * 0.08 + wave * 0.45).toFixed(2));
+    const humidity = Math.min(92, Math.max(24, Math.round(gov.baseHumidity + (rainSpike > 4 ? 12 : wave * 6))));
+    points.push({
+      date: d.toISOString().slice(0, 10),
+      dayLabelAr: i === 0 ? 'اليوم' : AR_DAYS[d.getDay()],
+      dayLabelEn: i === 0 ? 'Today' : EN_DAYS[d.getDay()],
+      solarKwh: solar,
+      rainMm: rainSpike,
+      tempMax: Math.round(18 + (gov.baseSolarKwh - 4.5) * 3.5 + wave * 2),
+      tempMin: Math.round(8 + (gov.baseSolarKwh - 4.5) * 2.1 + wave * 1.5),
+      humidity,
+      windKmh: Math.round(11 + Math.abs(wave) * 10),
+    });
+  }
+  return points;
+}
+
+export async function fetchGovernorateForecast(gov: GovernorateInfo): Promise<{
+  days: DailyClimatePoint[];
+  source: 'live' | 'model';
+}> {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${gov.lat}&longitude=${gov.lng}&daily=shortwave_radiation_sum,precipitation_sum,temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean,wind_speed_10m_max&timezone=Asia%2FDamascus&forecast_days=7`;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const daily = data?.daily;
+    if (!daily?.time?.length) throw new Error('Invalid Open-Meteo response');
+
+    const days: DailyClimatePoint[] = daily.time.map((dateStr: string, idx: number) => {
+      const d = new Date(`${dateStr}T12:00:00`);
+      const mjPerM2 = Number(daily.shortwave_radiation_sum?.[idx] ?? gov.baseSolarKwh * 3.6);
+      // 1 kWh/m2 = 3.6 MJ/m2
+      const solarKwh = Number((mjPerM2 / 3.6).toFixed(2));
+      const rainMm = Number((daily.precipitation_sum?.[idx] ?? 0).toFixed(1));
+      const tempMax = Math.round(daily.temperature_2m_max?.[idx] ?? 22);
+      const tempMin = Math.round(daily.temperature_2m_min?.[idx] ?? 10);
+      const humidity = Math.round(daily.relative_humidity_2m_mean?.[idx] ?? gov.baseHumidity);
+      const windKmh = Math.round(daily.wind_speed_10m_max?.[idx] ?? 14);
+      return {
+        date: dateStr,
+        dayLabelAr: idx === 0 ? 'اليوم' : AR_DAYS[d.getDay()],
+        dayLabelEn: idx === 0 ? 'Today' : EN_DAYS[d.getDay()],
+        solarKwh,
+        rainMm,
+        tempMax,
+        tempMin,
+        humidity,
+        windKmh,
+      };
+    });
+
+    return { days, source: 'live' };
+  } catch {
+    return { days: buildFallbackForecast(gov), source: 'model' };
+  }
+}
+
+export function buildPredictiveRecommendation(
+  today: DailyClimatePoint,
+  tomorrow: DailyClimatePoint | undefined,
+  gov: GovernorateInfo
+): PredictiveRecommendation {
+  const solar = today.solarKwh;
+  const rain48h = today.rainMm + (tomorrow?.rainMm ?? 0);
+  const humidity = today.humidity;
+
+  // Solar Pumping Window
+  const solarEfficiencyPct = Math.min(98, Math.max(42, Math.round((solar / 7.2) * 100)));
+  const solarWindowAr =
+    solar >= 5.5
+      ? 'تشغيل مثالي للمضخات الشمسية: 09:00 صباحاً – 03:30 عصراً'
+      : solar >= 4.0
+        ? 'تشغيل متوسط الذروة الشمسية: 10:30 صباحاً – 02:30 ظهراً'
+        : 'سطوع منخفض: الاعتماد على الخزانات الاحتياطية وتقليص الضخ 40%';
+  const solarWindowEn =
+    solar >= 5.5
+      ? 'Optimal Solar Pumping Window: 09:00 AM – 03:30 PM'
+      : solar >= 4.0
+        ? 'Moderate Solar Peak Window: 10:30 AM – 02:30 PM'
+        : 'Low Irradiance: Rely on buffer tanks & reduce pump draw by 40%';
+
+  // Irrigation Decision
+  let irrigationDurationMins = 45;
+  let waterSavingPct = 18;
+  let irrigationActionAr = '';
+  let irrigationActionEn = '';
+
+  if (rain48h >= 12) {
+    irrigationDurationMins = 0;
+    waterSavingPct = 90;
+    irrigationActionAr = `تأجيل الري التكميلي خلال 48 ساعة في ${gov.nameAr} نظراً لتوقع هطول مطري (${rain48h.toFixed(1)} مم).`;
+    irrigationActionEn = `Pause supplemental irrigation for 48h in ${gov.nameEn} due to forecasted rainfall (${rain48h.toFixed(1)} mm).`;
+  } else if (rain48h >= 4) {
+    irrigationDurationMins = 25;
+    waterSavingPct = 45;
+    irrigationActionAr = `تخفيض دورة الري بالتنقيط إلى 25 دقيقة صباحاً للاستفادة من الرطوبة المطرية المتوقعة.`;
+    irrigationActionEn = `Reduce drip cycle to 25 mins early morning to leverage incoming rainfall moisture.`;
+  } else if (today.tempMax >= 30 || solar >= 6.2) {
+    irrigationDurationMins = 60;
+    waterSavingPct = 24;
+    irrigationActionAr = `تشغيل الري بالتنقيط صباحاً قبل 08:00 أو بعد 05:30 مساءً لتفادي التبخر الحراري العالي.`;
+    irrigationActionEn = `Run precision drip before 08:00 AM or after 05:30 PM to prevent thermal evaporation loss.`;
+  } else {
+    irrigationDurationMins = 40;
+    waterSavingPct = 30;
+    irrigationActionAr = `دورة ري متوازنة (40 دقيقة) متزامنة مع ذروة الشحن الشمسي لخزانات المزرعة.`;
+    irrigationActionEn = `Balanced 40-min drip irrigation synchronized with mid-day solar reservoir charging.`;
+  }
+
+  // Humidity & Preventive Agronomy Alert
+  let humidityAlertLevel: 'normal' | 'caution' | 'high' = 'normal';
+  let humidityAdviceAr = `الرطوبة النسبية (${humidity}%) ضمن النطاق الآمن؛ استمر بالمراقبة الدورية.`;
+  let humidityAdviceEn = `Relative humidity (${humidity}%) is nominal; continue standard canopy inspection.`;
+
+  if (humidity >= 75) {
+    humidityAlertLevel = 'high';
+    humidityAdviceAr = `تنبيه وقائي: رطوبة مرتفعة (${humidity}%) ترفع خطر البياض الزغبي وتبقع الأوراق. راجع الصيدلية الزراعية للرش الوقائي.`;
+    humidityAdviceEn = `Preventive Alert: High humidity (${humidity}%) elevates downy mildew & leaf-spot risk. Consult Agricultural Pharmacy.`;
+  } else if (humidity >= 64) {
+    humidityAlertLevel = 'caution';
+    humidityAdviceAr = `تنبيه معتدل: رطوبة (${humidity}%)؛ يُنصح بتحسين التهوية وتفادي الري الليلي في البيوت المحمية.`;
+    humidityAdviceEn = `Moderate Caution: Humidity at ${humidity}%; improve ventilation and avoid late-night greenhouse irrigation.`;
+  }
+
+  return {
+    solarWindowAr,
+    solarWindowEn,
+    solarEfficiencyPct,
+    irrigationActionAr,
+    irrigationActionEn,
+    irrigationDurationMins,
+    waterSavingPct,
+    humidityAlertLevel,
+    humidityAdviceAr,
+    humidityAdviceEn,
+  };
+}

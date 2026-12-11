@@ -1,0 +1,37 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-ivory: #FBF9F5;
+    --bg-ivory-muted: #F3EFE6;
+    --forest-deep: #052E1C;
+    --forest-mid: #0B3B24;
+    --emerald-gloss: #10B981;
+    --emerald-deep: #059669;
+  }
+
+  html[dir="rtl"] body {
+    font-family: 'Cairo', 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+
+  html[dir="ltr"] body {
+    font-family: 'Plus Jakarta Sans', 'Cairo', system-ui, sans-serif;
+  }
+}
+
+.font-mono-tabular {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.gloss-emerald {
+  background: linear-gradient(135deg, #10B981 0%, #059669 55%, #047857 100%);
+}
+
+.deep-forest-surface {
+  background: linear-gradient(160deg, #052E1C 0%, #0B3B24 65%, #063521 100%);
+}

@@ -1,0 +1,305 @@
+import React, { useState } from 'react';
+import { User } from 'firebase/auth';
+import {
+  Bell,
+  MessageSquare,
+  Sprout,
+  Globe,
+  Volume2,
+  VolumeX,
+  ShieldCheck,
+  LogOut,
+  CheckCheck,
+  Menu,
+  X,
+} from 'lucide-react';
+import { Language, NotificationRecord } from '../types';
+import { getGovernorateById } from '../data/syriaData';
+
+interface TopHeaderProps {
+  lang: Language;
+  onToggleLang: () => void;
+  user: User | null;
+  isSuperAdmin: boolean;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onNavigateSection: (sectionId: string) => void;
+  notifications: NotificationRecord[];
+  unreadCount: number;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
+  onMarkAllRead: () => void;
+  onTestSound: () => void;
+  onOpenChat: () => void;
+  onOpenFarmerPortal: () => void;
+}
+
+export const TopHeader: React.FC<TopHeaderProps> = ({
+  lang,
+  onToggleLang,
+  user,
+  isSuperAdmin,
+  onSignIn,
+  onSignOut,
+  onNavigateSection,
+  notifications,
+  unreadCount,
+  soundEnabled,
+  onToggleSound,
+  onMarkAllRead,
+  onTestSound,
+  onOpenChat,
+  onOpenFarmerPortal,
+}) => {
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const isAr = lang === 'ar';
+
+  const navItems = [
+    { id: 'map-section', labelAr: 'خريطة المحاصيل', labelEn: 'Crop Map' },
+    { id: 'ecosystem-section', labelAr: 'البوابات الزراعية', labelEn: 'Ecosystem' },
+    { id: 'market-section', labelAr: 'سوق الربط', labelEn: 'Direct Market' },
+    { id: 'datahub-section', labelAr: 'مركز البيانات', labelEn: 'Data Hub' },
+  ];
+
+  const severityLabel = (sev: NotificationRecord['severity']) => {
+    if (sev === 'alert') return isAr ? 'تحذير مناخي' : 'Alert';
+    if (sev === 'warning') return isAr ? 'تنبيه وقائي' : 'Warning';
+    if (sev === 'success') return isAr ? 'اعتماد' : 'Approved';
+    return isAr ? 'تحديث' : 'Update';
+  };
+
+  return (
+    <header className="sticky top-0 z-40 bg-[#FBF9F5]/95 backdrop-blur-md border-b border-[#052E1C]/10">
+      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        {/* Zone 1: Brand Wordmark */}
+        <button
+          type="button"
+          onClick={() => onNavigateSection('top')}
+          className="text-start font-extrabold text-base sm:text-lg tracking-tight text-[#052E1C] whitespace-nowrap shrink-0 cursor-pointer hover:text-emerald-700 transition-colors"
+        >
+          {isAr ? 'الزراعة الذكية · سوريا' : 'Syria Smart AgriClimate'}
+        </button>
+
+        {/* Zone 2: Concise Navigation Links */}
+        <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-[#052E1C]/80">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onNavigateSection(item.id)}
+              className="hover:text-emerald-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer py-1 border-b-2 border-transparent hover:border-emerald-600"
+            >
+              {isAr ? item.labelAr : item.labelEn}
+            </button>
+          ))}
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => onNavigateSection('super-admin-section')}
+              className="flex items-center gap-1.5 text-emerald-800 font-semibold hover:text-emerald-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer py-1 border-b-2 border-emerald-600"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>{isAr ? 'الإدارة العليا' : 'Super Admin'}</span>
+            </button>
+          )}
+        </nav>
+
+        {/* Zone 3: Real-time Tools & Primary Action */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {/* Language Switcher */}
+          <button
+            type="button"
+            onClick={onToggleLang}
+            aria-label={isAr ? 'Switch to English' : 'التبديل للعربية'}
+            className="h-10 px-3 rounded-lg border border-[#052E1C]/15 bg-white text-[#052E1C] hover:border-emerald-600 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            <Globe className="w-3.5 h-3.5 text-emerald-700" />
+            <span>{isAr ? 'EN' : 'عربي'}</span>
+          </button>
+
+          {/* Real-Time Notification Bell with Counter & Sound */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setNotifOpen((prev) => !prev);
+                if (!notifOpen && unreadCount > 0) {
+                  onMarkAllRead();
+                }
+              }}
+              aria-label={isAr ? 'الإشعارات الفورية' : 'Real-time notifications'}
+              className="relative h-10 w-10 rounded-lg border border-[#052E1C]/15 bg-white text-[#052E1C] hover:border-emerald-600 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <Bell className="w-4 h-4 text-[#052E1C]" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1.5 -end-1.5 min-w-[20px] h-5 px-1 rounded-md gloss-emerald text-white text-[11px] font-bold font-mono-tabular flex items-center justify-center shadow-sm">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div className="absolute end-0 mt-2 w-80 sm:w-96 bg-white border border-[#052E1C]/15 rounded-xl shadow-xl overflow-hidden z-50">
+                <div className="px-4 py-3 bg-[#052E1C] text-white flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold">
+                    {isAr ? 'مركز التنبيهات الفورية' : 'Real-Time Alerts'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onTestSound}
+                      className="text-xs px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-white cursor-pointer whitespace-nowrap"
+                    >
+                      {isAr ? 'اختبار الصوت' : 'Test Tone'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onToggleSound}
+                      aria-label={soundEnabled ? 'Mute alerts' : 'Unmute alerts'}
+                      className="p-1.5 rounded bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                    >
+                      {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onMarkAllRead}
+                      aria-label={isAr ? 'تحديد كمقروء' : 'Mark all read'}
+                      className="p-1.5 rounded bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-80 overflow-y-auto divide-y divide-[#052E1C]/10">
+                  {notifications.length === 0 ? (
+                    <div className="p-6 text-center text-sm text-[#052E1C]/60">
+                      {isAr
+                        ? 'لا توجد تنبيهات جديدة حالياً. ستصلك إشعارات الطقس والاعتماد هنا فوراً.'
+                        : 'No alerts yet. Live climate & approval notifications appear here.'}
+                    </div>
+                  ) : (
+                    notifications.map((n) => {
+                      const gov = getGovernorateById(n.governorateId);
+                      return (
+                        <div key={n.id} className="p-3.5 hover:bg-[#FBF9F5] transition-colors">
+                          <div className="flex items-center justify-between gap-2 text-xs text-emerald-800 font-semibold mb-1">
+                            <span>{severityLabel(n.severity)}</span>
+                            <span className="text-[#052E1C]/60">
+                              {n.governorateId === 'all'
+                                ? isAr
+                                  ? 'كافة المحافظات'
+                                  : 'All Governorates'
+                                : isAr
+                                  ? gov.nameAr
+                                  : gov.nameEn}
+                            </span>
+                          </div>
+                          <p className="text-sm font-bold text-[#052E1C]">
+                            {isAr ? n.titleAr : n.titleEn}
+                          </p>
+                          <p className="text-xs text-[#052E1C]/75 mt-1 leading-relaxed">
+                            {isAr ? n.bodyAr : n.bodyEn}
+                          </p>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Internal Guided Chat Icon */}
+          <button
+            type="button"
+            onClick={onOpenChat}
+            aria-label={isAr ? 'الشات الداخلي والاستشارات' : 'Internal Guided Chat'}
+            className="h-10 px-3 rounded-lg border border-[#052E1C]/15 bg-white text-[#052E1C] hover:border-emerald-600 flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          >
+            <MessageSquare className="w-4 h-4 text-emerald-700" />
+            <span className="hidden sm:inline text-xs font-semibold">
+              {isAr ? 'الاستشارات' : 'Chat'}
+            </span>
+          </button>
+
+          {/* Primary CTA: Farmer Portal / Sign In */}
+          {user ? (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenFarmerPortal}
+                className="h-10 px-3.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 hover:opacity-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+              >
+                <Sprout className="w-4 h-4" />
+                <span className="max-w-[130px] truncate">
+                  {user.displayName || (isAr ? 'بوابتي' : 'My Portal')}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onSignOut}
+                title={isAr ? 'تسجيل الخروج' : 'Sign Out'}
+                aria-label={isAr ? 'تسجيل الخروج' : 'Sign Out'}
+                className="h-10 w-10 rounded-lg border border-[#052E1C]/15 bg-white text-[#052E1C]/80 hover:text-red-700 hover:border-red-300 flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onSignIn}
+              className="h-10 px-3.5 sm:px-4 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 hover:opacity-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+            >
+              <Sprout className="w-4 h-4" />
+              <span>{isAr ? 'بوابة المزارع / دخول' : 'Farmer Portal / Sign In'}</span>
+            </button>
+          )}
+
+          {/* Mobile Nav Toggle */}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            aria-label="Menu"
+            className="lg:hidden h-10 w-10 rounded-lg border border-[#052E1C]/15 bg-white flex items-center justify-center text-[#052E1C] cursor-pointer"
+          >
+            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="lg:hidden border-t border-[#052E1C]/10 bg-[#FBF9F5] px-4 py-3 flex flex-col gap-2">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                onNavigateSection(item.id);
+                setMobileMenuOpen(false);
+              }}
+              className="text-start py-2 px-3 rounded-lg text-sm font-semibold text-[#052E1C] hover:bg-emerald-50 cursor-pointer"
+            >
+              {isAr ? item.labelAr : item.labelEn}
+            </button>
+          ))}
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                onNavigateSection('super-admin-section');
+                setMobileMenuOpen(false);
+              }}
+              className="text-start py-2 px-3 rounded-lg text-sm font-bold text-emerald-800 bg-emerald-50 cursor-pointer flex items-center gap-2"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>{isAr ? 'لوحة الإدارة العليا' : 'Super Admin Console'}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </header>
+  );
+};

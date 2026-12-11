@@ -1,0 +1,180 @@
+export type Language = 'ar' | 'en';
+
+export type CropType = 'citrus' | 'olives' | 'wheat' | 'cotton' | 'vegetables';
+export type SeasonType = 'spring' | 'summer' | 'autumn' | 'winter' | 'all';
+export type IrrigationSystem = 'drip' | 'sprinkler' | 'surface' | 'solar_pump' | 'advisory';
+export type EntityType = 'farmer' | 'pharmacy';
+export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface GovernorateInfo {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  regionAr: string;
+  regionEn: string;
+  lat: number;
+  lng: number;
+  svgPath: string;
+  labelX: number;
+  labelY: number;
+  crops: CropType[];
+  seasonalPeak: Record<SeasonType, CropType[]>;
+  baseSolarKwh: number;
+  baseRainMm: number;
+  baseHumidity: number;
+  soilNoteAr: string;
+  soilNoteEn: string;
+}
+
+export interface DailyClimatePoint {
+  date: string;
+  dayLabelAr: string;
+  dayLabelEn: string;
+  solarKwh: number; // kWh/m2
+  rainMm: number; // mm
+  tempMax: number;
+  tempMin: number;
+  humidity: number; // %
+  windKmh: number;
+}
+
+export interface PredictiveRecommendation {
+  solarWindowAr: string;
+  solarWindowEn: string;
+  solarEfficiencyPct: number;
+  irrigationActionAr: string;
+  irrigationActionEn: string;
+  irrigationDurationMins: number;
+  waterSavingPct: number;
+  humidityAlertLevel: 'normal' | 'caution' | 'high';
+  humidityAdviceAr: string;
+  humidityAdviceEn: string;
+}
+
+export interface RegistrationRecord {
+  id: string;
+  ownerUid: string;
+  ownerEmail: string;
+  entityType: EntityType;
+  fullName: string;
+  phone: string;
+  governorateId: string;
+  localityAddress: string;
+  cropOrSpecialty: string;
+  season: SeasonType;
+  areaDunams: number;
+  irrigationSystem: IrrigationSystem;
+  lat: number;
+  lng: number;
+  status: RegistrationStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface MapMarkerRecord {
+  id: string;
+  registrationId: string;
+  ownerUid: string;
+  entityType: EntityType;
+  displayName: string;
+  governorateId: string;
+  localityAddress: string;
+  crop: string;
+  season: SeasonType;
+  irrigationSystem: string;
+  areaDunams: number;
+  lat: number;
+  lng: number;
+  isActive: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ApprovedRoleRecord {
+  uid: string;
+  role: EntityType;
+  displayName: string;
+  governorateId: string;
+}
+
+export interface AdvisoryRecord {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  governorateId: string;
+  category: 'preventive' | 'supply';
+  crop: string;
+  titleAr: string;
+  titleEn: string;
+  bodyAr: string;
+  bodyEn: string;
+  humidityThreshold: number;
+  supplyPrice: string;
+  isPublished: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface MarketListingRecord {
+  id: string;
+  ownerUid: string;
+  sellerName: string;
+  listingType: 'supply_harvest' | 'factory_demand';
+  crop: string;
+  quantityTons: number;
+  pricePerTon: string;
+  governorateId: string;
+  harvestWindow: string;
+  notesAr: string;
+  notesEn: string;
+  isApproved: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ChatThreadRecord {
+  id: string;
+  creatorUid: string;
+  targetOwnerUid: string;
+  visitorName: string;
+  visitorPhone: string;
+  topic: 'agronomy' | 'market' | 'support';
+  subject: string;
+  lastMessage: string;
+  status: 'open' | 'resolved';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: 'visitor' | 'farmer' | 'pharmacy' | 'admin';
+  text: string;
+  createdAt?: unknown;
+}
+
+export interface NotificationRecord {
+  id: string;
+  recipientUid: string;
+  isBroadcast: boolean;
+  severity: 'info' | 'warning' | 'alert' | 'success';
+  governorateId: string;
+  titleAr: string;
+  titleEn: string;
+  bodyAr: string;
+  bodyEn: string;
+  createdAt?: unknown;
+}
+
+export interface DataHubConfigRecord {
+  isPublic: boolean;
+  tableauUrl: string;
+  lookerStudioUrl: string;
+  googleSheetsCsvUrl: string;
+  colabNotebookUrl: string;
+  notesAr: string;
+  notesEn: string;
+  updatedAt?: unknown;
+}

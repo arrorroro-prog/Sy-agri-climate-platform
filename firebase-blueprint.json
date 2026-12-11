@@ -1,0 +1,301 @@
+{
+  "entities": {
+    "Registration": {
+      "title": "Registration",
+      "description": "Private farmer or agricultural pharmacy registration awaiting or granted Super Admin approval.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerEmail": { "type": "string", "maxLength": 160 },
+        "entityType": { "type": "string", "enum": ["farmer", "pharmacy"] },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "governorateId": { "type": "string", "maxLength": 40 },
+        "localityAddress": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "cropOrSpecialty": { "type": "string", "maxLength": 80 },
+        "season": { "type": "string", "enum": ["spring", "summer", "autumn", "winter", "all"] },
+        "areaDunams": { "type": "number" },
+        "irrigationSystem": { "type": "string", "enum": ["drip", "sprinkler", "surface", "solar_pump", "advisory"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "ownerEmail",
+        "entityType",
+        "fullName",
+        "phone",
+        "governorateId",
+        "localityAddress",
+        "cropOrSpecialty",
+        "season",
+        "areaDunams",
+        "irrigationSystem",
+        "lat",
+        "lng",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MapMarker": {
+      "title": "MapMarker",
+      "description": "Public approved geographic pin for farmers and agricultural pharmacies on the Syria interactive map (no private PII).",
+      "type": "object",
+      "properties": {
+        "registrationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityType": { "type": "string", "enum": ["farmer", "pharmacy"] },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "governorateId": { "type": "string", "maxLength": 40 },
+        "localityAddress": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "crop": { "type": "string", "maxLength": 80 },
+        "season": { "type": "string", "enum": ["spring", "summer", "autumn", "winter", "all"] },
+        "irrigationSystem": { "type": "string", "maxLength": 40 },
+        "areaDunams": { "type": "number" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "registrationId",
+        "ownerUid",
+        "entityType",
+        "displayName",
+        "governorateId",
+        "localityAddress",
+        "crop",
+        "season",
+        "irrigationSystem",
+        "areaDunams",
+        "lat",
+        "lng",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ApprovedRole": {
+      "title": "ApprovedRole",
+      "description": "Super Admin granted role record allowing verified farmers/pharmacies to publish ecosystem entries.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["farmer", "pharmacy"] },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "governorateId": { "type": "string", "maxLength": 40 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "displayName", "governorateId", "grantedAt"]
+    },
+    "Advisory": {
+      "title": "Advisory",
+      "description": "Preventive agricultural advisories linked to humidity/weather and agricultural supplies.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "governorateId": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "enum": ["preventive", "supply"] },
+        "crop": { "type": "string", "maxLength": 60 },
+        "titleAr": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "titleEn": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "bodyAr": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "bodyEn": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "humidityThreshold": { "type": "number" },
+        "supplyPrice": { "type": "string", "maxLength": 60 },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorUid",
+        "authorName",
+        "governorateId",
+        "category",
+        "crop",
+        "titleAr",
+        "titleEn",
+        "bodyAr",
+        "bodyEn",
+        "humidityThreshold",
+        "supplyPrice",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MarketListing": {
+      "title": "MarketListing",
+      "description": "Direct farm-to-merchant and farm-to-factory trade listing.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "listingType": { "type": "string", "enum": ["supply_harvest", "factory_demand"] },
+        "crop": { "type": "string", "maxLength": 60 },
+        "quantityTons": { "type": "number" },
+        "pricePerTon": { "type": "string", "maxLength": 60 },
+        "governorateId": { "type": "string", "maxLength": 40 },
+        "harvestWindow": { "type": "string", "maxLength": 80 },
+        "notesAr": { "type": "string", "maxLength": 400 },
+        "notesEn": { "type": "string", "maxLength": 400 },
+        "isApproved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "sellerName",
+        "listingType",
+        "crop",
+        "quantityTons",
+        "pricePerTon",
+        "governorateId",
+        "harvestWindow",
+        "notesAr",
+        "notesEn",
+        "isApproved",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Guided internal chat thread requiring visitor name and phone number before messaging.",
+      "type": "object",
+      "properties": {
+        "creatorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetOwnerUid": { "type": "string", "maxLength": 128 },
+        "visitorName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "visitorPhone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "topic": { "type": "string", "enum": ["agronomy", "market", "support"] },
+        "subject": { "type": "string", "maxLength": 160 },
+        "lastMessage": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "creatorUid",
+        "targetOwnerUid",
+        "visitorName",
+        "visitorPhone",
+        "topic",
+        "subject",
+        "lastMessage",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message inside a guided internal chat thread.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderRole": { "type": "string", "enum": ["visitor", "farmer", "pharmacy", "admin"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "senderRole", "text", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Real-time agricultural, climate, or approval alert broadcast.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "isBroadcast": { "type": "boolean" },
+        "severity": { "type": "string", "enum": ["info", "warning", "alert", "success"] },
+        "governorateId": { "type": "string", "maxLength": 40 },
+        "titleAr": { "type": "string", "maxLength": 160 },
+        "titleEn": { "type": "string", "maxLength": 160 },
+        "bodyAr": { "type": "string", "maxLength": 500 },
+        "bodyEn": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "recipientUid",
+        "isBroadcast",
+        "severity",
+        "governorateId",
+        "titleAr",
+        "titleEn",
+        "bodyAr",
+        "bodyEn",
+        "createdAt"
+      ]
+    },
+    "DataHubConfig": {
+      "title": "DataHubConfig",
+      "description": "Public Data Hub embed URLs (Tableau, Looker Studio) and Google Sheets/Colab sync endpoints.",
+      "type": "object",
+      "properties": {
+        "isPublic": { "type": "boolean" },
+        "tableauUrl": { "type": "string", "maxLength": 500 },
+        "lookerStudioUrl": { "type": "string", "maxLength": 500 },
+        "googleSheetsCsvUrl": { "type": "string", "maxLength": 500 },
+        "colabNotebookUrl": { "type": "string", "maxLength": 500 },
+        "notesAr": { "type": "string", "maxLength": 500 },
+        "notesEn": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "isPublic",
+        "tableauUrl",
+        "lookerStudioUrl",
+        "googleSheetsCsvUrl",
+        "colabNotebookUrl",
+        "notesAr",
+        "notesEn",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/registrations/{regId}": {
+      "schema": { "$ref": "#/entities/Registration" },
+      "description": "Private farmer and agricultural pharmacy applications (PII isolated to owner & Super Admin)."
+    },
+    "/mapMarkers/{markerId}": {
+      "schema": { "$ref": "#/entities/MapMarker" },
+      "description": "Approved public geographic markers for the 14-governorate Syria map."
+    },
+    "/approvedRoles/{uid}": {
+      "schema": { "$ref": "#/entities/ApprovedRole" },
+      "description": "Super Admin managed approved farmer/pharmacy role grants."
+    },
+    "/advisories/{advisoryId}": {
+      "schema": { "$ref": "#/entities/Advisory" },
+      "description": "Weather-linked preventive advisories and agricultural pharmacy supplies."
+    },
+    "/marketListings/{listingId}": {
+      "schema": { "$ref": "#/entities/MarketListing" },
+      "description": "Direct farm-to-merchant and factory procurement listings."
+    },
+    "/chatThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Guided internal chat threads requiring name and phone."
+    },
+    "/chatThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a guided chat thread."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Real-time climate and platform alerts."
+    },
+    "/appSettings/{docId}": {
+      "schema": { "$ref": "#/entities/DataHubConfig" },
+      "description": "Data Hub integration URLs managed by Super Admin."
+    }
+  }
+}

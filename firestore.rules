@@ -1,0 +1,478 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isVerified()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == 'a.r.r.orroro@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isApprovedPharmacy(uid) {
+      return exists(/databases/$(database)/documents/approvedRoles/$(uid))
+        && get(/databases/$(database)/documents/approvedRoles/$(uid)).data.role == 'pharmacy';
+    }
+
+    function isApprovedFarmer(uid) {
+      return exists(/databases/$(database)/documents/approvedRoles/$(uid))
+        && get(/databases/$(database)/documents/approvedRoles/$(uid)).data.role == 'farmer';
+    }
+
+    // --- Validation Blueprints ---
+    function isValidRegistration(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'ownerEmail', 'entityType', 'fullName', 'phone',
+          'governorateId', 'localityAddress', 'cropOrSpecialty', 'season',
+          'areaDunams', 'irrigationSystem', 'lat', 'lng', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'ownerEmail', 'entityType', 'fullName', 'phone',
+          'governorateId', 'localityAddress', 'cropOrSpecialty', 'season',
+          'areaDunams', 'irrigationSystem', 'lat', 'lng', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
+        && data.entityType in ['farmer', 'pharmacy']
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
+        && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
+        && data.localityAddress is string && data.localityAddress.size() >= 2 && data.localityAddress.size() <= 200
+        && data.cropOrSpecialty is string && data.cropOrSpecialty.size() >= 2 && data.cropOrSpecialty.size() <= 80
+        && data.season in ['spring', 'summer', 'autumn', 'winter', 'all']
+        && (data.areaDunams is int || data.areaDunams is float) && data.areaDunams >= 0 && data.areaDunams <= 100000
+        && data.irrigationSystem in ['drip', 'sprinkler', 'surface', 'solar_pump', 'advisory']
+        && (data.lat is int || data.lat is float) && data.lat >= 32.0 && data.lat <= 37.6
+        && (data.lng is int || data.lng is float) && data.lng >= 35.5 && data.lng <= 42.6
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMapMarker(data) {
+      return data.keys().hasAll([
+          'registrationId', 'ownerUid', 'entityType', 'displayName', 'governorateId',
+          'localityAddress', 'crop', 'season', 'irrigationSystem', 'areaDunams',
+          'lat', 'lng', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'registrationId', 'ownerUid', 'entityType', 'displayName', 'governorateId',
+          'localityAddress', 'crop', 'season', 'irrigationSystem', 'areaDunams',
+          'lat', 'lng', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.registrationId)
+        && isValidId(data.ownerUid)
+        && data.entityType in ['farmer', 'pharmacy']
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
+        && data.localityAddress is string && data.localityAddress.size() >= 2 && data.localityAddress.size() <= 200
+        && data.crop is string && data.crop.size() >= 2 && data.crop.size() <= 80
+        && data.season in ['spring', 'summer', 'autumn', 'winter', 'all']
+        && data.irrigationSystem is string && data.irrigationSystem.size() >= 2 && data.irrigationSystem.size() <= 40
+        && (data.areaDunams is int || data.areaDunams is float) && data.areaDunams >= 0 && data.areaDunams <= 100000
+        && (data.lat is int || data.lat is float) && data.lat >= 32.0 && data.lat <= 37.6
+        && (data.lng is int || data.lng is float) && data.lng >= 35.5 && data.lng <= 42.6
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApprovedRole(data) {
+      return data.keys().hasAll(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
+        && isValidId(data.uid)
+        && data.role in ['farmer', 'pharmacy']
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidAdvisory(data) {
+      return data.keys().hasAll([
+          'authorUid', 'authorName', 'governorateId', 'category', 'crop',
+          'titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'humidityThreshold',
+          'supplyPrice', 'isPublished', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorUid', 'authorName', 'governorateId', 'category', 'crop',
+          'titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'humidityThreshold',
+          'supplyPrice', 'isPublished', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 120
+        && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
+        && data.category in ['preventive', 'supply']
+        && data.crop is string && data.crop.size() >= 1 && data.crop.size() <= 60
+        && data.titleAr is string && data.titleAr.size() >= 3 && data.titleAr.size() <= 160
+        && data.titleEn is string && data.titleEn.size() >= 3 && data.titleEn.size() <= 160
+        && data.bodyAr is string && data.bodyAr.size() >= 5 && data.bodyAr.size() <= 1000
+        && data.bodyEn is string && data.bodyEn.size() >= 5 && data.bodyEn.size() <= 1000
+        && (data.humidityThreshold is int || data.humidityThreshold is float) && data.humidityThreshold >= 0 && data.humidityThreshold <= 100
+        && data.supplyPrice is string && data.supplyPrice.size() <= 60
+        && data.isPublished is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketListing(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'sellerName', 'listingType', 'crop', 'quantityTons',
+          'pricePerTon', 'governorateId', 'harvestWindow', 'notesAr', 'notesEn',
+          'isApproved', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid', 'sellerName', 'listingType', 'crop', 'quantityTons',
+          'pricePerTon', 'governorateId', 'harvestWindow', 'notesAr', 'notesEn',
+          'isApproved', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.sellerName is string && data.sellerName.size() >= 2 && data.sellerName.size() <= 120
+        && data.listingType in ['supply_harvest', 'factory_demand']
+        && data.crop is string && data.crop.size() >= 2 && data.crop.size() <= 60
+        && (data.quantityTons is int || data.quantityTons is float) && data.quantityTons > 0 && data.quantityTons <= 100000
+        && data.pricePerTon is string && data.pricePerTon.size() >= 1 && data.pricePerTon.size() <= 60
+        && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
+        && data.harvestWindow is string && data.harvestWindow.size() >= 1 && data.harvestWindow.size() <= 80
+        && data.notesAr is string && data.notesAr.size() <= 400
+        && data.notesEn is string && data.notesEn.size() <= 400
+        && data.isApproved is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatThread(data) {
+      return data.keys().hasAll([
+          'creatorUid', 'targetOwnerUid', 'visitorName', 'visitorPhone',
+          'topic', 'subject', 'lastMessage', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'creatorUid', 'targetOwnerUid', 'visitorName', 'visitorPhone',
+          'topic', 'subject', 'lastMessage', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.creatorUid)
+        && data.targetOwnerUid is string && data.targetOwnerUid.size() >= 1 && data.targetOwnerUid.size() <= 128
+        && data.visitorName is string && data.visitorName.size() >= 2 && data.visitorName.size() <= 120
+        && data.visitorPhone is string && data.visitorPhone.size() >= 6 && data.visitorPhone.size() <= 32
+        && data.topic in ['agronomy', 'market', 'support']
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160
+        && data.lastMessage is string && data.lastMessage.size() <= 400
+        && data.status in ['open', 'resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 'senderRole', 'text', 'createdAt'])
+        && data.keys().hasOnly(['senderUid', 'senderName', 'senderRole', 'text', 'createdAt'])
+        && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+        && data.senderRole in ['visitor', 'farmer', 'pharmacy', 'admin']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'recipientUid', 'isBroadcast', 'severity', 'governorateId',
+          'titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'recipientUid', 'isBroadcast', 'severity', 'governorateId',
+          'titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'createdAt'
+        ])
+        && data.recipientUid is string && data.recipientUid.size() >= 1 && data.recipientUid.size() <= 128
+        && data.isBroadcast is bool
+        && data.severity in ['info', 'warning', 'alert', 'success']
+        && data.governorateId is string && data.governorateId.size() >= 1 && data.governorateId.size() <= 40
+        && data.titleAr is string && data.titleAr.size() >= 2 && data.titleAr.size() <= 160
+        && data.titleEn is string && data.titleEn.size() >= 2 && data.titleEn.size() <= 160
+        && data.bodyAr is string && data.bodyAr.size() >= 2 && data.bodyAr.size() <= 500
+        && data.bodyEn is string && data.bodyEn.size() >= 2 && data.bodyEn.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDataHubConfig(data) {
+      return data.keys().hasAll([
+          'isPublic', 'tableauUrl', 'lookerStudioUrl', 'googleSheetsCsvUrl',
+          'colabNotebookUrl', 'notesAr', 'notesEn', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'isPublic', 'tableauUrl', 'lookerStudioUrl', 'googleSheetsCsvUrl',
+          'colabNotebookUrl', 'notesAr', 'notesEn', 'updatedAt'
+        ])
+        && data.isPublic is bool
+        && data.tableauUrl is string && data.tableauUrl.size() <= 500
+        && data.lookerStudioUrl is string && data.lookerStudioUrl.size() <= 500
+        && data.googleSheetsCsvUrl is string && data.googleSheetsCsvUrl.size() <= 500
+        && data.colabNotebookUrl is string && data.colabNotebookUrl.size() <= 500
+        && data.notesAr is string && data.notesAr.size() <= 500
+        && data.notesEn is string && data.notesEn.size() <= 500
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Registrations (PII Protected: Owner or Super Admin only)
+    match /registrations/{regId} {
+      allow get: if isSuperAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
+      allow list: if isSuperAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(regId)
+        && isValidRegistration(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || incoming().status == 'pending');
+
+      allow update: if isVerified()
+        && isValidId(regId)
+        && isValidRegistration(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'governorateId', 'localityAddress',
+              'cropOrSpecialty', 'season', 'areaDunams', 'irrigationSystem',
+              'lat', 'lng', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
+    }
+
+    // 2. Public Map Markers (Approved Farmers & Agricultural Pharmacies on Syria Map)
+    match /mapMarkers/{markerId} {
+      allow get: if isValidId(markerId) && (existing().isActive == true || isSuperAdmin());
+      allow list: if resource.data.isActive == true || isSuperAdmin();
+
+      allow create: if isSuperAdmin()
+        && isValidId(markerId)
+        && isValidMapMarker(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(markerId)
+        && isValidMapMarker(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 3. Approved Roles (Super Admin managed)
+    match /approvedRoles/{uid} {
+      allow get: if isSuperAdmin() || (isVerified() && uid == request.auth.uid);
+      allow list: if isSuperAdmin();
+
+      allow create, update: if isSuperAdmin()
+        && isValidId(uid)
+        && isValidApprovedRole(incoming())
+        && incoming().uid == uid
+        && incoming().grantedAt == request.time;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 4. Advisories & Agricultural Pharmacy Supplies
+    match /advisories/{advisoryId} {
+      allow get: if isValidId(advisoryId) && (existing().isPublished == true || isSuperAdmin() || (isVerified() && existing().authorUid == request.auth.uid));
+      allow list: if resource.data.isPublished == true || isSuperAdmin() || (isVerified() && resource.data.authorUid == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(advisoryId)
+        && isValidAdvisory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            incoming().authorUid == request.auth.uid
+            && isApprovedPharmacy(request.auth.uid)
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(advisoryId)
+        && isValidAdvisory(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            existing().authorUid == request.auth.uid
+            && isApprovedPharmacy(request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'governorateId', 'category', 'crop', 'titleAr', 'titleEn',
+              'bodyAr', 'bodyEn', 'humidityThreshold', 'supplyPrice', 'isPublished', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() || (isVerified() && existing().authorUid == request.auth.uid);
+    }
+
+    // 5. Direct Market Connect Listings
+    match /marketListings/{listingId} {
+      allow get: if isValidId(listingId) && (existing().isApproved == true || isSuperAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
+      allow list: if resource.data.isApproved == true || isSuperAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isVerified()
+        && isValidId(listingId)
+        && isValidMarketListing(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            incoming().ownerUid == request.auth.uid
+            && (incoming().isApproved == false || isApprovedFarmer(request.auth.uid))
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(listingId)
+        && isValidMarketListing(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().isApproved == existing().isApproved
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'sellerName', 'crop', 'quantityTons', 'pricePerTon',
+              'governorateId', 'harvestWindow', 'notesAr', 'notesEn', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
+    }
+
+    // 6. Guided Internal Chat Threads (PII Protected)
+    match /chatThreads/{threadId} {
+      allow get: if isValidId(threadId) && (
+        isSuperAdmin() ||
+        (isVerified() && (existing().creatorUid == request.auth.uid || existing().targetOwnerUid == request.auth.uid))
+      );
+      allow list: if isSuperAdmin() ||
+        (isVerified() && (resource.data.creatorUid == request.auth.uid || resource.data.targetOwnerUid == request.auth.uid));
+
+      allow create: if isVerified()
+        && isValidId(threadId)
+        && isValidChatThread(incoming())
+        && incoming().creatorUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(threadId)
+        && isValidChatThread(incoming())
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            (existing().creatorUid == request.auth.uid || existing().targetOwnerUid == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSuperAdmin();
+
+      // Master Gate on Messages Subcollection
+      match /messages/{messageId} {
+        allow get, list: if isSuperAdmin() || (
+          isVerified()
+          && (
+            get(/databases/$(database)/documents/chatThreads/$(threadId)).data.creatorUid == request.auth.uid ||
+            get(/databases/$(database)/documents/chatThreads/$(threadId)).data.targetOwnerUid == request.auth.uid
+          )
+        );
+
+        allow create: if isVerified()
+          && isValidId(messageId)
+          && isValidChatMessage(incoming())
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/chatThreads/$(threadId))
+          && (
+            isSuperAdmin() ||
+            get(/databases/$(database)/documents/chatThreads/$(threadId)).data.creatorUid == request.auth.uid ||
+            get(/databases/$(database)/documents/chatThreads/$(threadId)).data.targetOwnerUid == request.auth.uid
+          );
+
+        allow update, delete: if isSuperAdmin();
+      }
+    }
+
+    // 7. Real-Time Notifications
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && (
+        existing().isBroadcast == true ||
+        isSuperAdmin() ||
+        (isVerified() && existing().recipientUid == request.auth.uid)
+      );
+      allow list: if resource.data.isBroadcast == true ||
+        isSuperAdmin() ||
+        (isVerified() && resource.data.recipientUid == request.auth.uid);
+
+      allow create: if isSuperAdmin()
+        && isValidId(notifId)
+        && isValidNotification(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if isSuperAdmin();
+    }
+
+    // 8. Data Hub Settings
+    match /appSettings/{docId} {
+      allow get: if isValidId(docId) && (existing().isPublic == true || isSuperAdmin());
+      allow list: if resource.data.isPublic == true || isSuperAdmin();
+
+      allow create, update: if isSuperAdmin()
+        && isValidId(docId)
+        && isValidDataHubConfig(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin();
+    }
+  }
+}

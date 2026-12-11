@@ -1,0 +1,22 @@
+# Security Specification — Syria Smart Agriculture & Climate Forecasting Platform
+
+## 1. Data Invariants
+1. **Super Admin Exclusivity**: Only an authenticated user with `email_verified == true` and `email.lower() == 'a.r.r.orroro@gmail.com'` holds Super Admin authority (`isSuperAdmin()`).
+2. **PII Isolation**: Private fields (`phone`, `ownerEmail`, `visitorPhone`) live strictly in `registrations/{regId}` and `chatThreads/{threadId}` where reads (`get` and `list`) are restricted to the document owner/participant or Super Admin. Public `mapMarkers/{markerId}` exposes only public directory fields (`displayName`, `governorateId`, `localityAddress`, `crop`, `lat`, `lng`).
+3. **Self-Assigned Role Prevention**: Users cannot create `approvedRoles/{uid}` or set `status: 'approved'` on `registrations/{regId}`. Only `isSuperAdmin()` can approve registrations, publish `mapMarkers`, or write `approvedRoles`.
+4. **Master Gate on Chat Messages**: Subcollection `chatThreads/{threadId}/messages/{messageId}` strictly validates parent thread ownership (`creatorUid`, `targetOwnerUid`, or `isSuperAdmin()`) via `get(...)`.
+5. **Temporal Integrity & Immutability**: `createdAt` and `ownerUid`/`creatorUid`/`senderUid` cannot be forged or mutated after creation.
+
+## 2. Dirty Dozen Attack Payloads (Must Return PERMISSION_DENIED)
+1. **Unverified Admin Email Spoof**: Token with `email: 'a.r.r.orroro@gmail.com'`, `email_verified: false` attempts to update `registrations/{id}` to `status: 'approved'`.
+2. **Privilege Escalation on Registration Create**: Authenticated non-admin attempts to create `registrations/{id}` with `status: 'approved'`.
+3. **Shadow Field Injection**: Authenticated user creates `registrations/{id}` with extra field `isAdmin: true`.
+4. **Cross-Owner Registration Read**: User B attempts `get` or `list` on `registrations/{regA}` owned by User A.
+5. **Direct MapMarker Spoofing**: Non-admin farmer attempts to create `mapMarkers/{id}` directly without Super Admin approval.
+6. **ApprovedRole Self-Grant**: Non-admin user attempts to write `approvedRoles/{theirUid}`.
+7. **Unauthorized Advisory Publication**: Unapproved user attempts to create `advisories/{id}` with `isPublished: true`.
+8. **Chat PII Scraping**: User C attempts `list` on `chatThreads` where `creatorUid == UserA`.
+9. **Orphaned / Cross-Thread Chat Message**: User C attempts to write to `chatThreads/{threadA}/messages/{msgId}`.
+10. **Forged Timestamp / Future Injection**: User submits `registrations/{id}` with client-supplied past timestamp instead of `request.time`.
+11. **Oversized ID Poisoning**: User attempts to write `registrations/${'a'.repeat(300)}`.
+12. **DataHub Hijack**: Non-admin attempts to overwrite `appSettings/dataHub` with malicious `tableauUrl`.
