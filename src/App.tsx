@@ -5,7 +5,6 @@ import {
   doc,
   limit,
   onSnapshot,
-  orderBy,
   query,
   where,
 } from 'firebase/firestore';
@@ -32,6 +31,7 @@ import {
 } from './types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from './data/syriaData';
 import {
+  ARCHIVE_GOVERNORATES,
   buildPredictiveRecommendation,
   fetchGovernorateForecast,
 } from './services/climateService';
@@ -64,9 +64,27 @@ function MainPlatform() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
-  const [selectedGovId, setSelectedGovId] = useState<string>('latakia');
-  const [portalGovId, setPortalGovId] = useState<string>('latakia');
+  const [selectedGovId, setSelectedGovId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('syria_agri_fav_governorate');
+      if (saved && ARCHIVE_GOVERNORATES.some((g) => g.id === saved)) {
+        return saved;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'damascus';
+  });
+  const [portalGovId, setPortalGovId] = useState<string>(selectedGovId);
   const selectedGov = useMemo(() => getGovernorateById(selectedGovId), [selectedGovId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('syria_agri_fav_governorate', selectedGovId);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [selectedGovId]);
 
   const [forecast, setForecast] = useState<DailyClimatePoint[]>([]);
   const [forecastSource, setForecastSource] = useState<'live' | 'model'>('model');
@@ -195,16 +213,23 @@ function MainPlatform() {
     const notifQuery = query(
       collection(db, 'notifications'),
       where('isBroadcast', '==', true),
-      orderBy('createdAt', 'desc'),
       limit(20)
     );
     const unsubNotif = onSnapshot(
       notifQuery,
       (snap) => {
-        const items = snap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<NotificationRecord, 'id'>),
-        }));
+        const toMs = (val: unknown): number => {
+          if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+            return (val as { toMillis: () => number }).toMillis();
+          }
+          return 0;
+        };
+        const items = snap.docs
+          .map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<NotificationRecord, 'id'>),
+          }))
+          .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
         setNotifications(items);
         if (!initialNotifLoadRef.current && snap.docChanges().some((c) => c.type === 'added')) {
           if (soundEnabled) {
@@ -345,7 +370,9 @@ function MainPlatform() {
       dayLabelAr: 'اليوم',
       dayLabelEn: 'Today',
       solarKwh: selectedGov.baseSolarKwh,
+      solarMj: Number((selectedGov.baseSolarKwh * 3.6).toFixed(1)),
       rainMm: selectedGov.baseRainMm,
+      et0Mm: 3.4,
       tempMax: 24,
       tempMin: 12,
       humidity: selectedGov.baseHumidity,
@@ -389,11 +416,15 @@ function MainPlatform() {
     setChatOpen(true);
   };
 
+  const [summaryRefreshTrigger, setSummaryRefreshTrigger] = useState(0);
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#052E1C]">
       <TopHeader
         lang={lang}
         onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
+        selectedGovId={selectedGovId}
+        onSelectGov={setSelectedGovId}
         user={user}
         isSuperAdmin={isSuperAdmin}
         onSignIn={handleSignIn}
@@ -425,6 +456,8 @@ function MainPlatform() {
           loading={forecastLoading}
           onOpenAdvisorySection={() => scrollToSection('ecosystem-section')}
           onOpenFarmerPortal={() => scrollToSection('ecosystem-section')}
+          onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
+          summaryRefreshTrigger={summaryRefreshTrigger}
         />
 
         <SyriaCropMap
@@ -491,6 +524,10 @@ function MainPlatform() {
           lang={lang}
           config={dataHubConfig}
           markers={mapMarkers}
+          selectedGovId={selectedGovId}
+          onSelectGov={setSelectedGovId}
+          summaryRefreshTrigger={summaryRefreshTrigger}
+          onSupabaseSynced={() => setSummaryRefreshTrigger((n) => n + 1)}
         />
 
         {/* Hidden Super Admin Console: Strictly rendered ONLY when signed in as verified a.r.r.orroro@gmail.com */}

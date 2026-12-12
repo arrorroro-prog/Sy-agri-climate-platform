@@ -8,8 +8,10 @@ import {
   ExternalLink,
   FileSpreadsheet,
   RefreshCw,
+  Sun,
   Terminal,
   Thermometer,
+  TrendingUp,
 } from 'lucide-react';
 import {
   DataHubConfigRecord,
@@ -22,12 +24,20 @@ import {
   ARCHIVE_GOVERNORATES,
   fetchHistoricalArchive,
 } from '../services/climateService';
-import { supabase } from '../supabaseClient';
+import {
+  extractSupabaseError,
+  supabase,
+  upsertClimateForecasts,
+} from '../supabaseClient';
 
 interface DataHubSectionProps {
   lang: Language;
   config: DataHubConfigRecord;
   markers: MapMarkerRecord[];
+  selectedGovId: string;
+  onSelectGov: (govId: string) => void;
+  summaryRefreshTrigger?: number;
+  onSupabaseSynced?: () => void;
 }
 
 function isSafeEmbedUrl(raw: string): boolean {
@@ -48,10 +58,23 @@ function isSafeEmbedUrl(raw: string): boolean {
   }
 }
 
+function formatDateOffset(daysOffset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysOffset);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export const DataHubSection: React.FC<DataHubSectionProps> = ({
   lang,
   config,
   markers,
+  selectedGovId,
+  onSelectGov,
+  summaryRefreshTrigger = 0,
+  onSupabaseSynced,
 }) => {
   const isAr = lang === 'ar';
   const [activeEmbed, setActiveEmbed] = useState<
@@ -59,9 +82,9 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
   >('archive');
 
   // Historical Archive Query State (archive-api.open-meteo.com/v1/archive)
-  const [archiveGovId, setArchiveGovId] = useState<string>('damascus');
-  const [startDate, setStartDate] = useState<string>('2025-11-01');
-  const [endDate, setEndDate] = useState<string>('2025-11-30');
+  const archiveGovId = selectedGovId;
+  const [startDate, setStartDate] = useState<string>(() => formatDateOffset(-35));
+  const [endDate, setEndDate] = useState<string>(() => formatDateOffset(-5));
   const [archiveDays, setArchiveDays] = useState<HistoricalClimateDay[]>([]);
   const [archiveLoading, setArchiveLoading] = useState<boolean>(false);
   const [archiveError, setArchiveError] = useState<string>('');
@@ -75,34 +98,67 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
 
   // Supabase Climate Forecasts Upsert & Yearly Summary State
   const [savingSupabase, setSavingSupabase] = useState(false);
+  const [syncingDecBaseline, setSyncingDecBaseline] = useState(false);
+  const [syncingDecYear, setSyncingDecYear] = useState<number | null>(null);
   const [supabaseFeedback, setSupabaseFeedback] = useState<{
     type: 'ok' | 'err';
     msg: string;
+    code?: string;
   } | null>(null);
   const [yearlySummaries, setYearlySummaries] = useState<Record<string, unknown>[]>([]);
   const [yearlyLoading, setYearlyLoading] = useState(false);
-  const [yearlyError, setYearlyError] = useState('');
+  const [yearlyError, setYearlyError] = useState<{ code: string; message: string } | null>(null);
+
+  // 5-Year Same-Period Baseline Comparison State from Supabase (public.climate_forecasts)
+  const [baselineRows, setBaselineRows] = useState<Record<string, unknown>[]>([]);
+  const [baselineLoading, setBaselineLoading] = useState(false);
+  const [baselineError, setBaselineError] = useState<{ code: string; message: string } | null>(null);
+  const [comparisonMetric, setComparisonMetric] = useState<
+    'tempMax' | 'tempMin' | 'precipSum' | 'solarMj' | 'et0Mm'
+  >('tempMax');
+  const [hoveredCompIdx, setHoveredCompIdx] = useState<number | null>(null);
 
   const fetchYearlySummaries = async () => {
     setYearlyLoading(true);
-    setYearlyError('');
+    setYearlyError(null);
     try {
       const { data, error } = await supabase
         .from('climate_yearly_summary')
         .select('*')
         .limit(50);
-      if (error) throw error;
+      if (error) {
+        setYearlyError(extractSupabaseError(error));
+        return;
+      }
       setYearlySummaries((data as Record<string, unknown>[]) || []);
     } catch (err) {
-      setYearlyError(
-        err instanceof Error
-          ? err.message
-          : isAr
-            ? 'تعذر قراءة جدول climate_yearly_summary من Supabase.'
-            : 'Failed to load climate_yearly_summary from Supabase.'
-      );
+      setYearlyError(extractSupabaseError(err));
     } finally {
       setYearlyLoading(false);
+    }
+  };
+
+  const fetchFiveYearBaseline = async (govNameEn: string) => {
+    setBaselineLoading(true);
+    setBaselineError(null);
+    try {
+      const { data, error } = await supabase
+        .from('climate_forecasts')
+        .select('*')
+        .eq('governorate', govNameEn)
+        .order('target_date', { ascending: true })
+        .limit(4000);
+      if (error) {
+        setBaselineError(extractSupabaseError(error));
+        setBaselineRows([]);
+        return;
+      }
+      setBaselineRows((data as Record<string, unknown>[]) || []);
+    } catch (err) {
+      setBaselineError(extractSupabaseError(err));
+      setBaselineRows([]);
+    } finally {
+      setBaselineLoading(false);
     }
   };
 
@@ -161,10 +217,23 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
   };
 
   useEffect(() => {
-    void loadArchiveData('damascus', '2025-11-01', '2025-11-30');
     void fetchYearlySummaries();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    void loadArchiveData(selectedGovId, startDate, endDate);
+    void fetchFiveYearBaseline(selectedArchiveGov.nameEn);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedGovId, selectedArchiveGov.nameEn]);
+
+  useEffect(() => {
+    if (summaryRefreshTrigger > 0) {
+      void fetchYearlySummaries();
+      void fetchFiveYearBaseline(selectedArchiveGov.nameEn);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summaryRefreshTrigger]);
 
   const handleSaveToSupabase = async () => {
     if (archiveDays.length === 0) return;
@@ -175,19 +244,25 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
       governorate: selectedArchiveGov.nameEn,
       issued_at: issuedAt,
       target_date: d.date,
-      source: 'open-meteo-archive',
+      source: 'open-meteo-archive' as const,
       temp_max: d.tempMax,
       temp_min: d.tempMin,
       precip_sum: d.precipitationSum,
+      shortwave_radiation_sum: d.shortwaveRadiationSum,
+      et0_fao_evapotranspiration: d.et0Mm,
     }));
 
     try {
-      const { error } = await supabase
-        .from('climate_forecasts')
-        .upsert(rows, {
-          onConflict: 'governorate,issued_at,target_date,source',
+      const { error } = await upsertClimateForecasts(rows);
+      if (error) {
+        const parsed = extractSupabaseError(error);
+        setSupabaseFeedback({
+          type: 'err',
+          code: parsed.code,
+          msg: parsed.message,
         });
-      if (error) throw error;
+        return;
+      }
       setSupabaseFeedback({
         type: 'ok',
         msg: isAr
@@ -195,32 +270,110 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
           : `Saved ${rows.length} rows to Supabase (${selectedArchiveGov.nameEn}).`,
       });
       void fetchYearlySummaries();
+      void fetchFiveYearBaseline(selectedArchiveGov.nameEn);
+      onSupabaseSynced?.();
     } catch (err) {
+      const parsed = extractSupabaseError(err);
       setSupabaseFeedback({
         type: 'err',
-        msg:
-          err instanceof Error
-            ? err.message
-            : isAr
-              ? 'فشل الحفظ في Supabase.'
-              : 'Failed to save rows to Supabase.',
+        code: parsed.code,
+        msg: parsed.message,
       });
     } finally {
       setSavingSupabase(false);
     }
   };
 
+  const handleSyncDecemberBaseline = async () => {
+    const years = [2021, 2022, 2023, 2024, 2025];
+    const targetGov = selectedArchiveGov;
+    setSyncingDecBaseline(true);
+    setSyncingDecYear(null);
+    setSupabaseFeedback(null);
+    const issuedAt = new Date().toISOString().slice(0, 10);
+
+    try {
+      const allDays: {
+        date: string;
+        tempMax: number;
+        tempMin: number;
+        precipitationSum: number;
+        shortwaveRadiationSum: number;
+        et0Mm: number;
+      }[] = [];
+
+      for (const year of years) {
+        setSyncingDecYear(year);
+        const res = await fetchHistoricalArchive({
+          lat: targetGov.lat,
+          lon: targetGov.lon,
+          startDate: `${year}-12-12`,
+          endDate: `${year}-12-18`,
+          timeoutMs: 30000,
+        });
+        allDays.push(...res.days);
+      }
+
+      const rows = allDays.map((d) => ({
+        governorate: targetGov.nameEn,
+        issued_at: issuedAt,
+        target_date: d.date,
+        source: 'open-meteo-archive' as const,
+        temp_max: d.tempMax,
+        temp_min: d.tempMin,
+        precip_sum: d.precipitationSum,
+        shortwave_radiation_sum: d.shortwaveRadiationSum,
+        et0_fao_evapotranspiration: d.et0Mm,
+      }));
+
+      const { error } = await upsertClimateForecasts(rows);
+      if (error) {
+        const parsed = extractSupabaseError(error);
+        setSupabaseFeedback({
+          type: 'err',
+          code: parsed.code,
+          msg: parsed.message,
+        });
+        return;
+      }
+
+      setSupabaseFeedback({
+        type: 'ok',
+        msg: isAr
+          ? `تمت مزامنة ${rows.length} صفاً لمرجع ديسمبر (2021–2025، من 12-12 إلى 12-18) لمحافظة ${targetGov.nameAr} في Supabase وتحديث مؤشرات المخاطر الزراعية.`
+          : `Synced ${rows.length} rows for Dec baseline (2021–2025, 12-12 to 12-18) for ${targetGov.nameEn} to Supabase and refreshed Risk Indicators.`,
+      });
+      void fetchYearlySummaries();
+      void fetchFiveYearBaseline(targetGov.nameEn);
+      onSupabaseSynced?.();
+    } catch (err) {
+      const parsed = extractSupabaseError(err);
+      setSupabaseFeedback({
+        type: 'err',
+        code: parsed.code,
+        msg: parsed.message,
+      });
+    } finally {
+      setSyncingDecYear(null);
+      setSyncingDecBaseline(false);
+    }
+  };
+
   const archiveSummary = useMemo(() => {
     if (archiveDays.length === 0) {
-      return { avgMax: 0, avgMin: 0, totalRain: 0 };
+      return { avgMax: 0, avgMin: 0, totalRain: 0, avgSolarMj: 0, avgEt0: 0 };
     }
     const sumMax = archiveDays.reduce((acc, d) => acc + d.tempMax, 0);
     const sumMin = archiveDays.reduce((acc, d) => acc + d.tempMin, 0);
     const totalRain = archiveDays.reduce((acc, d) => acc + d.precipitationSum, 0);
+    const sumSolar = archiveDays.reduce((acc, d) => acc + d.shortwaveRadiationSum, 0);
+    const sumEt0 = archiveDays.reduce((acc, d) => acc + d.et0Mm, 0);
     return {
       avgMax: Number((sumMax / archiveDays.length).toFixed(1)),
       avgMin: Number((sumMin / archiveDays.length).toFixed(1)),
       totalRain: Number(totalRain.toFixed(1)),
+      avgSolarMj: Number((sumSolar / archiveDays.length).toFixed(1)),
+      avgEt0: Number((sumEt0 / archiveDays.length).toFixed(2)),
     };
   }, [archiveDays]);
 
@@ -234,6 +387,8 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
       'temperature_2m_max_c',
       'temperature_2m_min_c',
       'precipitation_sum_mm',
+      'shortwave_radiation_sum_mj_m2',
+      'et0_fao_evapotranspiration_mm',
     ];
     const rows = archiveDays.map((d) =>
       [
@@ -244,6 +399,8 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
         d.tempMax,
         d.tempMin,
         d.precipitationSum,
+        d.shortwaveRadiationSum,
+        d.et0Mm,
       ].join(',')
     );
     const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
@@ -397,8 +554,214 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
     };
   }, [archiveDays]);
 
+  // 5-Year Same-Period Comparison Model
+  const comparisonData = useMemo(() => {
+    if (archiveDays.length === 0) {
+      return {
+        points: [] as {
+          date: string;
+          current: number;
+          avg5y: number | null;
+          yearsUsed: number;
+        }[],
+        matchedYears: [] as number[],
+        currentMean: 0,
+        baselineMean: null as number | null,
+      };
+    }
+
+    const fieldMap: Record<
+      'tempMax' | 'tempMin' | 'precipSum' | 'solarMj' | 'et0Mm',
+      string
+    > = {
+      tempMax: 'temp_max',
+      tempMin: 'temp_min',
+      precipSum: 'precip_sum',
+      solarMj: 'shortwave_radiation_sum',
+      et0Mm: 'et0_fao_evapotranspiration',
+    };
+    const colName = fieldMap[comparisonMetric];
+
+    // Index baseline rows by calendar MM-DD -> year -> numeric values
+    const byMmDd = new Map<string, Map<number, number[]>>();
+    for (const r of baselineRows) {
+      const tDate = typeof r.target_date === 'string' ? r.target_date.slice(0, 10) : '';
+      if (tDate.length < 10) continue;
+      const rawVal = r[colName];
+      const numVal = typeof rawVal === 'number' ? rawVal : Number(rawVal);
+      if (!Number.isFinite(numVal)) continue;
+
+      const year = Number(tDate.slice(0, 4));
+      const mmdd = tDate.slice(5, 10);
+      let yearMap = byMmDd.get(mmdd);
+      if (!yearMap) {
+        yearMap = new Map<number, number[]>();
+        byMmDd.set(mmdd, yearMap);
+      }
+      const arr = yearMap.get(year) || [];
+      arr.push(numVal);
+      yearMap.set(year, arr);
+    }
+
+    const matchedYearSet = new Set<number>();
+    const points = archiveDays.map((d) => {
+      const current =
+        comparisonMetric === 'tempMax'
+          ? d.tempMax
+          : comparisonMetric === 'tempMin'
+            ? d.tempMin
+            : comparisonMetric === 'precipSum'
+              ? d.precipitationSum
+              : comparisonMetric === 'solarMj'
+                ? d.shortwaveRadiationSum
+                : d.et0Mm;
+
+      const curYear = Number(d.date.slice(0, 4));
+      const mmdd = d.date.slice(5, 10);
+      const yearMap = byMmDd.get(mmdd);
+
+      if (!yearMap || yearMap.size === 0) {
+        return { date: d.date, current, avg5y: null, yearsUsed: 0 };
+      }
+
+      // Prefer the 5 preceding years [curYear-5 .. curYear-1]; fallback to up to 5 most recent prior years
+      let candidateYears = Array.from(yearMap.keys())
+        .filter((y) => y < curYear && y >= curYear - 5)
+        .sort((a, b) => b - a);
+      if (candidateYears.length === 0) {
+        candidateYears = Array.from(yearMap.keys())
+          .filter((y) => y < curYear)
+          .sort((a, b) => b - a)
+          .slice(0, 5);
+      }
+      if (candidateYears.length === 0) {
+        candidateYears = Array.from(yearMap.keys())
+          .filter((y) => y !== curYear)
+          .sort((a, b) => b - a)
+          .slice(0, 5);
+      }
+
+      if (candidateYears.length === 0) {
+        return { date: d.date, current, avg5y: null, yearsUsed: 0 };
+      }
+
+      const yearMeans = candidateYears.map((y) => {
+        matchedYearSet.add(y);
+        const vals = yearMap.get(y) || [];
+        return vals.reduce((s, v) => s + v, 0) / vals.length;
+      });
+      const avg5y = Number(
+        (yearMeans.reduce((s, v) => s + v, 0) / yearMeans.length).toFixed(1)
+      );
+      return {
+        date: d.date,
+        current,
+        avg5y,
+        yearsUsed: candidateYears.length,
+      };
+    });
+
+    const currentMean = Number(
+      (points.reduce((s, p) => s + p.current, 0) / points.length).toFixed(1)
+    );
+    const validBaseline = points.filter((p) => p.avg5y !== null) as {
+      avg5y: number;
+    }[];
+    const baselineMean =
+      validBaseline.length > 0
+        ? Number(
+            (
+              validBaseline.reduce((s, p) => s + p.avg5y, 0) /
+              validBaseline.length
+            ).toFixed(1)
+          )
+        : null;
+
+    return {
+      points,
+      matchedYears: Array.from(matchedYearSet).sort((a, b) => a - b),
+      currentMean,
+      baselineMean,
+    };
+  }, [archiveDays, baselineRows, comparisonMetric]);
+
+  const comparisonChartModel = useMemo(() => {
+    const pts = comparisonData.points;
+    if (pts.length === 0) return null;
+    const width = 760;
+    const height = 220;
+    const padL = 46;
+    const padR = 24;
+    const padT = 20;
+    const padB = 34;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+
+    const values = pts.flatMap((p) =>
+      p.avg5y !== null ? [p.current, p.avg5y] : [p.current]
+    );
+    const rawMin = Math.min(...values);
+    const rawMax = Math.max(...values);
+    const minVal =
+      comparisonMetric === 'precipSum' ||
+      comparisonMetric === 'solarMj' ||
+      comparisonMetric === 'et0Mm'
+        ? Math.max(0, Math.floor(rawMin - 1))
+        : Math.floor(rawMin - 2);
+    const maxVal = Math.ceil(rawMax + (comparisonMetric === 'precipSum' ? 2 : 2));
+
+    const xFor = (idx: number) =>
+      pts.length === 1
+        ? padL + plotW / 2
+        : padL + (idx / (pts.length - 1)) * plotW;
+
+    const yFor = (val: number) =>
+      padT + plotH - ((val - minVal) / Math.max(1, maxVal - minVal)) * plotH;
+
+    const currentPath = pts
+      .map(
+        (p, i) =>
+          `${i === 0 ? 'M' : 'L'}${xFor(i).toFixed(1)},${yFor(p.current).toFixed(1)}`
+      )
+      .join(' ');
+
+    // Build contiguous segments for 5-year baseline
+    const avgSegments: string[] = [];
+    let currentSegment: string[] = [];
+    pts.forEach((p, i) => {
+      if (p.avg5y !== null) {
+        currentSegment.push(
+          `${currentSegment.length === 0 ? 'M' : 'L'}${xFor(i).toFixed(1)},${yFor(p.avg5y).toFixed(1)}`
+        );
+      } else if (currentSegment.length > 0) {
+        if (currentSegment.length > 1) avgSegments.push(currentSegment.join(' '));
+        currentSegment = [];
+      }
+    });
+    if (currentSegment.length > 1) avgSegments.push(currentSegment.join(' '));
+
+    return {
+      width,
+      height,
+      padL,
+      padR,
+      padT,
+      padB,
+      plotW,
+      plotH,
+      minVal,
+      maxVal,
+      xFor,
+      yFor,
+      currentPath,
+      avgSegments,
+    };
+  }, [comparisonData.points, comparisonMetric]);
+
   const activeArchiveDay =
     hoveredArchiveIdx !== null ? archiveDays[hoveredArchiveIdx] : null;
+  const activeCompPoint =
+    hoveredCompIdx !== null ? comparisonData.points[hoveredCompIdx] : null;
 
   return (
     <section id="datahub-section" className="py-10 lg:py-14 bg-[#F3EFE6]/60 border-t border-[#052E1C]/10">
@@ -508,7 +871,7 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                     <select
                       id="archive-gov-select"
                       value={archiveGovId}
-                      onChange={(e) => setArchiveGovId(e.target.value)}
+                      onChange={(e) => onSelectGov(e.target.value)}
                       className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs sm:text-sm font-bold text-[#052E1C]"
                     >
                       {ARCHIVE_GOVERNORATES.map((g) => (
@@ -574,7 +937,7 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                 )}
 
                 {/* Archive Summary Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                   <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10">
                     <div className="text-[11px] text-[#052E1C]/65 flex items-center gap-1">
                       <Calendar className="w-3.5 h-3.5 text-emerald-700" />
@@ -611,6 +974,24 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                       {archiveSummary.totalRain} mm
                     </div>
                   </div>
+                  <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10">
+                    <div className="text-[11px] text-[#052E1C]/65 flex items-center gap-1">
+                      <Sun className="w-3.5 h-3.5 text-orange-600" />
+                      <span>{isAr ? 'متوسط الإشعاع' : 'Mean Solar'}</span>
+                    </div>
+                    <div className="text-lg font-extrabold text-orange-700 font-mono-tabular mt-0.5">
+                      {archiveSummary.avgSolarMj} <span className="text-xs font-semibold">MJ/m²</span>
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10">
+                    <div className="text-[11px] text-[#052E1C]/65 flex items-center gap-1">
+                      <TrendingUp className="w-3.5 h-3.5 text-teal-700" />
+                      <span>{isAr ? 'متوسط ET₀' : 'Mean ET₀'}</span>
+                    </div>
+                    <div className="text-lg font-extrabold text-teal-800 font-mono-tabular mt-0.5">
+                      {archiveSummary.avgEt0} <span className="text-xs font-semibold">mm</span>
+                    </div>
+                  </div>
                 </div>
 
                 {/* Historical Chart: Max Temp, Min Temp & Daily Precipitation */}
@@ -633,7 +1014,7 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                       </div>
                       <span className="font-mono-tabular text-[#052E1C]">
                         {activeArchiveDay
-                          ? `${activeArchiveDay.date} · ${activeArchiveDay.tempMax}°/${activeArchiveDay.tempMin}°C · ${activeArchiveDay.precipitationSum} mm`
+                          ? `${activeArchiveDay.date} · ${activeArchiveDay.tempMax}°/${activeArchiveDay.tempMin}°C · ${activeArchiveDay.precipitationSum} mm · ${activeArchiveDay.shortwaveRadiationSum.toFixed(1)} MJ/m²`
                           : isAr
                             ? `${selectedArchiveGov.nameAr} (${selectedArchiveGov.lat}, ${selectedArchiveGov.lon})`
                             : `${selectedArchiveGov.nameEn} (${selectedArchiveGov.lat}, ${selectedArchiveGov.lon})`}
@@ -796,6 +1177,270 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                   </div>
                 )}
 
+                {/* 5-Year Same-Period Comparison Curve (Current Daily vs Supabase 5-Year Average) */}
+                {comparisonChartModel && comparisonData.points.length > 0 && (
+                  <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
+                          <TrendingUp className="w-4 h-4" />
+                          <span>
+                            {isAr
+                              ? 'منحنى المقارنة: المؤشر اليومي الحالي مقابل متوسط 5 سنوات (Supabase)'
+                              : 'Comparison Curve: Current Daily vs 5-Year Average (Supabase)'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#052E1C]/65 mt-0.5">
+                          {baselineLoading
+                            ? isAr
+                              ? 'جاري حساب متوسط نفس الفترة من السنوات الخمس المحفوظة في Supabase...'
+                              : 'Computing 5-year same-period baseline from Supabase...'
+                            : comparisonData.matchedYears.length > 0
+                              ? isAr
+                                ? `السنوات المطابقة لنفس الفترة: ${comparisonData.matchedYears.join('، ')}`
+                                : `Matched baseline years: ${comparisonData.matchedYears.join(', ')}`
+                              : isAr
+                                ? 'لا توجد سجلات محفوظة لنفس الفترة في السنوات الخمس لـ ' + selectedArchiveGov.nameAr + ' بعد.'
+                                : `No 5-year same-period records saved in Supabase for ${selectedArchiveGov.nameEn} yet.`}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1 p-1 bg-white rounded-lg border border-[#052E1C]/10 flex-wrap">
+                        {(
+                          [
+                            { id: 'tempMax', ar: 'العظمى °C', en: 'Max °C' },
+                            { id: 'tempMin', ar: 'الصغرى °C', en: 'Min °C' },
+                            { id: 'precipSum', ar: 'الهطول mm', en: 'Rain mm' },
+                            { id: 'solarMj', ar: 'الإشعاع MJ/m²', en: 'Solar MJ/m²' },
+                            { id: 'et0Mm', ar: 'ET₀ mm', en: 'ET₀ mm' },
+                          ] as const
+                        ).map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              setComparisonMetric(m.id);
+                              setHoveredCompIdx(null);
+                            }}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer ${
+                              comparisonMetric === m.id
+                                ? 'gloss-emerald text-white'
+                                : 'text-[#052E1C]/70 hover:text-[#052E1C]'
+                            }`}
+                          >
+                            {isAr ? m.ar : m.en}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {baselineError && (
+                      <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900 space-y-0.5">
+                        <div className="font-bold font-mono-tabular">
+                          error.code: {baselineError.code}
+                        </div>
+                        <div className="font-semibold break-words">
+                          error.message: {baselineError.message}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-4 flex-wrap font-semibold">
+                        <span className="flex items-center gap-1.5 text-emerald-700">
+                          <span className="w-3.5 h-0.5 bg-emerald-600 inline-block" />
+                          {isAr
+                            ? `الحالي (المتوسط: ${comparisonData.currentMean})`
+                            : `Current (Mean: ${comparisonData.currentMean})`}
+                        </span>
+                        <span className="flex items-center gap-1.5 text-[#052E1C]">
+                          <span className="w-3.5 h-0.5 border-t-2 border-dashed border-[#052E1C] inline-block" />
+                          {isAr
+                            ? `متوسط 5 سنوات (${comparisonData.baselineMean !== null ? comparisonData.baselineMean : '—'})`
+                            : `5-Yr Avg (${comparisonData.baselineMean !== null ? comparisonData.baselineMean : '—'})`}
+                        </span>
+                      </div>
+                      <span className="font-mono-tabular text-[#052E1C]">
+                        {activeCompPoint
+                          ? `${activeCompPoint.date} · ${isAr ? 'حالي' : 'Cur'}: ${activeCompPoint.current} · ${isAr ? 'متوسط 5س' : '5Y'}: ${activeCompPoint.avg5y !== null ? activeCompPoint.avg5y : '—'}`
+                          : comparisonData.baselineMean !== null
+                            ? `Δ ${(comparisonData.currentMean - comparisonData.baselineMean) >= 0 ? '+' : ''}${(comparisonData.currentMean - comparisonData.baselineMean).toFixed(1)}`
+                            : ''}
+                      </span>
+                    </div>
+
+                    <div className="w-full overflow-x-auto">
+                      <svg
+                        viewBox={`0 0 ${comparisonChartModel.width} ${comparisonChartModel.height}`}
+                        className="w-full min-w-[540px] h-52 select-none"
+                      >
+                        {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+                          const y =
+                            comparisonChartModel.padT +
+                            ratio * comparisonChartModel.plotH;
+                          const val = (
+                            comparisonChartModel.maxVal -
+                            ratio *
+                              (comparisonChartModel.maxVal -
+                                comparisonChartModel.minVal)
+                          ).toFixed(1);
+                          return (
+                            <g key={ratio}>
+                              <line
+                                x1={comparisonChartModel.padL}
+                                x2={
+                                  comparisonChartModel.width -
+                                  comparisonChartModel.padR
+                                }
+                                y1={y}
+                                y2={y}
+                                stroke="rgba(5, 46, 28, 0.09)"
+                                strokeDasharray="3 3"
+                              />
+                              <text
+                                x={comparisonChartModel.padL - 8}
+                                y={y + 3}
+                                textAnchor="end"
+                                fontSize="10"
+                                fill="rgba(5, 46, 28, 0.55)"
+                              >
+                                {val}
+                              </text>
+                            </g>
+                          );
+                        })}
+
+                        {/* 5-Year Average Dashed Baseline Curve */}
+                        {comparisonChartModel.avgSegments.map((seg, idx) => (
+                          <path
+                            key={idx}
+                            d={seg}
+                            fill="none"
+                            stroke="#052E1C"
+                            strokeWidth="2"
+                            strokeDasharray="6 4"
+                            strokeLinejoin="round"
+                            strokeOpacity={0.78}
+                          />
+                        ))}
+
+                        {comparisonData.points.map((p, i) =>
+                          p.avg5y !== null ? (
+                            <circle
+                              key={`avg-dot-${p.date}`}
+                              cx={comparisonChartModel.xFor(i)}
+                              cy={comparisonChartModel.yFor(p.avg5y)}
+                              r={hoveredCompIdx === i ? 4.5 : 2.2}
+                              fill="#052E1C"
+                              fillOpacity={0.85}
+                            />
+                          ) : null
+                        )}
+
+                        {/* Current Daily Curve */}
+                        <path
+                          d={comparisonChartModel.currentPath}
+                          fill="none"
+                          stroke="#10B981"
+                          strokeWidth="2.6"
+                          strokeLinejoin="round"
+                        />
+
+                        {/* Hover Targets */}
+                        {comparisonData.points.map((p, i) => {
+                          const x = comparisonChartModel.xFor(i);
+                          const colW = Math.max(
+                            8,
+                            comparisonChartModel.plotW /
+                              Math.max(1, comparisonData.points.length)
+                          );
+                          return (
+                            <g
+                              key={`comp-hit-${p.date}`}
+                              onMouseEnter={() => setHoveredCompIdx(i)}
+                              onClick={() => setHoveredCompIdx(i)}
+                              className="cursor-pointer"
+                            >
+                              <rect
+                                x={x - colW / 2}
+                                y={comparisonChartModel.padT}
+                                width={colW}
+                                height={comparisonChartModel.plotH}
+                                fill="transparent"
+                              />
+                              {hoveredCompIdx === i && (
+                                <>
+                                  <line
+                                    x1={x}
+                                    x2={x}
+                                    y1={comparisonChartModel.padT}
+                                    y2={
+                                      comparisonChartModel.padT +
+                                      comparisonChartModel.plotH
+                                    }
+                                    stroke="#052E1C"
+                                    strokeOpacity={0.25}
+                                  />
+                                  <circle
+                                    cx={x}
+                                    cy={comparisonChartModel.yFor(p.current)}
+                                    r={4.5}
+                                    fill="#10B981"
+                                  />
+                                </>
+                              )}
+                            </g>
+                          );
+                        })}
+
+                        <text
+                          x={comparisonChartModel.padL}
+                          y={comparisonChartModel.height - 8}
+                          fontSize="10"
+                          fill="rgba(5, 46, 28, 0.65)"
+                          textAnchor="start"
+                        >
+                          {comparisonData.points[0]?.date}
+                        </text>
+                        {comparisonData.points.length > 2 && (
+                          <text
+                            x={
+                              comparisonChartModel.padL +
+                              comparisonChartModel.plotW / 2
+                            }
+                            y={comparisonChartModel.height - 8}
+                            fontSize="10"
+                            fill="rgba(5, 46, 28, 0.65)"
+                            textAnchor="middle"
+                          >
+                            {
+                              comparisonData.points[
+                                Math.floor(comparisonData.points.length / 2)
+                              ]?.date
+                            }
+                          </text>
+                        )}
+                        <text
+                          x={
+                            comparisonChartModel.width -
+                            comparisonChartModel.padR
+                          }
+                          y={comparisonChartModel.height - 8}
+                          fontSize="10"
+                          fill="rgba(5, 46, 28, 0.65)"
+                          textAnchor="end"
+                        >
+                          {
+                            comparisonData.points[
+                              comparisonData.points.length - 1
+                            ]?.date
+                          }
+                        </text>
+                      </svg>
+                    </div>
+                  </div>
+                )}
+
                 {/* Historical Data Table */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[#052E1C]">
@@ -807,7 +1452,7 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleSaveToSupabase()}
-                      disabled={archiveDays.length === 0 || savingSupabase}
+                      disabled={archiveDays.length === 0 || savingSupabase || syncingDecBaseline}
                       className="px-3 py-1.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       <Database className="w-3.5 h-3.5" />
@@ -819,6 +1464,29 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                           : isAr
                             ? 'حفظ في Supabase'
                             : 'Save to Supabase'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSyncDecemberBaseline()}
+                      disabled={syncingDecBaseline || savingSupabase}
+                      className="px-3 py-1.5 rounded-lg bg-[#052E1C] hover:bg-[#052E1C]/90 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 text-emerald-300 ${syncingDecBaseline ? 'animate-spin' : ''}`}
+                      />
+                      <span>
+                        {syncingDecBaseline
+                          ? isAr
+                            ? syncingDecYear
+                              ? `جاري المزامنة (${syncingDecYear})...`
+                              : 'جاري المزامنة (2021–2025)...'
+                            : syncingDecYear
+                              ? `Syncing (${syncingDecYear})...`
+                              : 'Sync Dec Baseline (5Y)'
+                          : isAr
+                            ? 'مزامنة مرجع ديسمبر (5 سنوات)'
+                            : 'Sync Dec Baseline (5Y)'}
                       </span>
                     </button>
                     <button
@@ -835,13 +1503,24 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
 
                 {supabaseFeedback && (
                   <div
-                    className={`p-2.5 rounded-xl text-xs font-semibold ${
+                    className={`p-3 rounded-xl text-xs ${
                       supabaseFeedback.type === 'ok'
-                        ? 'bg-emerald-50 border border-emerald-600/25 text-emerald-900'
-                        : 'bg-red-50 border border-red-200 text-red-800'
+                        ? 'bg-emerald-50 border border-emerald-600/25 text-emerald-900 font-semibold'
+                        : 'bg-red-50 border border-red-200 text-red-900 space-y-1'
                     }`}
                   >
-                    {supabaseFeedback.msg}
+                    {supabaseFeedback.type === 'ok' ? (
+                      <div>{supabaseFeedback.msg}</div>
+                    ) : (
+                      <>
+                        <div className="font-bold font-mono-tabular">
+                          error.code: {supabaseFeedback.code}
+                        </div>
+                        <div className="font-semibold break-words">
+                          error.message: {supabaseFeedback.msg}
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -861,12 +1540,18 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                         <th className="py-2.5 px-3 text-end font-bold">
                           {isAr ? 'مجموع الهطول (mm)' : 'Precipitation (mm)'}
                         </th>
+                        <th className="py-2.5 px-3 text-end font-bold">
+                          {isAr ? 'الإشعاع الشمسي (MJ/m²)' : 'Solar Radiation (MJ/m²)'}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-bold">
+                          {isAr ? 'ET₀ (mm)' : 'ET₀ (mm)'}
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#052E1C]/10">
                       {archiveLoading ? (
                         <tr>
-                          <td colSpan={4} className="py-6 text-center text-xs text-[#052E1C]/60">
+                          <td colSpan={6} className="py-6 text-center text-xs text-[#052E1C]/60">
                             {isAr
                               ? 'جاري جلب السجلات التاريخية من archive-api.open-meteo.com...'
                               : 'Fetching archive records from archive-api.open-meteo.com...'}
@@ -874,7 +1559,7 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                         </tr>
                       ) : archiveDays.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="py-6 text-center text-xs text-[#052E1C]/60">
+                          <td colSpan={6} className="py-6 text-center text-xs text-[#052E1C]/60">
                             {isAr
                               ? 'لا توجد بيانات معروضة حالياً. اختر المحافظة والتواريخ واضغط تحديث.'
                               : 'No records loaded yet. Select governorate and dates to query.'}
@@ -894,6 +1579,12 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                             </td>
                             <td className="py-2 px-3 text-end font-mono-tabular text-emerald-700 font-bold">
                               {row.precipitationSum.toFixed(1)}
+                            </td>
+                            <td className="py-2 px-3 text-end font-mono-tabular text-orange-700 font-bold">
+                              {row.shortwaveRadiationSum.toFixed(1)}
+                            </td>
+                            <td className="py-2 px-3 text-end font-mono-tabular text-teal-800 font-bold">
+                              {row.et0Mm.toFixed(2)}
                             </td>
                           </tr>
                         ))
@@ -1092,8 +1783,13 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
           </div>
 
           {yearlyError && (
-            <div className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-800">
-              {yearlyError}
+            <div className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 space-y-1">
+              <div className="font-bold font-mono-tabular">
+                error.code: {yearlyError.code}
+              </div>
+              <div className="font-semibold break-words">
+                error.message: {yearlyError.message}
+              </div>
             </div>
           )}
 

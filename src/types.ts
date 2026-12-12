@@ -31,7 +31,9 @@ export interface DailyClimatePoint {
   dayLabelAr: string;
   dayLabelEn: string;
   solarKwh: number; // kWh/m2
+  solarMj: number; // MJ/m2 (shortwave_radiation_sum)
   rainMm: number; // mm
+  et0Mm: number; // mm/day (et0_fao_evapotranspiration)
   tempMax: number;
   tempMin: number;
   humidity: number; // %
@@ -43,6 +45,8 @@ export interface HistoricalClimateDay {
   tempMax: number;
   tempMin: number;
   precipitationSum: number;
+  shortwaveRadiationSum: number; // MJ/m2
+  et0Mm: number; // mm/day (et0_fao_evapotranspiration)
 }
 
 export interface PredictiveRecommendation {

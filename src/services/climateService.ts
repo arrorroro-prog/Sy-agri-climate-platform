@@ -18,7 +18,9 @@ function buildFallbackForecast(gov: GovernorateInfo): DailyClimatePoint[] {
       dayLabelAr: i === 0 ? 'اليوم' : AR_DAYS[d.getDay()],
       dayLabelEn: i === 0 ? 'Today' : EN_DAYS[d.getDay()],
       solarKwh: solar,
+      solarMj: Number((solar * 3.6).toFixed(1)),
       rainMm: rainSpike,
+      et0Mm: Number(Math.max(1.2, 1.5 + (solar - 3.5) * 0.72 + wave * 0.35).toFixed(2)),
       tempMax: Math.round(18 + (gov.baseSolarKwh - 4.5) * 3.5 + wave * 2),
       tempMin: Math.round(8 + (gov.baseSolarKwh - 4.5) * 2.1 + wave * 1.5),
       humidity,
@@ -32,7 +34,7 @@ export async function fetchGovernorateForecast(gov: GovernorateInfo): Promise<{
   days: DailyClimatePoint[];
   source: 'live' | 'model';
 }> {
-  const url = `https://api.open-meteo.com/v1/forecast?latitude=${gov.lat}&longitude=${gov.lng}&daily=shortwave_radiation_sum,precipitation_sum,temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean,wind_speed_10m_max&timezone=Asia%2FDamascus&forecast_days=7`;
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${gov.lat}&longitude=${gov.lng}&daily=shortwave_radiation_sum,precipitation_sum,temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean,wind_speed_10m_max,et0_fao_evapotranspiration&timezone=Asia%2FDamascus&forecast_days=7`;
 
   try {
     const controller = new AbortController();
@@ -49,7 +51,9 @@ export async function fetchGovernorateForecast(gov: GovernorateInfo): Promise<{
       const mjPerM2 = Number(daily.shortwave_radiation_sum?.[idx] ?? gov.baseSolarKwh * 3.6);
       // 1 kWh/m2 = 3.6 MJ/m2
       const solarKwh = Number((mjPerM2 / 3.6).toFixed(2));
+      const solarMj = Number(mjPerM2.toFixed(1));
       const rainMm = Number((daily.precipitation_sum?.[idx] ?? 0).toFixed(1));
+      const et0Mm = Number((daily.et0_fao_evapotranspiration?.[idx] ?? 3.2).toFixed(2));
       const tempMax = Math.round(daily.temperature_2m_max?.[idx] ?? 22);
       const tempMin = Math.round(daily.temperature_2m_min?.[idx] ?? 10);
       const humidity = Math.round(daily.relative_humidity_2m_mean?.[idx] ?? gov.baseHumidity);
@@ -59,7 +63,9 @@ export async function fetchGovernorateForecast(gov: GovernorateInfo): Promise<{
         dayLabelAr: idx === 0 ? 'اليوم' : AR_DAYS[d.getDay()],
         dayLabelEn: idx === 0 ? 'Today' : EN_DAYS[d.getDay()],
         solarKwh,
+        solarMj,
         rainMm,
+        et0Mm,
         tempMax,
         tempMin,
         humidity,
@@ -184,23 +190,26 @@ export async function fetchHistoricalArchive(params: {
   lon: number;
   startDate: string;
   endDate: string;
+  timeoutMs?: number;
 }): Promise<{
   days: {
     date: string;
     tempMax: number;
     tempMin: number;
     precipitationSum: number;
+    shortwaveRadiationSum: number;
+    et0Mm: number;
   }[];
 }> {
-  const { lat, lon, startDate, endDate } = params;
+  const { lat, lon, startDate, endDate, timeoutMs = 8000 } = params;
   const url =
     'https://archive-api.open-meteo.com/v1/archive' +
     `?latitude=${lat}&longitude=${lon}` +
     `&start_date=${startDate}&end_date=${endDate}` +
-    '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto';
+    '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,shortwave_radiation_sum,et0_fao_evapotranspiration&timezone=auto';
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { signal: controller.signal });
     clearTimeout(timer);
@@ -218,6 +227,8 @@ export async function fetchHistoricalArchive(params: {
       tempMax: Number((daily.temperature_2m_max?.[idx] ?? 0).toFixed(1)),
       tempMin: Number((daily.temperature_2m_min?.[idx] ?? 0).toFixed(1)),
       precipitationSum: Number((daily.precipitation_sum?.[idx] ?? 0).toFixed(1)),
+      shortwaveRadiationSum: Number((daily.shortwave_radiation_sum?.[idx] ?? 0).toFixed(1)),
+      et0Mm: Number((daily.et0_fao_evapotranspiration?.[idx] ?? 0).toFixed(2)),
     }));
 
     return { days };

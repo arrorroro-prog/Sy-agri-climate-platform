@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Bell,
@@ -12,13 +12,19 @@ import {
   CheckCheck,
   Menu,
   X,
+  Clock,
+  MapPin,
 } from 'lucide-react';
 import { Language, NotificationRecord } from '../types';
 import { getGovernorateById } from '../data/syriaData';
+import { ARCHIVE_GOVERNORATES } from '../services/climateService';
+import { playClockTick, playHourlyChime } from '../utils/audioAlert';
 
 interface TopHeaderProps {
   lang: Language;
   onToggleLang: () => void;
+  selectedGovId: string;
+  onSelectGov: (govId: string) => void;
   user: User | null;
   isSuperAdmin: boolean;
   onSignIn: () => void;
@@ -37,6 +43,8 @@ interface TopHeaderProps {
 export const TopHeader: React.FC<TopHeaderProps> = ({
   lang,
   onToggleLang,
+  selectedGovId,
+  onSelectGov,
   user,
   isSuperAdmin,
   onSignIn,
@@ -53,7 +61,86 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 }) => {
   const [notifOpen, setNotifOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [now, setNow] = useState<Date>(() => new Date());
+  const [clockSoundEnabled, setClockSoundEnabled] = useState(false); // Muted by default
+  const [hourlyChimeOnly, setHourlyChimeOnly] = useState(false);
+  const lastChimedHourRef = useRef<string>('');
   const isAr = lang === 'ar';
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const current = new Date();
+      setNow(current);
+      if (clockSoundEnabled) {
+        const parts = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Damascus',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false,
+          hourCycle: 'h23',
+        }).formatToParts(current);
+        const h = parts.find((p) => p.type === 'hour')?.value || '';
+        const m = parts.find((p) => p.type === 'minute')?.value || '';
+        const s = parts.find((p) => p.type === 'second')?.value || '';
+        const hourKey = `${current.toISOString().slice(0, 10)}-${h}`;
+
+        if (m === '00' && s === '00' && lastChimedHourRef.current !== hourKey) {
+          lastChimedHourRef.current = hourKey;
+          playHourlyChime();
+        } else if (!hourlyChimeOnly) {
+          playClockTick();
+        }
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [clockSoundEnabled, hourlyChimeOnly]);
+
+  const clockFormatters = useMemo(() => {
+    const dateLocale = isAr ? 'ar-SY-u-nu-latn' : 'en-GB';
+    return {
+      damascusDate: new Intl.DateTimeFormat(dateLocale, {
+        timeZone: 'Asia/Damascus',
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit',
+      }),
+      damascusDateCompact: new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Damascus',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }),
+      damascusTime: new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Damascus',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+        hourCycle: 'h23',
+      }),
+      utcDate: new Intl.DateTimeFormat(dateLocale, {
+        timeZone: 'UTC',
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit',
+      }),
+      utcDateCompact: new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'UTC',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }),
+      utcTime: new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'UTC',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+        hourCycle: 'h23',
+      }),
+    };
+  }, [isAr]);
 
   const navItems = [
     { id: 'map-section', labelAr: 'خريطة المحاصيل', labelEn: 'Crop Map' },
@@ -72,6 +159,135 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-[#FBF9F5]/95 backdrop-blur-md border-b border-[#052E1C]/10">
+      {/* Compact Live Dual-Timezone Utility Bar (Asia/Damascus + UTC/GMT + Clock Audio + 14-Gov Sync) */}
+      <div className="bg-[#052E1C] text-white/90 border-b border-emerald-500/20">
+        <div className="max-w-[1400px] mx-auto px-3 sm:px-6 lg:px-8 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] sm:text-xs">
+          {/* Clocks Cluster */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Clock className="w-3 h-3 text-emerald-400 shrink-0" />
+              <span className="font-semibold text-emerald-300 whitespace-nowrap">
+                {isAr ? 'دمشق:' : 'Damascus:'}
+              </span>
+              <span dir="ltr" className="font-mono-tabular font-bold text-white whitespace-nowrap">
+                {clockFormatters.damascusTime.format(now)}
+              </span>
+              <span className="text-white/40">·</span>
+              <span className="hidden sm:inline text-white/80 whitespace-nowrap">
+                {clockFormatters.damascusDate.format(now)}
+              </span>
+              <span dir="ltr" className="sm:hidden font-mono-tabular text-white/80 whitespace-nowrap">
+                {clockFormatters.damascusDateCompact.format(now)}
+              </span>
+            </div>
+
+            <span className="hidden md:inline text-white/25">|</span>
+
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-semibold text-emerald-300 whitespace-nowrap">
+                {isAr ? 'GMT/UTC:' : 'GMT / UTC:'}
+              </span>
+              <span dir="ltr" className="font-mono-tabular font-bold text-white whitespace-nowrap">
+                {clockFormatters.utcTime.format(now)}
+              </span>
+              <span className="text-white/40">·</span>
+              <span className="hidden sm:inline text-white/80 whitespace-nowrap">
+                {clockFormatters.utcDate.format(now)}
+              </span>
+              <span dir="ltr" className="sm:hidden font-mono-tabular text-white/80 whitespace-nowrap">
+                {clockFormatters.utcDateCompact.format(now)}
+              </span>
+            </div>
+          </div>
+
+          {/* Compact Audio Toggle + 14-Governorate Favorite Sync Dropdown */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !clockSoundEnabled;
+                setClockSoundEnabled(next);
+                if (next && !hourlyChimeOnly) {
+                  playClockTick();
+                } else if (next && hourlyChimeOnly) {
+                  playHourlyChime();
+                }
+              }}
+              title={
+                clockSoundEnabled
+                  ? isAr
+                    ? 'كتم صوت الساعة'
+                    : 'Mute clock sound'
+                  : isAr
+                    ? 'تشغيل صوت الساعة'
+                    : 'Enable clock sound'
+              }
+              aria-label={isAr ? 'تشغيل أو كتم صوت الساعة' : 'Toggle clock sound'}
+              className={`h-6 px-2 rounded border text-[10px] sm:text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                clockSoundEnabled
+                  ? 'bg-emerald-600/35 border-emerald-400/50 text-emerald-200'
+                  : 'bg-white/5 border-white/15 text-white/70 hover:text-white'
+              }`}
+            >
+              {clockSoundEnabled ? (
+                <Volume2 className="w-3 h-3 text-emerald-300" />
+              ) : (
+                <VolumeX className="w-3 h-3" />
+              )}
+              <span className="hidden sm:inline">
+                {clockSoundEnabled
+                  ? isAr
+                    ? 'صوت الساعة'
+                    : 'Tick On'
+                  : isAr
+                    ? 'مكتوم'
+                    : 'Muted'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const nextHourly = !hourlyChimeOnly;
+                setHourlyChimeOnly(nextHourly);
+                if (!clockSoundEnabled && nextHourly) {
+                  setClockSoundEnabled(true);
+                  playHourlyChime();
+                }
+              }}
+              title={
+                isAr
+                  ? 'تنبيه لطيف على رأس كل ساعة فقط'
+                  : 'Gentle chime on top of each hour only'
+              }
+              className={`h-6 px-2 rounded border text-[10px] sm:text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                hourlyChimeOnly
+                  ? 'bg-amber-500/25 border-amber-300/50 text-amber-200'
+                  : 'bg-white/5 border-white/15 text-white/70 hover:text-white'
+              }`}
+            >
+              {isAr ? 'رأس الساعة' : 'Hourly'}
+            </button>
+
+            <div className="flex items-center gap-1 bg-white/10 border border-white/20 rounded px-1.5 h-6">
+              <MapPin className="w-3 h-3 text-emerald-300 shrink-0" />
+              <select
+                aria-label={isAr ? 'المحافظة المفضلة' : 'Favorite governorate'}
+                value={selectedGovId}
+                onChange={(e) => onSelectGov(e.target.value)}
+                className="bg-transparent text-white text-[11px] font-bold focus:outline-none cursor-pointer pr-1"
+              >
+                {ARCHIVE_GOVERNORATES.map((g) => (
+                  <option key={g.id} value={g.id} className="text-[#052E1C] bg-white">
+                    {isAr ? g.nameAr : g.nameEn}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
         {/* Zone 1: Brand Wordmark */}
         <button
