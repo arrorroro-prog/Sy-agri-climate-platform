@@ -34,8 +34,10 @@ import {
   ARCHIVE_GOVERNORATES,
   buildPredictiveRecommendation,
   fetchGovernorateForecast,
+  getFrostPreventiveGuidance,
 } from './services/climateService';
 import { playNotificationChime } from './utils/audioAlert';
+import { Share2 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopHeader } from './components/TopHeader';
 import { ClimateForecastHeader } from './components/ClimateForecastHeader';
@@ -57,6 +59,12 @@ const DEFAULT_DATA_HUB: DataHubConfigRecord = {
     'يدعم مركز البيانات التحديث التلقائي من نماذج Google Colab وربط جداول Google Sheets وتضمين تقارير Looker Studio و Tableau.',
   notesEn:
     'The Data Hub supports Google Colab predictive outputs, live Google Sheets CSV sync, and embedded Looker Studio & Tableau analytics.',
+};
+
+const SOCIAL_LINKS = {
+  facebook: 'https://www.facebook.com/', // ضع رابط صفحتك هنا
+  linkedin: 'https://www.linkedin.com/', // ضع رابط حسابك هنا
+  x: 'https://x.com/', // ضع رابط حسابك هنا
 };
 
 function MainPlatform() {
@@ -108,6 +116,10 @@ function MainPlatform() {
 
   // Notifications & Audio state
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
   const [seenNotifCount, setSeenNotifCount] = useState<number>(() => {
     const stored = localStorage.getItem('syria_agri_seen_notifs');
     return stored ? Number(stored) || 0 : 0;
@@ -232,7 +244,7 @@ function MainPlatform() {
           .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
         setNotifications(items);
         if (!initialNotifLoadRef.current && snap.docChanges().some((c) => c.type === 'added')) {
-          if (soundEnabled) {
+          if (soundEnabledRef.current) {
             playNotificationChime();
           }
         }
@@ -258,7 +270,7 @@ function MainPlatform() {
       unsubNotif();
       unsubDataHub();
     };
-  }, [soundEnabled]);
+  }, []);
 
   // User-scoped Firestore Listeners (only when signed in)
   useEffect(() => {
@@ -380,6 +392,20 @@ function MainPlatform() {
     };
     return buildPredictiveRecommendation(fallbackToday, tomorrowClimate, selectedGov);
   }, [todayClimate, tomorrowClimate, selectedGov]);
+
+  const frostGuidance = useMemo(() => getFrostPreventiveGuidance(forecast), [forecast]);
+  const whatsappShareUrl = useMemo(() => {
+    const govName = lang === 'ar' ? selectedGov.nameAr : selectedGov.nameEn;
+    const minTempLabel =
+      frostGuidance.minTemp !== null ? `${frostGuidance.minTemp}°C` : '--';
+    const adviceText =
+      lang === 'ar' ? frostGuidance.adviceAr : frostGuidance.adviceEn;
+    const message =
+      lang === 'ar'
+        ? `تنبيه الصقيع الزراعي — محافظة ${govName}\nأدنى حرارة صغرى متوقعة (7 أيام): ${minTempLabel}\nالتوصية الوقائية: ${adviceText}`
+        : `Agricultural Frost Alert — ${govName}\n7-Day Min Temp: ${minTempLabel}\nPreventive Guidance: ${adviceText}`;
+    return `https://wa.me/?text=${encodeURIComponent(message)}`;
+  }, [lang, selectedGov.nameAr, selectedGov.nameEn, frostGuidance]);
 
   const unreadCount = Math.max(0, notifications.length - seenNotifCount);
 
@@ -543,36 +569,103 @@ function MainPlatform() {
         )}
       </main>
 
-      {/* Clean Editorial Footer */}
-      <footer className="border-t border-[#052E1C]/10 bg-[#FBF9F5] py-8">
-        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#052E1C]/65">
-          <div>
-            {lang === 'ar'
-              ? `© ${new Date().getFullYear()} منظومة الزراعة الذكية والتنبؤ المناخي - سوريا (${SYRIA_GOVERNORATES.length} محافظة)`
-              : `© ${new Date().getFullYear()} Syria Smart Agriculture & Climate Forecasting Platform (14 Governorates)`}
+      {/* Elegant Footer with Social Links & WhatsApp Frost Alert Share */}
+      <footer className="border-t border-[#052E1C]/10 bg-white/80 py-8">
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-5">
+          <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+            <div className="text-xs sm:text-sm font-semibold text-[#052E1C]/75 text-center md:text-start">
+              {lang === 'ar'
+                ? `© ${new Date().getFullYear()} منظومة الزراعة الذكية والتنبؤ المناخي - سوريا (${SYRIA_GOVERNORATES.length} محافظة)`
+                : `© ${new Date().getFullYear()} Syria Smart Agriculture & Climate Forecasting Platform (14 Governorates)`}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {/* WhatsApp Frost Warning Share Button */}
+              <a
+                href={whatsappShareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3.5 py-2 rounded-lg bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors whitespace-nowrap"
+              >
+                <Share2 className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {lang === 'ar'
+                    ? 'مشاركة تحذير الصقيع عبر واتساب'
+                    : 'Share Frost Alert on WhatsApp'}
+                </span>
+              </a>
+
+              {/* Social Links (Facebook, LinkedIn, X) */}
+              <div className="flex items-center gap-2">
+                <a
+                  href={SOCIAL_LINKS.facebook}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Facebook"
+                  title="Facebook"
+                  className="w-9 h-9 rounded-lg border border-[#052E1C]/15 bg-[#FBF9F5] hover:border-emerald-600 hover:text-emerald-700 text-[#052E1C]/80 flex items-center justify-center transition-colors"
+                >
+                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M22 12c0-5.523-4.477-10-10-10S2 6.477 2 12c0 4.991 3.657 9.128 8.438 9.878v-6.987h-2.54V12h2.54V9.797c0-2.506 1.492-3.89 3.777-3.89 1.094 0 2.238.195 2.238.195v2.46h-1.26c-1.243 0-1.63.771-1.63 1.562V12h2.773l-.443 2.89h-2.33v6.988C18.343 21.128 22 16.991 22 12z" />
+                  </svg>
+                </a>
+                <a
+                  href={SOCIAL_LINKS.linkedin}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="LinkedIn"
+                  title="LinkedIn"
+                  className="w-9 h-9 rounded-lg border border-[#052E1C]/15 bg-[#FBF9F5] hover:border-emerald-600 hover:text-emerald-700 text-[#052E1C]/80 flex items-center justify-center transition-colors"
+                >
+                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
+                  </svg>
+                </a>
+                <a
+                  href={SOCIAL_LINKS.x}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="X"
+                  title="X"
+                  className="w-9 h-9 rounded-lg border border-[#052E1C]/15 bg-[#FBF9F5] hover:border-emerald-600 hover:text-emerald-700 text-[#052E1C]/80 flex items-center justify-center transition-colors"
+                >
+                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                  </svg>
+                </a>
+              </div>
+            </div>
           </div>
-          <div className="flex items-center gap-5">
-            <button
-              type="button"
-              onClick={() => scrollToSection('map-section')}
-              className="hover:text-[#052E1C] cursor-pointer"
-            >
-              {lang === 'ar' ? 'خريطة المحاصيل' : 'Crop Map'}
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('ecosystem-section')}
-              className="hover:text-[#052E1C] cursor-pointer"
-            >
-              {lang === 'ar' ? 'بوابة المزارعين' : 'Farmers Portal'}
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('datahub-section')}
-              className="hover:text-[#052E1C] cursor-pointer"
-            >
-              {lang === 'ar' ? 'مركز البيانات' : 'Data Hub'}
-            </button>
+
+          <div className="pt-4 border-t border-[#052E1C]/10 flex flex-wrap items-center justify-between gap-4 text-xs text-[#052E1C]/65">
+            <div className="flex items-center gap-5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => scrollToSection('map-section')}
+                className="hover:text-[#052E1C] cursor-pointer"
+              >
+                {lang === 'ar' ? 'خريطة المحاصيل' : 'Crop Map'}
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection('ecosystem-section')}
+                className="hover:text-[#052E1C] cursor-pointer"
+              >
+                {lang === 'ar' ? 'بوابة المزارعين' : 'Farmers Portal'}
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection('datahub-section')}
+                className="hover:text-[#052E1C] cursor-pointer"
+              >
+                {lang === 'ar' ? 'مركز البيانات' : 'Data Hub'}
+              </button>
+            </div>
+            <span className="font-mono-tabular">
+              {lang === 'ar'
+                ? `${selectedGov.nameAr} · أدنى صغرى 7 أيام: ${frostGuidance.minTemp !== null ? `${frostGuidance.minTemp}°C` : '—'}`
+                : `${selectedGov.nameEn} · 7-Day Min: ${frostGuidance.minTemp !== null ? `${frostGuidance.minTemp}°C` : '—'}`}
+            </span>
           </div>
         </div>
       </footer>

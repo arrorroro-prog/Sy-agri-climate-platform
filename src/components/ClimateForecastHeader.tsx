@@ -19,6 +19,9 @@ import {
   PredictiveRecommendation,
 } from '../types';
 import { SYRIA_GOVERNORATES } from '../data/syriaData';
+import { getFrostPreventiveGuidance } from '../services/climateService';
+import { SmartFertilizationCard } from './SmartFertilizationCard';
+import { SeasonalYieldCard } from './SeasonalYieldCard';
 import {
   extractSupabaseError,
   supabase,
@@ -1436,38 +1439,16 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
 
               {/* Automatic Frost Preventive Recommendation Box */}
               {agriRiskIndicators.minUpcomingTemp !== null && (() => {
-                const minT = agriRiskIndicators.minUpcomingTemp;
-                const level = minT <= 2 ? 'frost' : minT <= 4 ? 'caution' : 'safe';
+                const guidance = getFrostPreventiveGuidance(forecast);
+                const level = guidance.level;
                 const boxStyle =
                   level === 'frost'
                     ? 'bg-red-50 border-red-200 text-red-900'
                     : level === 'caution'
                       ? 'bg-orange-50 border-orange-200 text-orange-900'
                       : 'bg-emerald-50 border-emerald-200 text-emerald-900';
-                const titleText =
-                  level === 'frost'
-                    ? isAr
-                      ? `تحذير صقيع مباشر (أدنى صغرى ${minT}°C)`
-                      : `Direct Frost Warning (Min ${minT}°C)`
-                    : level === 'caution'
-                      ? isAr
-                        ? `تنبيه احترازي (أدنى صغرى ${minT}°C)`
-                        : `Precautionary Alert (Min ${minT}°C)`
-                      : isAr
-                        ? `نطاق آمن (أدنى صغرى ${minT}°C)`
-                        : `Safe Thermal Range (Min ${minT}°C)`;
-                const adviceText =
-                  level === 'frost'
-                    ? isAr
-                      ? 'إجراء عاجل قبل الغروب: نفّذ رياً وقائياً خفيفاً للتربة الجافة، وغطِّ شتلات الخضار والبطاطا بالبلاستيك أو القماش الزراعي، وأجّل التقليم والتسميد الآزوتي.'
-                      : 'Urgent pre-sunset action: apply light preventive irrigation on dry soil, cover vegetable & potato seedlings with plastic or agro-fleece, and postpone pruning & nitrogen fertilization.'
-                    : level === 'caution'
-                      ? isAr
-                        ? 'استعداد مبكر: راقب الحرارة الليلية في المنخفضات، وجهّز أغطية الحماية للشتلات الحساسة، وتجنّب رش المبيدات في ساعات المساء المتأخرة.'
-                        : 'Early preparation: monitor night temperatures in low-lying fields, ready protective covers for sensitive seedlings, and avoid late-evening pesticide spraying.'
-                      : isAr
-                        ? 'لا يتوقع صقيع خلال الأيام السبعة القادمة؛ استمر في برنامج الري والمتابعة المعتاد.'
-                        : 'No frost is expected over the next 7 days; continue standard irrigation and crop monitoring.';
+                const titleText = isAr ? guidance.titleAr : guidance.titleEn;
+                const adviceText = isAr ? guidance.adviceAr : guidance.adviceEn;
 
                 return (
                   <div className={`mt-3 p-3 rounded-lg border text-[11px] leading-relaxed ${boxStyle}`}>
@@ -1488,6 +1469,28 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Smart Crop & Fertilization Guide Card */}
+        <SmartFertilizationCard
+          lang={lang}
+          selectedGov={selectedGov}
+          forecast={forecast}
+          activeDay={activeDay}
+          loading={loading}
+          onOpenAdvisorySection={onOpenAdvisorySection}
+        />
+
+        {/* Seasonal Yield Estimator Card */}
+        <SeasonalYieldCard
+          lang={lang}
+          selectedGov={selectedGov}
+          onSelectGov={onSelectGov}
+          forecast={forecast}
+          rainDeviationPct={agriRiskIndicators.rainDeviationPct}
+          avg7DayDeficit={agriRiskIndicators.avg7DayDeficit}
+          frostDaysCount={agriRiskIndicators.frostDays.length}
+          loading={loading}
+        />
       </div>
     </section>
   );

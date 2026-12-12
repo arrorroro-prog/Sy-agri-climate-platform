@@ -160,6 +160,70 @@ export function buildPredictiveRecommendation(
   };
 }
 
+export interface FrostPreventiveGuidance {
+  minTemp: number | null;
+  level: 'frost' | 'caution' | 'safe';
+  titleAr: string;
+  titleEn: string;
+  adviceAr: string;
+  adviceEn: string;
+}
+
+export function getFrostPreventiveGuidance(
+  forecast: DailyClimatePoint[]
+): FrostPreventiveGuidance {
+  if (forecast.length === 0) {
+    return {
+      minTemp: null,
+      level: 'safe',
+      titleAr: 'نطاق آمن',
+      titleEn: 'Safe Thermal Range',
+      adviceAr:
+        'لا يتوقع صقيع خلال الأيام السبعة القادمة؛ استمر في برنامج الري والمتابعة المعتاد.',
+      adviceEn:
+        'No frost is expected over the next 7 days; continue standard irrigation and crop monitoring.',
+    };
+  }
+
+  const minTemp = Math.min(...forecast.map((d) => d.tempMin));
+  if (minTemp <= 2) {
+    return {
+      minTemp,
+      level: 'frost',
+      titleAr: `تحذير صقيع مباشر (أدنى صغرى ${minTemp}°C)`,
+      titleEn: `Direct Frost Warning (Min ${minTemp}°C)`,
+      adviceAr:
+        'إجراء عاجل قبل الغروب: نفّذ رياً وقائياً خفيفاً للتربة الجافة، وغطِّ شتلات الخضار والبطاطا بالبلاستيك أو القماش الزراعي، وأجّل التقليم والتسميد الآزوتي.',
+      adviceEn:
+        'Urgent pre-sunset action: apply light preventive irrigation on dry soil, cover vegetable & potato seedlings with plastic or agro-fleece, and postpone pruning & nitrogen fertilization.',
+    };
+  }
+
+  if (minTemp <= 4) {
+    return {
+      minTemp,
+      level: 'caution',
+      titleAr: `تنبيه احترازي (أدنى صغرى ${minTemp}°C)`,
+      titleEn: `Precautionary Alert (Min ${minTemp}°C)`,
+      adviceAr:
+        'استعداد مبكر: راقب الحرارة الليلية في المنخفضات، وجهّز أغطية الحماية للشتلات الحساسة، وتجنّب رش المبيدات في ساعات المساء المتأخرة.',
+      adviceEn:
+        'Early preparation: monitor night temperatures in low-lying fields, ready protective covers for sensitive seedlings, and avoid late-evening pesticide spraying.',
+    };
+  }
+
+  return {
+    minTemp,
+    level: 'safe',
+    titleAr: `نطاق آمن (أدنى صغرى ${minTemp}°C)`,
+    titleEn: `Safe Thermal Range (Min ${minTemp}°C)`,
+    adviceAr:
+      'لا يتوقع صقيع خلال الأيام السبعة القادمة؛ استمر في برنامج الري والمتابعة المعتاد.',
+    adviceEn:
+      'No frost is expected over the next 7 days; continue standard irrigation and crop monitoring.',
+  };
+}
+
 export interface ArchiveGovernorateOption {
   id: string;
   nameAr: string;
