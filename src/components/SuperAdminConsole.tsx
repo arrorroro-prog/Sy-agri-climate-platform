@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   addDoc,
   collection,
@@ -13,6 +14,8 @@ import {
   BellPlus,
   CheckCircle2,
   Database,
+  Download,
+  QrCode,
   ShieldCheck,
   Trash2,
   XCircle,
@@ -65,6 +68,42 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   const [colabUrl, setColabUrl] = useState(dataHubConfig.colabNotebookUrl || '');
   const [notesAr, setNotesAr] = useState(dataHubConfig.notesAr || '');
   const [notesEn, setNotesEn] = useState(dataHubConfig.notesEn || '');
+
+  // High-res 1024x1024 Presentation QR Code
+  const PRESENTATION_URL = 'https://sy-agri-climate-platform.pages.dev';
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+
+  useEffect(() => {
+    let active = true;
+    QRCode.toDataURL(PRESENTATION_URL, {
+      width: 1024,
+      margin: 4,
+      errorCorrectionLevel: 'H',
+      color: {
+        dark: '#000000',
+        light: '#FFFFFF',
+      },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        // Ignore unexpected canvas error
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleDownloadQr = () => {
+    if (!qrDataUrl) return;
+    const link = document.createElement('a');
+    link.href = qrDataUrl;
+    link.download = 'sy-agri-qr.png';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   const handleApproveRegistration = async (reg: RegistrationRecord) => {
     const batch = writeBatch(db);
@@ -565,6 +604,49 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             )}
           </div>
         )}
+
+        {/* Presentation QR Code Generator (Admin Only) */}
+        <div className="mt-6 bg-white/5 border border-white/10 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-20 h-20 rounded-xl bg-white p-1.5 shrink-0 flex items-center justify-center">
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt="QR Code — https://sy-agri-climate-platform.pages.dev"
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <QrCode className="w-8 h-8 text-[#052E1C]" />
+              )}
+            </div>
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300 mb-1">
+                <QrCode className="w-4 h-4" />
+                <span>
+                  {isAr ? 'رمز QR عالي الدقة للعرض التقديمي' : 'High-Res Presentation QR Code'}
+                </span>
+              </div>
+              <div className="text-xs font-mono-tabular text-white/90 break-all">
+                {PRESENTATION_URL}
+              </div>
+              <div className="text-[11px] text-white/65 font-mono-tabular mt-1">
+                1024 × 1024 PNG · #000000 / #FFFFFF · sy-agri-qr.png
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleDownloadQr}
+            disabled={!qrDataUrl}
+            className="px-4 py-2.5 rounded-lg gloss-emerald text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Download className="w-4 h-4" />
+            <span>
+              {isAr ? 'تحميل رمز QR للعرض التقديمي' : 'Download Presentation QR'}
+            </span>
+          </button>
+        </div>
       </div>
     </section>
   );
