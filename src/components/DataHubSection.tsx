@@ -3,6 +3,7 @@ import {
   BarChart3,
   Calendar,
   CloudRain,
+  Database,
   Download,
   ExternalLink,
   FileSpreadsheet,
@@ -21,6 +22,7 @@ import {
   ARCHIVE_GOVERNORATES,
   fetchHistoricalArchive,
 } from '../services/climateService';
+import { supabase } from '../supabaseClient';
 
 interface DataHubSectionProps {
   lang: Language;
@@ -70,6 +72,39 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
   const [sheetRows, setSheetRows] = useState<string[][]>([]);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState('');
+
+  // Supabase Climate Forecasts Upsert & Yearly Summary State
+  const [savingSupabase, setSavingSupabase] = useState(false);
+  const [supabaseFeedback, setSupabaseFeedback] = useState<{
+    type: 'ok' | 'err';
+    msg: string;
+  } | null>(null);
+  const [yearlySummaries, setYearlySummaries] = useState<Record<string, unknown>[]>([]);
+  const [yearlyLoading, setYearlyLoading] = useState(false);
+  const [yearlyError, setYearlyError] = useState('');
+
+  const fetchYearlySummaries = async () => {
+    setYearlyLoading(true);
+    setYearlyError('');
+    try {
+      const { data, error } = await supabase
+        .from('climate_yearly_summary')
+        .select('*')
+        .limit(50);
+      if (error) throw error;
+      setYearlySummaries((data as Record<string, unknown>[]) || []);
+    } catch (err) {
+      setYearlyError(
+        err instanceof Error
+          ? err.message
+          : isAr
+            ? 'تعذر قراءة جدول climate_yearly_summary من Supabase.'
+            : 'Failed to load climate_yearly_summary from Supabase.'
+      );
+    } finally {
+      setYearlyLoading(false);
+    }
+  };
 
   const selectedArchiveGov = useMemo(
     () =>
@@ -127,8 +162,53 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
 
   useEffect(() => {
     void loadArchiveData('damascus', '2025-11-01', '2025-11-30');
+    void fetchYearlySummaries();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleSaveToSupabase = async () => {
+    if (archiveDays.length === 0) return;
+    setSavingSupabase(true);
+    setSupabaseFeedback(null);
+    const issuedAt = new Date().toISOString().slice(0, 10);
+    const rows = archiveDays.map((d) => ({
+      governorate: selectedArchiveGov.nameEn,
+      issued_at: issuedAt,
+      target_date: d.date,
+      source: 'open-meteo-archive',
+      temp_max: d.tempMax,
+      temp_min: d.tempMin,
+      precip_sum: d.precipitationSum,
+    }));
+
+    try {
+      const { error } = await supabase
+        .from('climate_forecasts')
+        .upsert(rows, {
+          onConflict: 'governorate,issued_at,target_date,source',
+        });
+      if (error) throw error;
+      setSupabaseFeedback({
+        type: 'ok',
+        msg: isAr
+          ? `تم حفظ/تحديث ${rows.length} صفاً في Supabase (${selectedArchiveGov.nameAr}).`
+          : `Saved ${rows.length} rows to Supabase (${selectedArchiveGov.nameEn}).`,
+      });
+      void fetchYearlySummaries();
+    } catch (err) {
+      setSupabaseFeedback({
+        type: 'err',
+        msg:
+          err instanceof Error
+            ? err.message
+            : isAr
+              ? 'فشل الحفظ في Supabase.'
+              : 'Failed to save rows to Supabase.',
+      });
+    } finally {
+      setSavingSupabase(false);
+    }
+  };
 
   const archiveSummary = useMemo(() => {
     if (archiveDays.length === 0) {
@@ -717,22 +797,53 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                 )}
 
                 {/* Historical Data Table */}
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-[#052E1C]">
                     {isAr
                       ? `الجدول اليومي التاريخي — ${selectedArchiveGov.nameAr}`
                       : `Historical Daily Records — ${selectedArchiveGov.nameEn}`}
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleExportArchiveCsv}
-                    disabled={archiveDays.length === 0}
-                    className="px-3 py-1.5 rounded-lg border border-[#052E1C]/15 hover:border-emerald-600 text-xs font-bold text-[#052E1C] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <Download className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>{isAr ? 'تصدير CSV' : 'Export CSV'}</span>
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveToSupabase()}
+                      disabled={archiveDays.length === 0 || savingSupabase}
+                      className="px-3 py-1.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Database className="w-3.5 h-3.5" />
+                      <span>
+                        {savingSupabase
+                          ? isAr
+                            ? 'جاري الحفظ...'
+                            : 'Saving...'
+                          : isAr
+                            ? 'حفظ في Supabase'
+                            : 'Save to Supabase'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportArchiveCsv}
+                      disabled={archiveDays.length === 0}
+                      className="px-3 py-1.5 rounded-lg border border-[#052E1C]/15 hover:border-emerald-600 text-xs font-bold text-[#052E1C] flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>{isAr ? 'تصدير CSV' : 'Export CSV'}</span>
+                    </button>
+                  </div>
                 </div>
+
+                {supabaseFeedback && (
+                  <div
+                    className={`p-2.5 rounded-xl text-xs font-semibold ${
+                      supabaseFeedback.type === 'ok'
+                        ? 'bg-emerald-50 border border-emerald-600/25 text-emerald-900'
+                        : 'bg-red-50 border border-red-200 text-red-800'
+                    }`}
+                  >
+                    {supabaseFeedback.msg}
+                  </div>
+                )}
 
                 <div className="max-h-64 overflow-y-auto border border-[#052E1C]/10 rounded-xl">
                   <table className="w-full text-start border-collapse text-xs sm:text-sm">
@@ -952,6 +1063,92 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
               )}
             </div>
           </div>
+        </div>
+
+        {/* Saved Yearly Summaries from Supabase (public.climate_yearly_summary) */}
+        <div className="mt-6 bg-white border border-[#052E1C]/10 rounded-2xl p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 mb-0.5">
+                <Database className="w-4 h-4" />
+                <span>Supabase · public.climate_yearly_summary</span>
+              </div>
+              <h3 className="text-lg font-extrabold text-[#052E1C]">
+                {isAr
+                  ? 'الملخصات السنوية المناخية المحفوظة'
+                  : 'Saved Yearly Climate Summaries'}
+              </h3>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void fetchYearlySummaries()}
+              disabled={yearlyLoading}
+              className="px-3.5 py-2 rounded-lg border border-[#052E1C]/15 hover:border-emerald-600 text-xs font-bold text-[#052E1C] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-emerald-700 ${yearlyLoading ? 'animate-spin' : ''}`} />
+              <span>{isAr ? 'تحديث الملخصات' : 'Refresh Summaries'}</span>
+            </button>
+          </div>
+
+          {yearlyError && (
+            <div className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-800">
+              {yearlyError}
+            </div>
+          )}
+
+          {yearlyLoading ? (
+            <p className="text-xs text-[#052E1C]/65 py-4">
+              {isAr
+                ? 'جاري تحميل الملخصات السنوية من Supabase...'
+                : 'Loading yearly summaries from Supabase...'}
+            </p>
+          ) : yearlySummaries.length === 0 ? (
+            <div className="p-5 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 text-xs text-[#052E1C]/70">
+              {isAr
+                ? 'لا توجد ملخصات سنوية معروضة حالياً في public.climate_yearly_summary. استخدم زر "حفظ في Supabase" لإرسال بيانات المحافظة أعلاه.'
+                : 'No yearly summaries found in public.climate_yearly_summary yet. Use "Save to Supabase" above to insert forecast/archive records.'}
+            </div>
+          ) : (
+            <div className="overflow-x-auto border border-[#052E1C]/10 rounded-xl">
+              <table className="w-full text-start border-collapse text-xs sm:text-sm">
+                <thead className="bg-[#FBF9F5] border-b border-[#052E1C]/15 text-[#052E1C]/75">
+                  <tr>
+                    {Object.keys(yearlySummaries[0]).map((col) => (
+                      <th key={col} className="py-2.5 px-3 text-start font-bold whitespace-nowrap">
+                        {col}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#052E1C]/10">
+                  {yearlySummaries.map((row, idx) => (
+                    <tr key={idx} className="hover:bg-[#FBF9F5]">
+                      {Object.keys(yearlySummaries[0]).map((col) => {
+                        const val = row[col];
+                        const formatted =
+                          typeof val === 'number'
+                            ? Number.isInteger(val)
+                              ? String(val)
+                              : val.toFixed(2)
+                            : val === null || val === undefined
+                              ? '—'
+                              : String(val);
+                        return (
+                          <td
+                            key={col}
+                            className="py-2 px-3 font-mono-tabular text-[#052E1C] whitespace-nowrap"
+                          >
+                            {formatted}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
     </section>
