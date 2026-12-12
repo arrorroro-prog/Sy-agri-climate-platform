@@ -38,6 +38,13 @@ export interface DailyClimatePoint {
   windKmh: number;
 }
 
+export interface HistoricalClimateDay {
+  date: string;
+  tempMax: number;
+  tempMin: number;
+  precipitationSum: number;
+}
+
 export interface PredictiveRecommendation {
   solarWindowAr: string;
   solarWindowEn: string;

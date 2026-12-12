@@ -153,3 +153,75 @@ export function buildPredictiveRecommendation(
     humidityAdviceEn,
   };
 }
+
+export interface ArchiveGovernorateOption {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  lat: number;
+  lon: number;
+}
+
+export const ARCHIVE_GOVERNORATES: ArchiveGovernorateOption[] = [
+  { id: 'damascus', nameAr: 'دمشق', nameEn: 'Damascus', lat: 33.5138, lon: 36.2765 },
+  { id: 'rif_dimashq', nameAr: 'ريف دمشق', nameEn: 'Rif Dimashq', lat: 33.5167, lon: 36.4 },
+  { id: 'aleppo', nameAr: 'حلب', nameEn: 'Aleppo', lat: 36.2021, lon: 37.1343 },
+  { id: 'homs', nameAr: 'حمص', nameEn: 'Homs', lat: 34.7324, lon: 36.7137 },
+  { id: 'hama', nameAr: 'حماة', nameEn: 'Hama', lat: 35.1318, lon: 36.7578 },
+  { id: 'latakia', nameAr: 'اللاذقية', nameEn: 'Latakia', lat: 35.5317, lon: 35.7918 },
+  { id: 'tartus', nameAr: 'طرطوس', nameEn: 'Tartus', lat: 34.889, lon: 35.8866 },
+  { id: 'idlib', nameAr: 'إدلب', nameEn: 'Idlib', lat: 35.9306, lon: 36.6339 },
+  { id: 'raqqa', nameAr: 'الرقة', nameEn: 'Raqqa', lat: 35.95, lon: 39.0079 },
+  { id: 'deir_ez_zor', nameAr: 'دير الزور', nameEn: 'Deir ez-Zor', lat: 35.3359, lon: 40.1408 },
+  { id: 'hasakah', nameAr: 'الحسكة', nameEn: 'Al-Hasakah', lat: 36.5072, lon: 40.7489 },
+  { id: 'daraa', nameAr: 'درعا', nameEn: 'Daraa', lat: 32.6189, lon: 36.1021 },
+  { id: 'suwayda', nameAr: 'السويداء', nameEn: 'As-Suwayda', lat: 32.709, lon: 36.5695 },
+  { id: 'quneitra', nameAr: 'القنيطرة', nameEn: 'Quneitra', lat: 33.1256, lon: 35.8246 },
+];
+
+export async function fetchHistoricalArchive(params: {
+  lat: number;
+  lon: number;
+  startDate: string;
+  endDate: string;
+}): Promise<{
+  days: {
+    date: string;
+    tempMax: number;
+    tempMin: number;
+    precipitationSum: number;
+  }[];
+}> {
+  const { lat, lon, startDate, endDate } = params;
+  const url =
+    'https://archive-api.open-meteo.com/v1/archive' +
+    `?latitude=${lat}&longitude=${lon}` +
+    `&start_date=${startDate}&end_date=${endDate}` +
+    '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto';
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    const data = await res.json();
+    if (!res.ok || data?.error) {
+      throw new Error(data?.reason || `HTTP ${res.status}`);
+    }
+    const daily = data?.daily;
+    if (!daily?.time?.length) {
+      throw new Error('No historical records returned');
+    }
+
+    const days = daily.time.map((dateStr: string, idx: number) => ({
+      date: dateStr,
+      tempMax: Number((daily.temperature_2m_max?.[idx] ?? 0).toFixed(1)),
+      tempMin: Number((daily.temperature_2m_min?.[idx] ?? 0).toFixed(1)),
+      precipitationSum: Number((daily.precipitation_sum?.[idx] ?? 0).toFixed(1)),
+    }));
+
+    return { days };
+  } finally {
+    clearTimeout(timer);
+  }
+}

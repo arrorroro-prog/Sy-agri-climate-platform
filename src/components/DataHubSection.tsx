@@ -1,14 +1,26 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  Calendar,
+  CloudRain,
   Download,
   ExternalLink,
   FileSpreadsheet,
   RefreshCw,
   Terminal,
+  Thermometer,
 } from 'lucide-react';
-import { DataHubConfigRecord, Language, MapMarkerRecord } from '../types';
+import {
+  DataHubConfigRecord,
+  HistoricalClimateDay,
+  Language,
+  MapMarkerRecord,
+} from '../types';
 import { SYRIA_GOVERNORATES } from '../data/syriaData';
+import {
+  ARCHIVE_GOVERNORATES,
+  fetchHistoricalArchive,
+} from '../services/climateService';
 
 interface DataHubSectionProps {
   lang: Language;
@@ -40,11 +52,129 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
   markers,
 }) => {
   const isAr = lang === 'ar';
-  const [activeEmbed, setActiveEmbed] = useState<'looker' | 'tableau' | 'matrix'>('matrix');
+  const [activeEmbed, setActiveEmbed] = useState<
+    'archive' | 'matrix' | 'looker' | 'tableau'
+  >('archive');
+
+  // Historical Archive Query State (archive-api.open-meteo.com/v1/archive)
+  const [archiveGovId, setArchiveGovId] = useState<string>('damascus');
+  const [startDate, setStartDate] = useState<string>('2025-11-01');
+  const [endDate, setEndDate] = useState<string>('2025-11-30');
+  const [archiveDays, setArchiveDays] = useState<HistoricalClimateDay[]>([]);
+  const [archiveLoading, setArchiveLoading] = useState<boolean>(false);
+  const [archiveError, setArchiveError] = useState<string>('');
+  const [hoveredArchiveIdx, setHoveredArchiveIdx] = useState<number | null>(null);
+
+  // Google Sheets State
   const [sheetUrlInput, setSheetUrlInput] = useState(config.googleSheetsCsvUrl || '');
   const [sheetRows, setSheetRows] = useState<string[][]>([]);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState('');
+
+  const selectedArchiveGov = useMemo(
+    () =>
+      ARCHIVE_GOVERNORATES.find((g) => g.id === archiveGovId) ||
+      ARCHIVE_GOVERNORATES[0],
+    [archiveGovId]
+  );
+
+  const loadArchiveData = async (
+    govId: string,
+    start: string,
+    end: string
+  ) => {
+    const targetGov =
+      ARCHIVE_GOVERNORATES.find((g) => g.id === govId) || ARCHIVE_GOVERNORATES[0];
+    if (!start || !end) {
+      setArchiveError(
+        isAr ? 'يرجى تحديد تاريخ البداية والنهاية.' : 'Please choose start and end dates.'
+      );
+      return;
+    }
+    if (start > end) {
+      setArchiveError(
+        isAr
+          ? 'يجب أن يكون تاريخ البداية أقدم من أو يساوي تاريخ النهاية.'
+          : 'Start date must be on or before end date.'
+      );
+      return;
+    }
+
+    setArchiveError('');
+    setArchiveLoading(true);
+    setHoveredArchiveIdx(null);
+    try {
+      const res = await fetchHistoricalArchive({
+        lat: targetGov.lat,
+        lon: targetGov.lon,
+        startDate: start,
+        endDate: end,
+      });
+      setArchiveDays(res.days);
+    } catch (err) {
+      setArchiveDays([]);
+      setArchiveError(
+        err instanceof Error
+          ? err.message
+          : isAr
+            ? 'تعذر جلب البيانات التاريخية من Open-Meteo Archive.'
+            : 'Failed to fetch historical archive from Open-Meteo.'
+      );
+    } finally {
+      setArchiveLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadArchiveData('damascus', '2025-11-01', '2025-11-30');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const archiveSummary = useMemo(() => {
+    if (archiveDays.length === 0) {
+      return { avgMax: 0, avgMin: 0, totalRain: 0 };
+    }
+    const sumMax = archiveDays.reduce((acc, d) => acc + d.tempMax, 0);
+    const sumMin = archiveDays.reduce((acc, d) => acc + d.tempMin, 0);
+    const totalRain = archiveDays.reduce((acc, d) => acc + d.precipitationSum, 0);
+    return {
+      avgMax: Number((sumMax / archiveDays.length).toFixed(1)),
+      avgMin: Number((sumMin / archiveDays.length).toFixed(1)),
+      totalRain: Number(totalRain.toFixed(1)),
+    };
+  }, [archiveDays]);
+
+  const handleExportArchiveCsv = () => {
+    if (archiveDays.length === 0) return;
+    const headers = [
+      'governorate',
+      'latitude',
+      'longitude',
+      'date',
+      'temperature_2m_max_c',
+      'temperature_2m_min_c',
+      'precipitation_sum_mm',
+    ];
+    const rows = archiveDays.map((d) =>
+      [
+        selectedArchiveGov.nameEn,
+        selectedArchiveGov.lat,
+        selectedArchiveGov.lon,
+        d.date,
+        d.tempMax,
+        d.tempMin,
+        d.precipitationSum,
+      ].join(',')
+    );
+    const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `syria_archive_${selectedArchiveGov.id}_${startDate}_${endDate}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const activeUrl =
     activeEmbed === 'looker'
@@ -53,7 +183,9 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
         ? config.tableauUrl
         : '';
 
-  const canRenderIframe = activeEmbed !== 'matrix' && isSafeEmbedUrl(activeUrl);
+  const canRenderIframe =
+    (activeEmbed === 'looker' || activeEmbed === 'tableau') &&
+    isSafeEmbedUrl(activeUrl);
 
   const handleSyncSheets = async () => {
     const targetUrl = (sheetUrlInput || config.googleSheetsCsvUrl || '').trim();
@@ -130,6 +262,64 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  // Chart Geometry Helpers for Historical Archive SVG
+  const chartModel = useMemo(() => {
+    if (archiveDays.length === 0) return null;
+    const width = 760;
+    const height = 240;
+    const padL = 42;
+    const padR = 42;
+    const padT = 20;
+    const padB = 34;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+
+    const allTemps = archiveDays.flatMap((d) => [d.tempMax, d.tempMin]);
+    const minT = Math.floor(Math.min(...allTemps, 0) - 2);
+    const maxT = Math.ceil(Math.max(...allTemps, 20) + 2);
+    const maxRain = Math.max(10, ...archiveDays.map((d) => d.precipitationSum));
+
+    const xFor = (idx: number) =>
+      archiveDays.length === 1
+        ? padL + plotW / 2
+        : padL + (idx / (archiveDays.length - 1)) * plotW;
+
+    const yTemp = (t: number) =>
+      padT + plotH - ((t - minT) / Math.max(1, maxT - minT)) * plotH;
+
+    const barH = (rain: number) => (rain / maxRain) * (plotH * 0.45);
+
+    const maxPath = archiveDays
+      .map((d, i) => `${i === 0 ? 'M' : 'L'}${xFor(i).toFixed(1)},${yTemp(d.tempMax).toFixed(1)}`)
+      .join(' ');
+
+    const minPath = archiveDays
+      .map((d, i) => `${i === 0 ? 'M' : 'L'}${xFor(i).toFixed(1)},${yTemp(d.tempMin).toFixed(1)}`)
+      .join(' ');
+
+    return {
+      width,
+      height,
+      padL,
+      padR,
+      padT,
+      padB,
+      plotW,
+      plotH,
+      minT,
+      maxT,
+      maxRain,
+      xFor,
+      yTemp,
+      barH,
+      maxPath,
+      minPath,
+    };
+  }, [archiveDays]);
+
+  const activeArchiveDay =
+    hoveredArchiveIdx !== null ? archiveDays[hoveredArchiveIdx] : null;
+
   return (
     <section id="datahub-section" className="py-10 lg:py-14 bg-[#F3EFE6]/60 border-t border-[#052E1C]/10">
       <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
@@ -138,13 +328,13 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
           <div>
             <p className="text-xs font-bold text-emerald-700 mb-1">
               {isAr
-                ? 'مركز البيانات والتكامل التحليلي'
-                : 'Analytics Data Hub & External Pipeline Integration'}
+                ? 'مركز البيانات والتكامل التحليلي والأرشيف المناخي'
+                : 'Analytics Data Hub, Historical Archive & External Pipelines'}
             </p>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-[#052E1C] text-balance">
               {isAr
-                ? 'لوحات Tableau و Looker Studio وتكامل Colab و Google Sheets'
-                : 'Tableau, Google Looker Studio & Colab / Google Sheets Sync'}
+                ? 'الأرشيف التاريخي ولوحات Tableau و Looker Studio وتكامل Google Sheets'
+                : 'Historical Climate Archive, Tableau, Looker Studio & Google Sheets'}
             </h2>
           </div>
 
@@ -161,10 +351,19 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left 8 cols: Interactive BI Embed Viewport (Looker / Tableau / National Matrix) */}
+          {/* Left 8 cols: Interactive BI & Historical Archive Viewport */}
           <div className="lg:col-span-8 bg-white border border-[#052E1C]/10 rounded-2xl p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-              <div className="flex items-center gap-1 p-1 bg-[#FBF9F5] rounded-xl border border-[#052E1C]/10">
+              <div className="flex items-center gap-1 p-1 bg-[#FBF9F5] rounded-xl border border-[#052E1C]/10 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setActiveEmbed('archive')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                    activeEmbed === 'archive' ? 'gloss-emerald text-white' : 'text-[#052E1C]/75'
+                  }`}
+                >
+                  {isAr ? 'الأرشيف التاريخي (Archive)' : 'Historical Archive'}
+                </button>
                 <button
                   type="button"
                   onClick={() => setActiveEmbed('matrix')}
@@ -172,7 +371,7 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                     activeEmbed === 'matrix' ? 'gloss-emerald text-white' : 'text-[#052E1C]/75'
                   }`}
                 >
-                  {isAr ? 'مصفوفة المحافظات (14)' : '14-Gov Analytics Matrix'}
+                  {isAr ? 'مصفوفة المحافظات (14)' : '14-Gov Matrix'}
                 </button>
                 <button
                   type="button"
@@ -194,20 +393,405 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                 </button>
               </div>
 
-              {activeEmbed !== 'matrix' && activeUrl && isSafeEmbedUrl(activeUrl) && (
-                <a
-                  href={activeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs font-bold text-emerald-700 hover:underline flex items-center gap-1"
-                >
-                  <span>{isAr ? 'فتح في نافذة مستقلة' : 'Open External'}</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              )}
+              {(activeEmbed === 'looker' || activeEmbed === 'tableau') &&
+                activeUrl &&
+                isSafeEmbedUrl(activeUrl) && (
+                  <a
+                    href={activeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs font-bold text-emerald-700 hover:underline flex items-center gap-1"
+                  >
+                    <span>{isAr ? 'فتح في نافذة مستقلة' : 'Open External'}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
             </div>
 
-            {activeEmbed === 'matrix' ? (
+            {activeEmbed === 'archive' ? (
+              <div className="space-y-5">
+                {/* Query Controls: 14 Governorates + start_date + end_date */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void loadArchiveData(archiveGovId, startDate, endDate);
+                  }}
+                  className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+                >
+                  <div className="sm:col-span-5">
+                    <label
+                      htmlFor="archive-gov-select"
+                      className="block text-xs font-bold text-[#052E1C] mb-1"
+                    >
+                      {isAr ? 'المحافظة السورية (14)' : 'Governorate (14)'}
+                    </label>
+                    <select
+                      id="archive-gov-select"
+                      value={archiveGovId}
+                      onChange={(e) => setArchiveGovId(e.target.value)}
+                      className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs sm:text-sm font-bold text-[#052E1C]"
+                    >
+                      {ARCHIVE_GOVERNORATES.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {isAr
+                            ? `${g.nameAr} (${g.lat.toFixed(4)}, ${g.lon.toFixed(4)})`
+                            : `${g.nameEn} (${g.lat.toFixed(4)}, ${g.lon.toFixed(4)})`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <label
+                      htmlFor="archive-start-date"
+                      className="block text-xs font-bold text-[#052E1C] mb-1"
+                    >
+                      {isAr ? 'من تاريخ (start_date)' : 'Start Date'}
+                    </label>
+                    <input
+                      id="archive-start-date"
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-white text-xs font-mono-tabular"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <label
+                      htmlFor="archive-end-date"
+                      className="block text-xs font-bold text-[#052E1C] mb-1"
+                    >
+                      {isAr ? 'إلى تاريخ (end_date)' : 'End Date'}
+                    </label>
+                    <input
+                      id="archive-end-date"
+                      type="date"
+                      value={endDate}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-white text-xs font-mono-tabular"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-1">
+                    <button
+                      type="submit"
+                      disabled={archiveLoading}
+                      title={isAr ? 'استعلام الأرشيف' : 'Query Archive'}
+                      className="w-full h-10 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center justify-center cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`w-4 h-4 ${archiveLoading ? 'animate-spin' : ''}`}
+                      />
+                    </button>
+                  </div>
+                </form>
+
+                {archiveError && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-800">
+                    {archiveError}
+                  </div>
+                )}
+
+                {/* Archive Summary Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10">
+                    <div className="text-[11px] text-[#052E1C]/65 flex items-center gap-1">
+                      <Calendar className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>{isAr ? 'عدد الأيام' : 'Days'}</span>
+                    </div>
+                    <div className="text-lg font-extrabold text-[#052E1C] font-mono-tabular mt-0.5">
+                      {archiveDays.length}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10">
+                    <div className="text-[11px] text-[#052E1C]/65 flex items-center gap-1">
+                      <Thermometer className="w-3.5 h-3.5 text-amber-600" />
+                      <span>{isAr ? 'متوسط العظمى' : 'Mean Max'}</span>
+                    </div>
+                    <div className="text-lg font-extrabold text-amber-700 font-mono-tabular mt-0.5">
+                      {archiveSummary.avgMax}°C
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10">
+                    <div className="text-[11px] text-[#052E1C]/65 flex items-center gap-1">
+                      <Thermometer className="w-3.5 h-3.5 text-sky-600" />
+                      <span>{isAr ? 'متوسط الصغرى' : 'Mean Min'}</span>
+                    </div>
+                    <div className="text-lg font-extrabold text-sky-700 font-mono-tabular mt-0.5">
+                      {archiveSummary.avgMin}°C
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10">
+                    <div className="text-[11px] text-[#052E1C]/65 flex items-center gap-1">
+                      <CloudRain className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>{isAr ? 'إجمالي الهطول' : 'Total Rain'}</span>
+                    </div>
+                    <div className="text-lg font-extrabold text-emerald-700 font-mono-tabular mt-0.5">
+                      {archiveSummary.totalRain} mm
+                    </div>
+                  </div>
+                </div>
+
+                {/* Historical Chart: Max Temp, Min Temp & Daily Precipitation */}
+                {chartModel && archiveDays.length > 0 && (
+                  <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs">
+                      <div className="flex items-center gap-4 flex-wrap font-semibold">
+                        <span className="flex items-center gap-1.5 text-amber-700">
+                          <span className="w-3 h-0.5 bg-amber-600 inline-block" />
+                          {isAr ? 'العظمى (°C)' : 'Max Temp (°C)'}
+                        </span>
+                        <span className="flex items-center gap-1.5 text-sky-700">
+                          <span className="w-3 h-0.5 bg-sky-600 inline-block" />
+                          {isAr ? 'الصغرى (°C)' : 'Min Temp (°C)'}
+                        </span>
+                        <span className="flex items-center gap-1.5 text-emerald-700">
+                          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500/70 inline-block" />
+                          {isAr ? 'الهطول اليومي (mm)' : 'Daily Rain (mm)'}
+                        </span>
+                      </div>
+                      <span className="font-mono-tabular text-[#052E1C]">
+                        {activeArchiveDay
+                          ? `${activeArchiveDay.date} · ${activeArchiveDay.tempMax}°/${activeArchiveDay.tempMin}°C · ${activeArchiveDay.precipitationSum} mm`
+                          : isAr
+                            ? `${selectedArchiveGov.nameAr} (${selectedArchiveGov.lat}, ${selectedArchiveGov.lon})`
+                            : `${selectedArchiveGov.nameEn} (${selectedArchiveGov.lat}, ${selectedArchiveGov.lon})`}
+                      </span>
+                    </div>
+
+                    <div className="w-full overflow-x-auto">
+                      <svg
+                        viewBox={`0 0 ${chartModel.width} ${chartModel.height}`}
+                        className="w-full min-w-[540px] h-56 select-none"
+                      >
+                        {/* Horizontal Gridlines */}
+                        {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+                          const y = chartModel.padT + ratio * chartModel.plotH;
+                          const tVal = Math.round(
+                            chartModel.maxT - ratio * (chartModel.maxT - chartModel.minT)
+                          );
+                          return (
+                            <g key={ratio}>
+                              <line
+                                x1={chartModel.padL}
+                                x2={chartModel.width - chartModel.padR}
+                                y1={y}
+                                y2={y}
+                                stroke="rgba(5, 46, 28, 0.09)"
+                                strokeDasharray="3 3"
+                              />
+                              <text
+                                x={chartModel.padL - 8}
+                                y={y + 3}
+                                textAnchor="end"
+                                fontSize="10"
+                                fill="rgba(5, 46, 28, 0.55)"
+                              >
+                                {tVal}°
+                              </text>
+                            </g>
+                          );
+                        })}
+
+                        {/* Precipitation Bars */}
+                        {archiveDays.map((d, i) => {
+                          const x = chartModel.xFor(i);
+                          const h = chartModel.barH(d.precipitationSum);
+                          const barW = Math.max(
+                            3,
+                            Math.min(14, chartModel.plotW / Math.max(1, archiveDays.length) - 2)
+                          );
+                          return (
+                            <rect
+                              key={`bar-${d.date}`}
+                              x={x - barW / 2}
+                              y={chartModel.padT + chartModel.plotH - h}
+                              width={barW}
+                              height={Math.max(0, h)}
+                              rx={2}
+                              fill="#10B981"
+                              fillOpacity={hoveredArchiveIdx === i ? 0.95 : 0.45}
+                            />
+                          );
+                        })}
+
+                        {/* Temperature Lines */}
+                        <path
+                          d={chartModel.maxPath}
+                          fill="none"
+                          stroke="#D97706"
+                          strokeWidth="2.4"
+                          strokeLinejoin="round"
+                        />
+                        <path
+                          d={chartModel.minPath}
+                          fill="none"
+                          stroke="#0284C7"
+                          strokeWidth="2.4"
+                          strokeLinejoin="round"
+                        />
+
+                        {/* Interactive Hover Columns */}
+                        {archiveDays.map((d, i) => {
+                          const x = chartModel.xFor(i);
+                          const colW = Math.max(
+                            8,
+                            chartModel.plotW / Math.max(1, archiveDays.length)
+                          );
+                          return (
+                            <g
+                              key={`hit-${d.date}`}
+                              onMouseEnter={() => setHoveredArchiveIdx(i)}
+                              onClick={() => setHoveredArchiveIdx(i)}
+                              className="cursor-pointer"
+                            >
+                              <rect
+                                x={x - colW / 2}
+                                y={chartModel.padT}
+                                width={colW}
+                                height={chartModel.plotH}
+                                fill="transparent"
+                              />
+                              {hoveredArchiveIdx === i && (
+                                <>
+                                  <line
+                                    x1={x}
+                                    x2={x}
+                                    y1={chartModel.padT}
+                                    y2={chartModel.padT + chartModel.plotH}
+                                    stroke="#052E1C"
+                                    strokeOpacity={0.25}
+                                  />
+                                  <circle
+                                    cx={x}
+                                    cy={chartModel.yTemp(d.tempMax)}
+                                    r={4}
+                                    fill="#D97706"
+                                  />
+                                  <circle
+                                    cx={x}
+                                    cy={chartModel.yTemp(d.tempMin)}
+                                    r={4}
+                                    fill="#0284C7"
+                                  />
+                                </>
+                              )}
+                            </g>
+                          );
+                        })}
+
+                        {/* Start / Mid / End X-Axis Dates */}
+                        <text
+                          x={chartModel.padL}
+                          y={chartModel.height - 8}
+                          fontSize="10"
+                          fill="rgba(5, 46, 28, 0.65)"
+                          textAnchor="start"
+                        >
+                          {archiveDays[0]?.date}
+                        </text>
+                        {archiveDays.length > 2 && (
+                          <text
+                            x={chartModel.padL + chartModel.plotW / 2}
+                            y={chartModel.height - 8}
+                            fontSize="10"
+                            fill="rgba(5, 46, 28, 0.65)"
+                            textAnchor="middle"
+                          >
+                            {archiveDays[Math.floor(archiveDays.length / 2)]?.date}
+                          </text>
+                        )}
+                        <text
+                          x={chartModel.width - chartModel.padR}
+                          y={chartModel.height - 8}
+                          fontSize="10"
+                          fill="rgba(5, 46, 28, 0.65)"
+                          textAnchor="end"
+                        >
+                          {archiveDays[archiveDays.length - 1]?.date}
+                        </text>
+                      </svg>
+                    </div>
+                  </div>
+                )}
+
+                {/* Historical Data Table */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#052E1C]">
+                    {isAr
+                      ? `الجدول اليومي التاريخي — ${selectedArchiveGov.nameAr}`
+                      : `Historical Daily Records — ${selectedArchiveGov.nameEn}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleExportArchiveCsv}
+                    disabled={archiveDays.length === 0}
+                    className="px-3 py-1.5 rounded-lg border border-[#052E1C]/15 hover:border-emerald-600 text-xs font-bold text-[#052E1C] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>{isAr ? 'تصدير CSV' : 'Export CSV'}</span>
+                  </button>
+                </div>
+
+                <div className="max-h-64 overflow-y-auto border border-[#052E1C]/10 rounded-xl">
+                  <table className="w-full text-start border-collapse text-xs sm:text-sm">
+                    <thead className="sticky top-0 bg-[#FBF9F5] border-b border-[#052E1C]/15 text-[#052E1C]/75">
+                      <tr>
+                        <th className="py-2.5 px-3 text-start font-bold">
+                          {isAr ? 'التاريخ' : 'Date'}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-bold">
+                          {isAr ? 'العظمى (°C)' : 'Max Temp (°C)'}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-bold">
+                          {isAr ? 'الصغرى (°C)' : 'Min Temp (°C)'}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-bold">
+                          {isAr ? 'مجموع الهطول (mm)' : 'Precipitation (mm)'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#052E1C]/10">
+                      {archiveLoading ? (
+                        <tr>
+                          <td colSpan={4} className="py-6 text-center text-xs text-[#052E1C]/60">
+                            {isAr
+                              ? 'جاري جلب السجلات التاريخية من archive-api.open-meteo.com...'
+                              : 'Fetching archive records from archive-api.open-meteo.com...'}
+                          </td>
+                        </tr>
+                      ) : archiveDays.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-6 text-center text-xs text-[#052E1C]/60">
+                            {isAr
+                              ? 'لا توجد بيانات معروضة حالياً. اختر المحافظة والتواريخ واضغط تحديث.'
+                              : 'No records loaded yet. Select governorate and dates to query.'}
+                          </td>
+                        </tr>
+                      ) : (
+                        archiveDays.map((row) => (
+                          <tr key={row.date} className="hover:bg-[#FBF9F5]">
+                            <td className="py-2 px-3 font-mono-tabular font-semibold text-[#052E1C]">
+                              {row.date}
+                            </td>
+                            <td className="py-2 px-3 text-end font-mono-tabular text-amber-700 font-bold">
+                              {row.tempMax.toFixed(1)}
+                            </td>
+                            <td className="py-2 px-3 text-end font-mono-tabular text-sky-700 font-bold">
+                              {row.tempMin.toFixed(1)}
+                            </td>
+                            <td className="py-2 px-3 text-end font-mono-tabular text-emerald-700 font-bold">
+                              {row.precipitationSum.toFixed(1)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : activeEmbed === 'matrix' ? (
               <div className="overflow-x-auto">
                 <table className="w-full text-start border-collapse text-xs sm:text-sm">
                   <thead>
@@ -278,8 +862,8 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                 </h4>
                 <p className="text-xs text-[#052E1C]/70 max-w-md mt-1.5 leading-relaxed">
                   {isAr
-                    ? 'لم يتم ربط رابط لوحة خارجي بعد من إدارة المنصة. يتم عرض البيانات الحية حالياً في مصفوفة المحافظات وتحديثات Google Sheets.'
-                    : 'No external BI embed URL has been configured by the Super Admin yet. Live metrics remain accessible in the 14-Governorate Matrix and Google Sheets sync.'}
+                    ? 'لم يتم ربط رابط لوحة خارجي بعد من إدارة المنصة. يتم عرض البيانات الحية حالياً في الأرشيف التاريخي ومصفوفة المحافظات وتحديثات Google Sheets.'
+                    : 'No external BI embed URL has been configured by the Super Admin yet. Live metrics remain accessible in the Historical Archive, 14-Gov Matrix, and Google Sheets sync.'}
                 </p>
               </div>
             )}
