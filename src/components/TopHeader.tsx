@@ -14,8 +14,10 @@ import {
   X,
   Clock,
   MapPin,
+  Lock,
+  UserCheck,
 } from 'lucide-react';
-import { Language, NotificationRecord } from '../types';
+import { Language, NotificationRecord, PlatformRole } from '../types';
 import { getGovernorateById } from '../data/syriaData';
 import { ARCHIVE_GOVERNORATES } from '../services/climateService';
 import { playClockTick, playHourlyChime } from '../utils/audioAlert';
@@ -27,6 +29,10 @@ interface TopHeaderProps {
   onSelectGov: (govId: string) => void;
   user: User | null;
   isSuperAdmin: boolean;
+  activeRole: PlatformRole;
+  onSwitchRole: (role: PlatformRole) => void;
+  roleNotice: string;
+  onDismissRoleNotice: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
   onNavigateSection: (sectionId: string) => void;
@@ -37,7 +43,6 @@ interface TopHeaderProps {
   onMarkAllRead: () => void;
   onTestSound: () => void;
   onOpenChat: () => void;
-  onOpenFarmerPortal: () => void;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -47,6 +52,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onSelectGov,
   user,
   isSuperAdmin,
+  activeRole,
+  onSwitchRole,
+  roleNotice,
+  onDismissRoleNotice,
   onSignIn,
   onSignOut,
   onNavigateSection,
@@ -57,7 +66,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onMarkAllRead,
   onTestSound,
   onOpenChat,
-  onOpenFarmerPortal,
 }) => {
   const [notifOpen, setNotifOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -142,14 +150,32 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     };
   }, [isAr]);
 
-  const navItems = [
-    { id: 'regional-profile-section', labelAr: 'ملف الإقليم', labelEn: 'Regional Profile' },
-    { id: 'map-section', labelAr: 'خريطة المحاصيل', labelEn: 'Crop Map' },
-    { id: 'ecosystem-section', labelAr: 'البوابات الزراعية', labelEn: 'Ecosystem' },
-    { id: 'elso-section', labelAr: 'حاسبة ELSO', labelEn: 'ELSO Sizing' },
-    { id: 'market-section', labelAr: 'سوق الربط', labelEn: 'Direct Market' },
-    { id: 'datahub-section', labelAr: 'مركز البيانات', labelEn: 'Data Hub' },
-  ];
+  const navItems = useMemo(() => {
+    if (activeRole === 'engineer') {
+      return [
+        { id: 'engineer-requests-section', labelAr: 'طلبات المزارعين', labelEn: 'Farmer Requests' },
+        { id: 'regional-profile-section', labelAr: 'ملخص الإقليم', labelEn: 'Regional Profile' },
+        { id: 'elso-section', labelAr: 'حاسبة ELSO', labelEn: 'ELSO Calculator' },
+      ];
+    }
+    if (activeRole === 'admin') {
+      return [
+        { id: 'super-admin-section', labelAr: 'إدارة الصلاحيات', labelEn: 'Permissions' },
+        { id: 'datahub-section', labelAr: 'الجداول والروابط', labelEn: 'Raw Data & BI' },
+        { id: 'top', labelAr: 'التوقعات المناخية', labelEn: 'Forecast' },
+        { id: 'regional-profile-section', labelAr: 'ملخص الإقليم', labelEn: 'Regional Profile' },
+        { id: 'elso-section', labelAr: 'حاسبة ELSO', labelEn: 'ELSO Calculator' },
+      ];
+    }
+    return [
+      { id: 'top', labelAr: 'القرار اليومي والصقيع', labelEn: 'Daily Decision' },
+      { id: 'solar-compass-card', labelAr: 'بوصلة 180°', labelEn: '180° Compass' },
+      { id: 'elso-section', labelAr: 'ELSO المبسطة', labelEn: 'Simple ELSO' },
+      { id: 'map-section', labelAr: 'خريطة سوريا', labelEn: 'Syria Map' },
+      { id: 'ecosystem-section', labelAr: 'البوابات الزراعية', labelEn: 'Ecosystem' },
+      { id: 'market-section', labelAr: 'سوق الربط', labelEn: 'Direct Market' },
+    ];
+  }, [activeRole]);
 
   const severityLabel = (sev: NotificationRecord['severity']) => {
     if (sev === 'alert') return isAr ? 'تحذير مناخي' : 'Alert';
@@ -299,8 +325,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           {isAr ? 'الزراعة الذكية · سوريا' : 'Syria Smart AgriClimate'}
         </button>
 
-        {/* Zone 2: Concise Navigation Links */}
-        <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-[#052E1C]/80">
+        {/* Zone 2: Role-Scoped Navigation Links */}
+        <nav className="hidden lg:flex items-center gap-5 text-sm font-medium text-[#052E1C]/80">
           {navItems.map((item) => (
             <button
               key={item.id}
@@ -311,16 +337,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               {isAr ? item.labelAr : item.labelEn}
             </button>
           ))}
-          {isSuperAdmin && (
-            <button
-              type="button"
-              onClick={() => onNavigateSection('super-admin-section')}
-              className="flex items-center gap-1.5 text-emerald-800 font-semibold hover:text-emerald-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer py-1 border-b-2 border-emerald-600"
-            >
-              <ShieldCheck className="w-4 h-4" />
-              <span>{isAr ? 'الإدارة العليا' : 'Super Admin'}</span>
-            </button>
-          )}
         </nav>
 
         {/* Zone 3: Real-time Tools & Primary Action */}
@@ -428,50 +444,39 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             )}
           </div>
 
-          {/* Internal Guided Chat Icon */}
-          <button
-            type="button"
-            onClick={onOpenChat}
-            aria-label={isAr ? 'الشات الداخلي والاستشارات' : 'Internal Guided Chat'}
-            className="h-10 px-3 rounded-lg border border-[#052E1C]/15 bg-white text-[#052E1C] hover:border-emerald-600 flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-          >
-            <MessageSquare className="w-4 h-4 text-emerald-700" />
-            <span className="hidden sm:inline text-xs font-semibold">
-              {isAr ? 'الاستشارات' : 'Chat'}
-            </span>
-          </button>
+          {/* Consultation Request Button (Farmer) */}
+          {activeRole === 'farmer' && (
+            <button
+              type="button"
+              onClick={onOpenChat}
+              aria-label={isAr ? 'طلب استشارة للمهندس' : 'Consult Engineer'}
+              className="h-10 px-3 rounded-lg border border-[#052E1C]/15 bg-white text-[#052E1C] hover:border-emerald-600 flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            >
+              <MessageSquare className="w-4 h-4 text-emerald-700" />
+              <span className="hidden sm:inline text-xs font-semibold">
+                {isAr ? 'استشارة مهندس' : 'Ask Engineer'}
+              </span>
+            </button>
+          )}
 
-          {/* Primary CTA: Farmer Portal / Sign In */}
+          {/* Auth / Logout CTA */}
           {user ? (
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={onOpenFarmerPortal}
-                className="h-10 px-3.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 hover:opacity-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
-              >
-                <Sprout className="w-4 h-4" />
-                <span className="max-w-[130px] truncate">
-                  {user.displayName || (isAr ? 'بوابتي' : 'My Portal')}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={onSignOut}
-                title={isAr ? 'تسجيل الخروج' : 'Sign Out'}
-                aria-label={isAr ? 'تسجيل الخروج' : 'Sign Out'}
-                className="h-10 w-10 rounded-lg border border-[#052E1C]/15 bg-white text-[#052E1C]/80 hover:text-red-700 hover:border-red-300 flex items-center justify-center cursor-pointer transition-colors"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="h-10 px-3.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
+            </button>
           ) : (
             <button
               type="button"
               onClick={onSignIn}
               className="h-10 px-3.5 sm:px-4 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 hover:opacity-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
             >
-              <Sprout className="w-4 h-4" />
-              <span>{isAr ? 'بوابة المزارع / دخول' : 'Farmer Portal / Sign In'}</span>
+              <Lock className="w-3.5 h-3.5" />
+              <span>{isAr ? 'دخول المهندس / الإدارة' : 'Engineer / Admin Sign In'}</span>
             </button>
           )}
 
@@ -486,6 +491,95 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </button>
         </div>
       </div>
+
+      {/* 3-Role Switcher Strip (farmer / engineer / admin) */}
+      <div className="border-t border-[#052E1C]/10 bg-white/80">
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-[#052E1C]/65 me-1">
+              {isAr ? 'وضع الواجهة:' : 'Interface Role:'}
+            </span>
+
+            {/* Role 1: farmer */}
+            <button
+              type="button"
+              onClick={() => onSwitchRole('farmer')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                activeRole === 'farmer'
+                  ? 'gloss-emerald text-white shadow-sm'
+                  : 'bg-[#FBF9F5] border border-[#052E1C]/15 text-[#052E1C]/80 hover:border-emerald-600'
+              }`}
+            >
+              <Sprout className="w-3.5 h-3.5" />
+              <span>{isAr ? 'مزارع (farmer)' : 'Farmer (farmer)'}</span>
+            </button>
+
+            {/* Role 2: engineer */}
+            <button
+              type="button"
+              onClick={() => onSwitchRole('engineer')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                activeRole === 'engineer'
+                  ? 'gloss-emerald text-white shadow-sm'
+                  : 'bg-[#FBF9F5] border border-[#052E1C]/15 text-[#052E1C]/80 hover:border-emerald-600'
+              }`}
+            >
+              {user ? <UserCheck className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+              <span>{isAr ? 'مهندس (engineer)' : 'Engineer (engineer)'}</span>
+            </button>
+
+            {/* Role 3: admin */}
+            <button
+              type="button"
+              onClick={() => onSwitchRole('admin')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                activeRole === 'admin'
+                  ? 'deep-forest-surface text-white shadow-sm'
+                  : 'bg-[#FBF9F5] border border-[#052E1C]/15 text-[#052E1C]/80 hover:border-emerald-600'
+              }`}
+            >
+              {isSuperAdmin ? <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" /> : <Lock className="w-3.5 h-3.5" />}
+              <span>{isAr ? 'الإدارة (admin)' : 'Admin (admin)'}</span>
+            </button>
+          </div>
+
+          <div className="text-[11px] font-semibold text-[#052E1C]/70 flex items-center gap-2">
+            {user ? (
+              <span>
+                {user.displayName || user.email}
+                {isSuperAdmin
+                  ? isAr
+                    ? ' · مشرفة معتمدة'
+                    : ' · Verified Admin'
+                  : isAr
+                    ? ' · مهندس مسجّل'
+                    : ' · Authenticated Engineer'}
+              </span>
+            ) : (
+              <span>
+                {isAr
+                  ? 'وضع المزارع مفتوح بدون تسجيل دخول'
+                  : 'Farmer mode is open without login'}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {roleNotice && (
+        <div className="bg-amber-50 border-t border-amber-200 px-4 py-2 text-xs text-amber-900">
+          <div className="max-w-[1400px] mx-auto flex items-center justify-between gap-3">
+            <span className="font-semibold">{roleNotice}</span>
+            <button
+              type="button"
+              onClick={onDismissRoleNotice}
+              className="text-amber-900 font-bold hover:underline cursor-pointer shrink-0"
+            >
+              {isAr ? 'إغلاق' : 'Dismiss'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
@@ -503,19 +597,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               {isAr ? item.labelAr : item.labelEn}
             </button>
           ))}
-          {isSuperAdmin && (
-            <button
-              type="button"
-              onClick={() => {
-                onNavigateSection('super-admin-section');
-                setMobileMenuOpen(false);
-              }}
-              className="text-start py-2 px-3 rounded-lg text-sm font-bold text-emerald-800 bg-emerald-50 cursor-pointer flex items-center gap-2"
-            >
-              <ShieldCheck className="w-4 h-4" />
-              <span>{isAr ? 'لوحة الإدارة العليا' : 'Super Admin Console'}</span>
-            </button>
-          )}
         </div>
       )}
     </header>

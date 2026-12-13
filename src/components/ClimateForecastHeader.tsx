@@ -11,17 +11,26 @@ import {
   Snowflake,
   Flame,
   Zap,
+  MessageSquare,
+  Share2,
+  Send,
+  ExternalLink,
 } from 'lucide-react';
 import {
   DailyClimatePoint,
   GovernorateInfo,
   Language,
+  PlatformRole,
   PredictiveRecommendation,
 } from '../types';
 import { SYRIA_GOVERNORATES } from '../data/syriaData';
-import { getFrostPreventiveGuidance } from '../services/climateService';
+import {
+  evaluateRainWaterBalance,
+  getFrostPreventiveGuidance,
+} from '../services/climateService';
 import { SmartFertilizationCard } from './SmartFertilizationCard';
 import { SeasonalYieldCard } from './SeasonalYieldCard';
+import { SolarCompassCard } from './SolarCompassCard';
 import {
   extractSupabaseError,
   supabase,
@@ -30,6 +39,7 @@ import {
 
 interface ClimateForecastHeaderProps {
   lang: Language;
+  userRole: PlatformRole;
   selectedGov: GovernorateInfo;
   onSelectGov: (govId: string) => void;
   forecast: DailyClimatePoint[];
@@ -38,12 +48,17 @@ interface ClimateForecastHeaderProps {
   loading: boolean;
   onOpenAdvisorySection: () => void;
   onOpenFarmerPortal: () => void;
+  onRequestEngineerConsult: () => void;
+  whatsappShareUrl: string;
+  telegramShareUrl: string;
+  instagramProjectUrl: string;
   onForecastSaved?: () => void;
   summaryRefreshTrigger?: number;
 }
 
 export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
   lang,
+  userRole,
   selectedGov,
   onSelectGov,
   forecast,
@@ -52,6 +67,10 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
   loading,
   onOpenAdvisorySection,
   onOpenFarmerPortal,
+  onRequestEngineerConsult,
+  whatsappShareUrl,
+  telegramShareUrl,
+  instagramProjectUrl,
   onForecastSaved,
   summaryRefreshTrigger = 0,
 }) => {
@@ -203,9 +222,16 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
     const maxUpcomingTemp =
       forecast.length > 0 ? Math.max(...forecast.map((d) => d.tempMax)) : null;
 
-    // 2) Cumulative rainfall deviation % vs saved Supabase years
+    // 2) Cumulative rainfall & ET0 balance + deviation % vs saved Supabase years
     const cumulativeForecastRain = Number(
       forecast.reduce((s, d) => s + d.rainMm, 0).toFixed(1)
+    );
+    const cumulativeForecastEt0 = Number(
+      forecast.reduce((s, d) => s + d.et0Mm, 0).toFixed(1)
+    );
+    const rainWaterBalance = evaluateRainWaterBalance(
+      cumulativeForecastRain,
+      cumulativeForecastEt0
     );
     const forecastMmDdSet = new Set(
       forecast.map((d) => d.date.slice(5, 10)).filter((m) => m.length === 5)
@@ -362,6 +388,8 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
       minUpcomingTemp,
       maxUpcomingTemp,
       cumulativeForecastRain,
+      cumulativeForecastEt0,
+      rainWaterBalance,
       baselineCumulativeRain,
       rainDeviationPct,
       matchedYearsList,
@@ -434,14 +462,26 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                 </select>
               </div>
 
-              <button
-                type="button"
-                onClick={onOpenFarmerPortal}
-                className="h-10 px-4 rounded-lg gloss-emerald text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 hover:opacity-95 cursor-pointer whitespace-nowrap"
-              >
-                <span>{isAr ? 'سجّل مزرعتك أو صيدليتك' : 'Register Farm or Pharmacy'}</span>
-                <ArrowUpRight className="w-4 h-4" />
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onRequestEngineerConsult}
+                  className="h-10 px-4 rounded-lg gloss-emerald text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 hover:opacity-95 cursor-pointer whitespace-nowrap shadow-sm"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  <span>
+                    {isAr ? 'إرسال طلب استشارة للمهندس' : 'Request Engineer Consultation'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenFarmerPortal}
+                  className="h-10 px-3.5 rounded-lg border border-[#052E1C]/20 bg-white text-[#052E1C] hover:border-emerald-600 text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <span>{isAr ? 'سجّل مزرعتك' : 'Register Farm'}</span>
+                  <ArrowUpRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -476,26 +516,28 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs font-bold text-[#052E1C]/80">
             {isAr
-              ? `التوقعات اليومية (7 أيام · v1/forecast) — ${selectedGov.nameAr}`
-              : `7-Day Daily Forecast (v1/forecast) — ${selectedGov.nameEn}`}
+              ? `التوقعات اليومية (7 أيام · المطر والصقيع والشعاع) — ${selectedGov.nameAr}`
+              : `7-Day Daily Forecast (Rain, Frost & Solar) — ${selectedGov.nameEn}`}
           </div>
-          <button
-            type="button"
-            onClick={() => void handleSaveForecastToSupabase()}
-            disabled={loading || forecast.length === 0 || savingSupabase}
-            className="px-3.5 py-1.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-          >
-            <Database className="w-3.5 h-3.5" />
-            <span>
-              {savingSupabase
-                ? isAr
-                  ? 'جاري الحفظ...'
-                  : 'Saving...'
-                : isAr
-                  ? 'حفظ في Supabase'
-                  : 'Save to Supabase'}
-            </span>
-          </button>
+          {userRole === 'admin' && (
+            <button
+              type="button"
+              onClick={() => void handleSaveForecastToSupabase()}
+              disabled={loading || forecast.length === 0 || savingSupabase}
+              className="px-3.5 py-1.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>
+                {savingSupabase
+                  ? isAr
+                    ? 'جاري الحفظ...'
+                    : 'Saving...'
+                  : isAr
+                    ? 'حفظ في Supabase'
+                    : 'Save to Supabase'}
+              </span>
+            </button>
+          )}
         </div>
 
         {supabaseFeedback && (
@@ -878,6 +920,206 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                       </div>
                     )}
                 </div>
+
+                {/* Responsive 140px SVG Thermometer (-5°C to 45°C, 4°C Frost Threshold, 7-Day Min Indicator) */}
+                {(() => {
+                  const minScale = -5;
+                  const maxScale = 45;
+                  const span = maxScale - minScale;
+                  const svgW = 240;
+                  const svgH = 140;
+                  const padT = 12;
+                  const padB = 14;
+                  const trackH = svgH - padT - padB;
+                  const tubeX = 52;
+                  const tubeW = 14;
+                  const tubeCenterX = tubeX + tubeW / 2;
+
+                  const clampTemp = (t: number) => Math.max(minScale, Math.min(maxScale, t));
+                  const yForTemp = (t: number) =>
+                    padT + ((maxScale - clampTemp(t)) / span) * trackH;
+
+                  const yFrost4 = yForTemp(4);
+                  const min7d = agriRiskIndicators.minUpcomingTemp;
+                  const max7d = agriRiskIndicators.maxUpcomingTemp;
+                  const yMin = min7d !== null ? yForTemp(min7d) : null;
+                  const yMax = max7d !== null ? yForTemp(max7d) : null;
+
+                  const ticks = [45, 35, 25, 15, 4, -5];
+                  const minColor =
+                    min7d === null
+                      ? '#64748B'
+                      : min7d <= 2
+                        ? '#DC2626'
+                        : min7d <= 4
+                          ? '#EA580C'
+                          : '#0284C7';
+
+                  let calloutY = yMin !== null ? Math.max(22, Math.min(116, yMin)) : 60;
+                  if (yMin !== null && Math.abs(calloutY - yFrost4) < 24) {
+                    calloutY = Math.max(22, yFrost4 - 28);
+                  }
+                  const frostLabelAbove = calloutY <= yFrost4 - 30;
+
+                  return (
+                    <div dir="ltr" className="mt-2.5 rounded-lg bg-white/80 border border-[#052E1C]/10 px-2 py-1">
+                      <svg
+                        viewBox={`0 0 ${svgW} ${svgH}`}
+                        preserveAspectRatio="xMidYMid meet"
+                        role="img"
+                        aria-label={
+                          isAr
+                            ? 'مقياس حرارة من -5 إلى 45 درجة مئوية مع عتبة الصقيع عند 4 درجات ومؤشر أدنى صغرى لسبعة أيام'
+                            : 'Thermometer gauge from -5°C to 45°C with 4°C frost threshold and 7-day minimum indicator'
+                        }
+                        className="w-full h-[140px] block select-none"
+                      >
+                        <defs>
+                          <linearGradient id="thermo-range-grad" x1="0" y1="1" x2="0" y2="0">
+                            <stop offset="0%" stopColor="#0284C7" />
+                            <stop offset="22%" stopColor="#10B981" />
+                            <stop offset="75%" stopColor="#F59E0B" />
+                            <stop offset="100%" stopColor="#DC2626" />
+                          </linearGradient>
+                        </defs>
+
+                        {/* Scale Ticks (-5°C to 45°C) */}
+                        {ticks.map((tick) => {
+                          const y = yForTemp(tick);
+                          const isFrostTick = tick === 4;
+                          return (
+                            <g key={`thermo-tick-${tick}`}>
+                              <line
+                                x1={tubeX - 6}
+                                x2={tubeX - 1}
+                                y1={y}
+                                y2={y}
+                                stroke={isFrostTick ? '#0284C7' : 'rgba(5, 46, 28, 0.35)'}
+                                strokeWidth={isFrostTick ? '1.4' : '1'}
+                              />
+                              <text
+                                x={tubeX - 9}
+                                y={y + 3}
+                                textAnchor="end"
+                                fontSize="8.5"
+                                fontWeight={isFrostTick ? '800' : '600'}
+                                fill={isFrostTick ? '#0369A1' : 'rgba(5, 46, 28, 0.65)'}
+                              >
+                                {tick}°
+                              </text>
+                            </g>
+                          );
+                        })}
+
+                        {/* Thermometer Outer Track */}
+                        <rect
+                          x={tubeX}
+                          y={padT}
+                          width={tubeW}
+                          height={trackH}
+                          rx={tubeW / 2}
+                          fill="rgba(5, 46, 28, 0.08)"
+                          stroke="rgba(5, 46, 28, 0.16)"
+                          strokeWidth="1"
+                        />
+
+                        {/* 7-Day Temperature Span Highlight inside Tube */}
+                        {yMin !== null && yMax !== null && (
+                          <rect
+                            x={tubeX + 2}
+                            y={Math.min(yMax, yMin)}
+                            width={tubeW - 4}
+                            height={Math.max(4, Math.abs(yMin - yMax))}
+                            rx={(tubeW - 4) / 2}
+                            fill="url(#thermo-range-grad)"
+                            opacity="0.88"
+                          />
+                        )}
+
+                        {/* Dashed 4°C Frost Threshold Line */}
+                        <line
+                          x1={tubeX - 4}
+                          x2={svgW - 6}
+                          y1={yFrost4}
+                          y2={yFrost4}
+                          stroke="#0284C7"
+                          strokeWidth="1.4"
+                          strokeDasharray="4 3"
+                        />
+                        <text
+                          x={svgW - 6}
+                          y={frostLabelAbove ? yFrost4 - 4 : yFrost4 + 10}
+                          textAnchor="end"
+                          fontSize="8.5"
+                          fontWeight="700"
+                          fill="#0369A1"
+                        >
+                          {isAr ? 'عتبة الصقيع 4°C' : 'Frost Threshold 4°C'}
+                        </text>
+
+                        {/* 7-Day Minimum Temperature Indicator */}
+                        {yMin !== null && min7d !== null && (
+                          <g>
+                            <line
+                              x1={tubeCenterX}
+                              x2={tubeX + tubeW + 10}
+                              y1={yMin}
+                              y2={yMin}
+                              stroke={minColor}
+                              strokeWidth="1.6"
+                            />
+                            <line
+                              x1={tubeX + tubeW + 10}
+                              x2={tubeX + tubeW + 22}
+                              y1={yMin}
+                              y2={calloutY}
+                              stroke={minColor}
+                              strokeWidth="1.3"
+                            />
+                            <circle
+                              cx={tubeCenterX}
+                              cy={yMin}
+                              r="5"
+                              fill={minColor}
+                              stroke="#FFFFFF"
+                              strokeWidth="1.8"
+                            />
+                            <rect
+                              x={tubeX + tubeW + 22}
+                              y={calloutY - 14}
+                              width={svgW - (tubeX + tubeW + 28)}
+                              height="28"
+                              rx="6"
+                              fill="#FFFFFF"
+                              stroke={minColor}
+                              strokeWidth="1.2"
+                            />
+                            <text
+                              x={tubeX + tubeW + 28}
+                              y={calloutY - 3}
+                              textAnchor="start"
+                              fontSize="8"
+                              fontWeight="700"
+                              fill="rgba(5, 46, 28, 0.72)"
+                            >
+                              {isAr ? 'أدنى صغرى (7 أيام)' : '7-Day Min Temp'}
+                            </text>
+                            <text
+                              x={tubeX + tubeW + 28}
+                              y={calloutY + 9}
+                              textAnchor="start"
+                              fontSize="10.5"
+                              fontWeight="800"
+                              fill={minColor}
+                            >
+                              {min7d}°C
+                            </text>
+                          </g>
+                        )}
+                      </svg>
+                    </div>
+                  );
+                })()}
               </div>
               <p className="mt-2 text-[11px] text-[#052E1C]/70 font-mono-tabular">
                 {agriRiskIndicators.frostDays.length > 0
@@ -915,6 +1157,78 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
               </p>
             </div>
           </div>
+
+          {/* Dedicated Rain & Water Deficit Balance Card (7-Day Coverage Tiers) */}
+          {(() => {
+            const bal = agriRiskIndicators.rainWaterBalance;
+            const tierCardClass =
+              bal.tier === 'full'
+                ? 'bg-emerald-50/80 border-emerald-200'
+                : bal.tier === 'partial'
+                  ? 'bg-amber-50/80 border-amber-200'
+                  : 'bg-red-50/80 border-red-200';
+            const tierBadgeClass =
+              bal.tier === 'full'
+                ? 'bg-emerald-700 text-white'
+                : bal.tier === 'partial'
+                  ? 'bg-amber-600 text-white'
+                  : 'bg-red-700 text-white';
+            const tierTextClass =
+              bal.tier === 'full'
+                ? 'text-emerald-900'
+                : bal.tier === 'partial'
+                  ? 'text-amber-900'
+                  : 'text-red-900';
+            const tierBarClass =
+              bal.tier === 'full'
+                ? 'bg-emerald-600'
+                : bal.tier === 'partial'
+                  ? 'bg-amber-500'
+                  : 'bg-red-600';
+
+            return (
+              <div className={`mt-4 p-4 rounded-xl border ${tierCardClass}`}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <CloudRain className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <h3 className="text-xs sm:text-sm font-extrabold text-[#052E1C]">
+                        {isAr
+                          ? 'توازن المطر والعجز المائي (7 أيام)'
+                          : 'Rain & Water Deficit Balance (7 Days)'}
+                      </h3>
+                      <span
+                        className={`text-[11px] font-mono-tabular font-extrabold px-2 py-0.5 rounded-md ${tierBadgeClass}`}
+                      >
+                        {loading ? '—' : `${bal.coveragePct}%`}
+                      </span>
+                    </div>
+                    <p className={`text-xs sm:text-sm font-extrabold ${tierTextClass}`}>
+                      {loading ? '—' : isAr ? bal.statusAr : bal.statusEn}
+                    </p>
+                  </div>
+
+                  <div className="sm:text-end font-mono-tabular text-xs text-[#052E1C]/80 shrink-0">
+                    <div className="font-bold">
+                      {isAr ? 'الهطول التراكمي:' : '7d Rain:'}{' '}
+                      {loading ? '—' : `${agriRiskIndicators.cumulativeForecastRain} mm`}
+                    </div>
+                    <div className="text-[11px] text-[#052E1C]/65">
+                      {isAr ? 'الاحتياج التبخري ET₀:' : '7d ET₀:'}{' '}
+                      {loading ? '—' : `${agriRiskIndicators.cumulativeForecastEt0} mm`}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 h-2 w-full rounded-full bg-white/80 border border-[#052E1C]/10 overflow-hidden">
+                  <div
+                    style={{ width: `${Math.min(100, loading ? 0 : bal.coveragePct)}%` }}
+                    className={`h-full rounded-full transition-all ${tierBarClass}`}
+                  />
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Always-Visible Vertical Bar Charts inside Syria Agricultural Risk Indicators Card */}
           <div className="mt-5 pt-5 border-t border-[#052E1C]/10 grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -1093,7 +1407,7 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                 </span>
               </div>
 
-              {!agriRiskIndicators.hasSyncedDecBaseline && !rainBaselineLoading && (
+              {userRole === 'admin' && !agriRiskIndicators.hasSyncedDecBaseline && !rainBaselineLoading && (
                 <div className="mb-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex flex-wrap items-center justify-between gap-2">
                   <span>
                     {isAr
@@ -1466,6 +1780,82 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                   </div>
                 );
               })()}
+            </div>
+          </div>
+        </div>
+
+        {/* Farmer Solar Compass (180°) + Direct Engineer Consultation & WhatsApp/Telegram Alert Share */}
+        <div className="mt-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          <div className="lg:col-span-7">
+            <SolarCompassCard lang={lang} selectedGov={selectedGov} />
+          </div>
+
+          <div className="lg:col-span-5 deep-forest-surface text-white rounded-2xl p-5 flex flex-col justify-between gap-4">
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-emerald-300">
+                {isAr
+                  ? `التواصل السريع ومشاركة تحذير الصقيع — ${selectedGov.nameAr}`
+                  : `Quick Consultation & Frost Alert Sharing — ${selectedGov.nameEn}`}
+              </div>
+              <h3 className="text-base sm:text-lg font-extrabold text-white">
+                {isAr
+                  ? 'استشر المهندس الزراعي أو شارك تحذير الصقيع'
+                  : 'Consult an Agronomist or Share Frost Warning'}
+              </h3>
+              <p className="text-xs text-white/80 leading-relaxed">
+                {isAr
+                  ? 'شارك تحذير الصقيع عبر واتساب وتلغرام فقط برسالة موجزة من سطرين مع رابط يفتح نفس المحافظة مباشرة.'
+                  : 'Share a concise 2-line frost warning exclusively via WhatsApp or Telegram with a direct link back to this governorate.'}
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={onRequestEngineerConsult}
+                className="w-full py-2.5 px-4 rounded-xl gloss-emerald text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm hover:opacity-95"
+              >
+                <MessageSquare className="w-4 h-4 shrink-0" />
+                <span>
+                  {isAr ? 'إرسال طلب استشارة للمهندس' : 'Send Consultation Request to Engineer'}
+                </span>
+              </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <a
+                  href={whatsappShareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="py-2.5 px-3.5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+                >
+                  <Share2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isAr ? 'تحذير الصقيع · واتساب' : 'Frost Alert · WhatsApp'}</span>
+                </a>
+                <a
+                  href={telegramShareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="py-2.5 px-3.5 rounded-xl bg-[#229ED9] hover:bg-[#1b88bc] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+                >
+                  <Send className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isAr ? 'تحذير الصقيع · تلغرام' : 'Frost Alert · Telegram'}</span>
+                </a>
+              </div>
+
+              <div className="pt-2 border-t border-white/15 flex items-center justify-between gap-2 text-[11px] text-white/75">
+                <span>
+                  {isAr ? 'تابع أخبار المشروع:' : 'Follow project updates:'}
+                </span>
+                <a
+                  href={instagramProjectUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-emerald-300 hover:text-white font-bold transition-colors"
+                >
+                  <span>{isAr ? 'صفحة المشروع على إنستغرام' : 'Project Instagram Page'}</span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                </a>
+              </div>
             </div>
           </div>
         </div>

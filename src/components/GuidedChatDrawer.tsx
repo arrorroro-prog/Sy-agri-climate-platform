@@ -11,8 +11,15 @@ import {
   serverTimestamp,
   updateDoc,
 } from 'firebase/firestore';
-import { MessageSquare, Phone, Send, UserCheck, X, ArrowRight, ArrowLeft } from 'lucide-react';
-import { ChatMessageRecord, ChatThreadRecord, Language } from '../types';
+import { MessageSquare, Phone, Send, UserCheck, X, ArrowRight, ArrowLeft, CheckCircle2, MapPin } from 'lucide-react';
+import {
+  ChatMessageRecord,
+  ChatThreadRecord,
+  Language,
+  LocalConsultationRequest,
+  MapMarkerRecord,
+} from '../types';
+import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 
 interface GuidedChatDrawerProps {
@@ -25,7 +32,13 @@ interface GuidedChatDrawerProps {
   prefillTopic: 'agronomy' | 'market' | 'support';
   prefillSubject: string;
   prefillTargetUid: string;
+  selectedGovId: string;
   threads: ChatThreadRecord[];
+  mapMarkers?: MapMarkerRecord[];
+  initialThreadId?: string | null;
+  onSubmitLocalConsultation?: (
+    req: Omit<LocalConsultationRequest, 'id' | 'status' | 'createdAtIso'>
+  ) => void;
 }
 
 export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
@@ -38,30 +51,53 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
   prefillTopic,
   prefillSubject,
   prefillTargetUid,
+  selectedGovId,
   threads,
+  mapMarkers = [],
+  initialThreadId = null,
+  onSubmitLocalConsultation,
 }) => {
   const isAr = lang === 'ar';
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(initialThreadId);
   const [messages, setMessages] = useState<ChatMessageRecord[]>([]);
 
   // Mandatory Pre-Chat Gate State (Name & Phone required before opening conversation)
   const [visitorName, setVisitorName] = useState('');
   const [visitorPhone, setVisitorPhone] = useState('');
+  const [govId, setGovId] = useState(selectedGovId);
+  const [targetEngineerUid, setTargetEngineerUid] = useState(prefillTargetUid || 'support_admin');
   const [topic, setTopic] = useState<'agronomy' | 'market' | 'support'>(prefillTopic);
   const [subject, setSubject] = useState(prefillSubject);
+  const [details, setDetails] = useState('');
   const [creating, setCreating] = useState(false);
+  const [localSuccess, setLocalSuccess] = useState(false);
 
   const [msgInput, setMsgInput] = useState('');
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    setGovId(selectedGovId);
+  }, [selectedGovId]);
+
+  useEffect(() => {
+    setTargetEngineerUid(prefillTargetUid || 'support_admin');
+  }, [prefillTargetUid]);
+
+  useEffect(() => {
+    if (initialThreadId) {
+      setActiveThreadId(initialThreadId);
+    }
+  }, [initialThreadId]);
+
+  useEffect(() => {
     setTopic(prefillTopic);
     setSubject(prefillSubject);
-    if (prefillSubject) {
+    setLocalSuccess(false);
+    if (prefillSubject && !initialThreadId) {
       setActiveThreadId(null);
     }
-  }, [prefillTopic, prefillSubject]);
+  }, [prefillTopic, prefillSubject, initialThreadId]);
 
   useEffect(() => {
     if (!isOpen || !activeThreadId || !user) {
@@ -93,45 +129,85 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
 
+  const govEngineers = mapMarkers.filter(
+    (m) => m.entityType === 'pharmacy' && m.governorateId === govId
+  );
+
   const handleStartGuidedConversation = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (visitorName.trim().length < 2 || visitorPhone.trim().length < 6) return;
+
+    const gov = getGovernorateById(govId);
+    const baseSubject =
+      subject.trim() ||
+      (topic === 'agronomy'
+        ? isAr
+          ? 'استشارة زراعية للمهندس'
+          : 'Agronomy Consultation'
+        : topic === 'market'
+          ? isAr
+            ? 'تفاوض سوق مباشر'
+            : 'Direct Market Negotiation'
+          : isAr
+            ? 'دعم المنصة'
+            : 'Platform Support');
+
+    const taggedSubject = baseSubject.includes(gov.nameAr) || baseSubject.includes(gov.nameEn)
+      ? baseSubject
+      : `[${isAr ? gov.nameAr : gov.nameEn}] ${baseSubject}`;
+
     if (!user) {
-      onRequireSignIn();
+      if (onSubmitLocalConsultation) {
+        onSubmitLocalConsultation({
+          governorateId: gov.id,
+          visitorName: sanitizeText(visitorName, 120),
+          visitorPhone: sanitizeText(visitorPhone, 32),
+          topic,
+          subject: sanitizeText(taggedSubject, 160),
+          details: sanitizeText(
+            details || (isAr ? 'طلب استشارة زراعية من المزارع' : 'Farmer consultation request'),
+            400
+          ),
+        });
+        setLocalSuccess(true);
+        setDetails('');
+      } else {
+        onRequireSignIn();
+      }
       return;
     }
-    if (visitorName.trim().length < 2 || visitorPhone.trim().length < 6) return;
+
     setCreating(true);
     const path = 'chatThreads';
-    const initialSubject =
-      sanitizeText(
-        subject ||
-          (topic === 'agronomy'
-            ? isAr
-              ? 'استشارة زراعية'
-              : 'Agronomy Consultation'
-            : topic === 'market'
-              ? isAr
-                ? 'تفاوض سوق مباشر'
-                : 'Direct Market Negotiation'
-              : isAr
-                ? 'دعم المنصة'
-                : 'Platform Support'),
-        160
-      ) || 'Consultation';
+    const initialSubject = sanitizeText(taggedSubject, 160) || 'Consultation';
+    const initialSummary = sanitizeText(
+      details || (isAr ? 'تم إرسال طلب الاستشارة للمهندس' : 'Consultation request submitted'),
+      400
+    );
 
     try {
       const ref = await addDoc(collection(db, path), {
         creatorUid: user.uid,
-        targetOwnerUid: sanitizeText(prefillTargetUid || 'support_admin', 128),
+        targetOwnerUid: sanitizeText(targetEngineerUid || 'support_admin', 128),
         visitorName: sanitizeText(visitorName, 120),
         visitorPhone: sanitizeText(visitorPhone, 32),
         topic,
         subject: initialSubject,
-        lastMessage: isAr ? 'تم فتح المحادثة الموجهة' : 'Guided chat opened',
+        lastMessage: initialSummary,
         status: 'open',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      if (details.trim()) {
+        await addDoc(collection(db, `chatThreads/${ref.id}/messages`), {
+          senderUid: user.uid,
+          senderName: sanitizeText(visitorName, 120),
+          senderRole: 'farmer',
+          text: sanitizeText(details, 1000),
+          createdAt: serverTimestamp(),
+        });
+      }
+      setDetails('');
       setActiveThreadId(ref.id);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
@@ -264,6 +340,48 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#052E1C] mb-1">
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                      {isAr ? 'المحافظة' : 'Governorate'}
+                    </span>
+                  </label>
+                  <select
+                    value={govId}
+                    onChange={(e) => setGovId(e.target.value)}
+                    className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs font-bold"
+                  >
+                    {SYRIA_GOVERNORATES.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {isAr ? g.nameAr : g.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#052E1C] mb-1">
+                    {isAr ? 'توجيه الطلب إلى' : 'Assign To'}
+                  </label>
+                  <select
+                    value={targetEngineerUid}
+                    onChange={(e) => setTargetEngineerUid(e.target.value)}
+                    className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs font-bold"
+                  >
+                    <option value="support_admin">
+                      {isAr ? 'فريق المهندسين المناوبين' : 'On-Duty Engineering Desk'}
+                    </option>
+                    {govEngineers.map((eng) => (
+                      <option key={eng.id} value={eng.ownerUid}>
+                        {eng.displayName} ({eng.crop})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-[#052E1C] mb-1">
@@ -274,7 +392,7 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
                     onChange={(e) => setTopic(e.target.value as 'agronomy' | 'market' | 'support')}
                     className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs font-bold"
                   >
-                    <option value="agronomy">{isAr ? 'استشارة زراعية' : 'Agronomy'}</option>
+                    <option value="agronomy">{isAr ? 'استشارة مهندس زراعي' : 'Engineer Consult'}</option>
                     <option value="market">{isAr ? 'سوق الربط المباشر' : 'Market Deal'}</option>
                     <option value="support">{isAr ? 'دعم المنصة' : 'Support'}</option>
                   </select>
@@ -293,29 +411,62 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
                 </div>
               </div>
 
-              {!user ? (
+              <div>
+                <label className="block text-xs font-bold text-[#052E1C] mb-1">
+                  {isAr ? 'تفاصيل الاستشارة أو الحالة الميدانية' : 'Field Consultation Details'}
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={400}
+                  value={details}
+                  onChange={(e) => setDetails(e.target.value)}
+                  placeholder={
+                    isAr
+                      ? 'اذكر المحصول، عمر النبات، أو تفاصيل مضخة/منظومة الطاقة الشمسية...'
+                      : 'Describe your crop, field symptom, or solar pumping sizing question...'
+                  }
+                  className="w-full p-2.5 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+
+              {localSuccess && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <span>
+                    {isAr
+                      ? 'تم تسجيل طلب الاستشارة للمهندس بنجاح في هذه المحافظة. يمكنك أيضاً تسجيل الدخول بحساب Google للمراسلة الفورية.'
+                      : 'Consultation request recorded for the governorate engineer. You can also sign in with Google for live chat.'}
+                  </span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={creating}
+                className="w-full py-2.5 px-4 rounded-lg gloss-emerald text-white text-xs font-bold cursor-pointer"
+              >
+                {creating
+                  ? isAr
+                    ? 'جاري الإرسال...'
+                    : 'Submitting...'
+                  : user
+                    ? isAr
+                      ? 'إرسال طلب الاستشارة وبدء المحادثة'
+                      : 'Send Request & Open Chat'
+                    : isAr
+                      ? 'إرسال طلب الاستشارة للمهندس'
+                      : 'Send Consultation Request'}
+              </button>
+
+              {!user && (
                 <button
                   type="button"
                   onClick={onRequireSignIn}
-                  className="w-full py-2.5 px-4 rounded-lg gloss-emerald text-white text-xs font-bold cursor-pointer"
+                  className="w-full py-2 px-4 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] hover:border-emerald-600 text-[#052E1C] text-xs font-bold cursor-pointer"
                 >
                   {isAr
-                    ? 'تسجيل الدخول بحساب Google لفتح المحادثة الآمنة'
-                    : 'Sign In with Google to Open Secure Chat'}
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="w-full py-2.5 px-4 rounded-lg gloss-emerald text-white text-xs font-bold cursor-pointer"
-                >
-                  {creating
-                    ? isAr
-                      ? 'جاري فتح المحادثة...'
-                      : 'Opening Chat...'
-                    : isAr
-                      ? 'بدء المحادثة الآن'
-                      : 'Open Conversation'}
+                    ? 'أو تسجيل الدخول بحساب Google للمحادثة المباشرة السحابية'
+                    : 'Or Sign In with Google for Cloud Live Chat'}
                 </button>
               )}
             </form>

@@ -20,6 +20,7 @@ import {
 import { DailyClimatePoint, GovernorateInfo, Language } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import { ElsoApplicationType } from '../data/elsoDataset';
+import { evaluateRainWaterBalance } from '../services/climateService';
 
 export type SyriaRegionId = 'coastal' | 'jazira' | 'central_north' | 'southern';
 
@@ -283,6 +284,11 @@ export const RegionalProfileSection: React.FC<RegionalProfileSectionProps> = ({
     };
   }, [forecast, selectedGov]);
 
+  const rainWaterBalance = useMemo(
+    () => evaluateRainWaterBalance(climateSnapshot.totalRain7d, climateSnapshot.totalEt07d),
+    [climateSnapshot.totalRain7d, climateSnapshot.totalEt07d]
+  );
+
   // Region-specific Smart Decisions
   const smartDecision = useMemo(() => {
     const soilTextAr =
@@ -467,11 +473,11 @@ export const RegionalProfileSection: React.FC<RegionalProfileSectionProps> = ({
       const springFrostCaution = !springFrostRisk && climateSnapshot.minTemp7d <= 4.5;
       const needsSupplemental =
         (parsedSoilMoisture !== null && parsedSoilMoisture < 40) ||
-        (climateSnapshot.totalRain7d < 8 && climateSnapshot.waterDeficit7d > 10);
+        rainWaterBalance.tier !== 'full';
 
       const level: 'alert' | 'warning' | 'normal' = springFrostRisk
         ? 'alert'
-        : springFrostCaution || needsSupplemental
+        : springFrostCaution || rainWaterBalance.tier === 'insufficient' || (parsedSoilMoisture !== null && parsedSoilMoisture < 40)
           ? 'warning'
           : 'normal';
 
@@ -502,22 +508,14 @@ export const RegionalProfileSection: React.FC<RegionalProfileSectionProps> = ({
       }
 
       actionsAr.push(
-        needsSupplemental
-          ? `جدولة الري التكميلي: مجموع الأمطار المتوقع (${climateSnapshot.totalRain7d} مم) أقل من التبخر المرجعي (عجز مائي ${climateSnapshot.waterDeficit7d} مم)${
-              parsedSoilMoisture !== null ? ` ورطوبة التربة ${parsedSoilMoisture}%` : ''
-            }؛ يُوصى برية تكميلية داعمة للعقد والإزهار.`
-          : `الهطول المطري المتوقع (${climateSnapshot.totalRain7d} مم) يوازن العجز المائي (${climateSnapshot.waterDeficit7d} مم)${
-              parsedSoilMoisture !== null ? ` مع رطوبة تربة ${parsedSoilMoisture}%` : ''
-            }؛ أجّل الري التكميلي حتى انخفاض الرطوبة.`
+        `توازن المطر والعجز المائي (${rainWaterBalance.coveragePct}%): ${rainWaterBalance.statusAr}${
+          parsedSoilMoisture !== null ? ` · رطوبة التربة ${parsedSoilMoisture}%` : ''
+        }.`
       );
       actionsEn.push(
-        needsSupplemental
-          ? `Supplemental Irrigation Due: Expected rainfall (${climateSnapshot.totalRain7d} mm) trails ET₀ (deficit ${climateSnapshot.waterDeficit7d} mm)${
-              parsedSoilMoisture !== null ? ` with soil moisture at ${parsedSoilMoisture}%` : ''
-            }; schedule supplemental irrigation to support fruit set.`
-          : `Forecast rainfall (${climateSnapshot.totalRain7d} mm) balances water deficit (${climateSnapshot.waterDeficit7d} mm)${
-              parsedSoilMoisture !== null ? ` at ${parsedSoilMoisture}% soil moisture` : ''
-            }; defer supplemental irrigation.`
+        `Rain & Water Deficit Balance (${rainWaterBalance.coveragePct}%): ${rainWaterBalance.statusEn}${
+          parsedSoilMoisture !== null ? ` · Soil moisture ${parsedSoilMoisture}%` : ''
+        }.`
       );
 
       return {
@@ -603,7 +601,7 @@ export const RegionalProfileSection: React.FC<RegionalProfileSectionProps> = ({
       badgeSummaryAr: `${soilTextAr} · إشعاع ${climateSnapshot.avgSolarKwh} kWh/m² · عجز ${climateSnapshot.waterDeficit7d} مم`,
       badgeSummaryEn: `${soilTextEn} · Solar ${climateSnapshot.avgSolarKwh} kWh/m² · Deficit ${climateSnapshot.waterDeficit7d} mm`,
     };
-  }, [activeRegion.id, climateSnapshot, parsedEcThreshold, parsedSoilEc, parsedSoilMoisture, selectedGov.nameAr, selectedGov.nameEn]);
+  }, [activeRegion.id, climateSnapshot, parsedEcThreshold, parsedSoilEc, parsedSoilMoisture, rainWaterBalance, selectedGov.nameAr, selectedGov.nameEn]);
 
   const statusBarStyles =
     smartDecision.level === 'alert'
@@ -970,13 +968,26 @@ export const RegionalProfileSection: React.FC<RegionalProfileSectionProps> = ({
                               : 'Salinity EC & Soil Moisture'
                             : activeRegion.id === 'central_north'
                               ? isAr
-                                ? 'توازن المطر والعجز (7 أيام)'
-                                : '7d Rain & Water Deficit'
+                                ? 'توازن المطر والعجز المائي (7 أيام)'
+                                : '7d Rain & Water Deficit Balance'
                               : isAr
                                 ? 'الإشعاع الشمسي والعجز المائي'
                                 : 'Solar Irradiance & Deficit'}
                       </span>
                     </span>
+                    {activeRegion.id === 'central_north' && (
+                      <span
+                        className={`text-[11px] font-mono-tabular font-extrabold px-2 py-0.5 rounded-md ${
+                          rainWaterBalance.tier === 'full'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : rainWaterBalance.tier === 'partial'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-red-100 text-red-800'
+                        }`}
+                      >
+                        {rainWaterBalance.coveragePct}%
+                      </span>
+                    )}
                   </div>
                   <div className="text-xl font-extrabold text-[#052E1C] font-mono-tabular">
                     {activeRegion.id === 'coastal'
@@ -986,26 +997,43 @@ export const RegionalProfileSection: React.FC<RegionalProfileSectionProps> = ({
                             parsedSoilMoisture !== null ? `${parsedSoilMoisture}%` : '--%'
                           }`
                         : activeRegion.id === 'central_north'
-                          ? `${climateSnapshot.totalRain7d} mm · ${climateSnapshot.waterDeficit7d} mm`
+                          ? `${climateSnapshot.totalRain7d} mm / ${climateSnapshot.totalEt07d} mm`
                           : `${climateSnapshot.avgSolarKwh} kWh/m² · ${climateSnapshot.waterDeficit7d} mm`}
                   </div>
-                  <p className="text-[11px] text-[#052E1C]/65">
-                    {activeRegion.id === 'coastal'
-                      ? isAr
-                        ? `ذروة الرطوبة 7 أيام: ${climateSnapshot.maxHumidity7d}% (تنبيه التهوية > 80%)`
-                        : `7-day RH peak: ${climateSnapshot.maxHumidity7d}% (>80% ventilation trigger)`
-                      : activeRegion.id === 'jazira'
+                  {activeRegion.id === 'central_north' ? (
+                    <div className="space-y-1.5">
+                      <p
+                        className={`text-xs font-extrabold leading-snug ${
+                          rainWaterBalance.tier === 'full'
+                            ? 'text-emerald-800'
+                            : rainWaterBalance.tier === 'partial'
+                              ? 'text-amber-800'
+                              : 'text-red-800'
+                        }`}
+                      >
+                        {isAr ? rainWaterBalance.statusAr : rainWaterBalance.statusEn}
+                      </p>
+                      <p className="text-[11px] text-[#052E1C]/65 font-mono-tabular">
+                        {isAr
+                          ? `مطر 7 أيام: ${climateSnapshot.totalRain7d} مم · التبخر ET₀: ${climateSnapshot.totalEt07d} مم`
+                          : `7d Rain: ${climateSnapshot.totalRain7d} mm · ET₀: ${climateSnapshot.totalEt07d} mm`}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[#052E1C]/65">
+                      {activeRegion.id === 'coastal'
                         ? isAr
-                          ? `عتبة المحصول المحددة: ${parsedEcThreshold} dS/m`
-                          : `Selected crop tolerance: ${parsedEcThreshold} dS/m`
-                        : activeRegion.id === 'central_north'
+                          ? `ذروة الرطوبة 7 أيام: ${climateSnapshot.maxHumidity7d}% (تنبيه التهوية > 80%)`
+                          : `7-day RH peak: ${climateSnapshot.maxHumidity7d}% (>80% ventilation trigger)`
+                        : activeRegion.id === 'jazira'
                           ? isAr
-                            ? `إجمالي ET₀ خلال 7 أيام: ${climateSnapshot.totalEt07d} مم`
-                            : `7-day cumulative ET₀: ${climateSnapshot.totalEt07d} mm`
+                            ? `عتبة المحصول المحددة: ${parsedEcThreshold} dS/m`
+                            : `Selected crop tolerance: ${parsedEcThreshold} dS/m`
                           : isAr
                             ? `أفضل نافذة للتنقيط: صباحاً مبكراً أو بعد الغروب`
                             : `Best drip window: early morning or after sunset`}
-                  </p>
+                    </p>
+                  )}
                 </div>
 
                 <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 space-y-2">
@@ -1037,6 +1065,46 @@ export const RegionalProfileSection: React.FC<RegionalProfileSectionProps> = ({
                   </p>
                 </div>
               </div>
+
+              {activeRegion.id !== 'central_north' && (
+                <div
+                  className={`p-4 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
+                    rainWaterBalance.tier === 'full'
+                      ? 'bg-emerald-50 border-emerald-200'
+                      : rainWaterBalance.tier === 'partial'
+                        ? 'bg-amber-50 border-amber-200'
+                        : 'bg-red-50 border-red-200'
+                  }`}
+                >
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-bold text-[#052E1C] flex items-center gap-1.5">
+                      <CloudRain className="w-4 h-4 text-emerald-700" />
+                      <span>
+                        {isAr ? 'توازن المطر والعجز المائي (7 أيام)' : '7-Day Rain & Water Deficit Balance'}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-xs sm:text-sm font-extrabold ${
+                        rainWaterBalance.tier === 'full'
+                          ? 'text-emerald-900'
+                          : rainWaterBalance.tier === 'partial'
+                            ? 'text-amber-900'
+                            : 'text-red-900'
+                      }`}
+                    >
+                      {isAr ? rainWaterBalance.statusAr : rainWaterBalance.statusEn}
+                    </p>
+                  </div>
+                  <div className="text-end font-mono-tabular">
+                    <div className="text-base font-extrabold text-[#052E1C]">
+                      {rainWaterBalance.coveragePct}%
+                    </div>
+                    <div className="text-[11px] text-[#052E1C]/70">
+                      {climateSnapshot.totalRain7d} / {climateSnapshot.totalEt07d} mm
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Direct Action Strip Linking to ELSO Sizing Engine */}
               <div className="deep-forest-surface text-white rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

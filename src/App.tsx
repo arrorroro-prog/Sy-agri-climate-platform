@@ -15,7 +15,9 @@ import {
   handleFirestoreError,
   isSuperAdminUser,
   logoutUser,
+  retryFirestoreConnection,
   signInWithGoogle,
+  whenFirestoreReady,
 } from './firebase';
 import {
   AdvisoryRecord,
@@ -24,9 +26,11 @@ import {
   DailyClimatePoint,
   DataHubConfigRecord,
   Language,
+  LocalConsultationRequest,
   MapMarkerRecord,
   MarketListingRecord,
   NotificationRecord,
+  PlatformRole,
   RegistrationRecord,
 } from './types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from './data/syriaData';
@@ -37,7 +41,7 @@ import {
   getFrostPreventiveGuidance,
 } from './services/climateService';
 import { playNotificationChime } from './utils/audioAlert';
-import { Share2 } from 'lucide-react';
+import { LogOut, Send, Share2, ShieldCheck, UserCheck } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopHeader } from './components/TopHeader';
 import { ClimateForecastHeader } from './components/ClimateForecastHeader';
@@ -50,6 +54,7 @@ import { DirectMarketSection } from './components/DirectMarketSection';
 import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
 import { GuidedChatDrawer } from './components/GuidedChatDrawer';
+import { EngineerRequestsSection } from './components/EngineerRequestsSection';
 
 const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   isPublic: true,
@@ -64,6 +69,7 @@ const DEFAULT_DATA_HUB: DataHubConfigRecord = {
 };
 
 const SOCIAL_LINKS = {
+  instagram: 'https://www.instagram.com/', // رابط صفحة المشروع على إنستغرام فقط
   facebook: 'https://www.facebook.com/', // ضع رابط صفحتك هنا
   linkedin: 'https://www.linkedin.com/', // ضع رابط حسابك هنا
   x: 'https://x.com/', // ضع رابط حسابك هنا
@@ -76,12 +82,16 @@ function MainPlatform() {
 
   const [selectedGovId, setSelectedGovId] = useState<string>(() => {
     try {
+      const urlGov = new URLSearchParams(window.location.search).get('gov');
+      if (urlGov && ARCHIVE_GOVERNORATES.some((g) => g.id === urlGov)) {
+        return urlGov;
+      }
       const saved = localStorage.getItem('syria_agri_fav_governorate');
       if (saved && ARCHIVE_GOVERNORATES.some((g) => g.id === saved)) {
         return saved;
       }
     } catch {
-      // Ignore storage access errors
+      // Ignore URL/storage access errors
     }
     return 'damascus';
   });
@@ -91,8 +101,13 @@ function MainPlatform() {
   useEffect(() => {
     try {
       localStorage.setItem('syria_agri_fav_governorate', selectedGovId);
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('gov') !== selectedGovId) {
+        url.searchParams.set('gov', selectedGovId);
+        window.history.replaceState(null, '', url.toString());
+      }
     } catch {
-      // Ignore storage access errors
+      // Ignore storage/history access errors
     }
   }, [selectedGovId]);
 
@@ -135,11 +150,46 @@ function MainPlatform() {
   );
   const [chatPrefillSubject, setChatPrefillSubject] = useState('');
   const [chatPrefillTargetUid, setChatPrefillTargetUid] = useState('support_admin');
+  const [chatInitialThreadId, setChatInitialThreadId] = useState<string | null>(null);
+
+  // Local Farmer Consultation Requests (supports open unauthenticated farmer submissions)
+  const [localConsultations, setLocalConsultations] = useState<LocalConsultationRequest[]>(() => {
+    try {
+      const raw = localStorage.getItem('syria_agri_local_consultations');
+      return raw ? (JSON.parse(raw) as LocalConsultationRequest[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('syria_agri_local_consultations', JSON.stringify(localConsultations));
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [localConsultations]);
 
   const isSuperAdmin = isSuperAdminUser(user);
 
+  // 3-Role UI State: defaults to open 'farmer' without login
+  const [requestedRole, setRequestedRole] = useState<PlatformRole>('farmer');
+  const pendingRoleTargetRef = useRef<PlatformRole | null>(null);
+  const [roleNotice, setRoleNotice] = useState<string>('');
+
+  const activeRole: PlatformRole = useMemo(() => {
+    if (!user) return 'farmer';
+    if (requestedRole === 'admin' && isSuperAdmin) return 'admin';
+    if (requestedRole === 'farmer') return 'farmer';
+    if (isSuperAdmin && requestedRole === 'admin') return 'admin';
+    return 'engineer';
+  }, [user, requestedRole, isSuperAdmin]);
+
+  const langRef = useRef<Language>(lang);
+
   // Sync HTML dir/lang instantaneously
   useEffect(() => {
+    langRef.current = lang;
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   }, [lang]);
@@ -149,6 +199,35 @@ function MainPlatform() {
     const unsub = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
+
+      if (!currentUser) {
+        setRequestedRole('farmer');
+        pendingRoleTargetRef.current = null;
+        return;
+      }
+
+      const currentIsAdmin = isSuperAdminUser(currentUser);
+      const pending = pendingRoleTargetRef.current;
+      pendingRoleTargetRef.current = null;
+
+      if (pending === 'admin') {
+        if (currentIsAdmin) {
+          setRequestedRole('admin');
+          setRoleNotice('');
+        } else {
+          setRequestedRole('engineer');
+          setRoleNotice(
+            langRef.current === 'ar'
+              ? 'بوابة الإدارة (admin) محصورة ببريد المشرفة المعتمد فقط. تم توجيهك لبوابة المهندس.'
+              : 'Admin portal is restricted strictly to the verified supervisor email. Routed to Engineer view.'
+          );
+        }
+      } else if (pending === 'engineer') {
+        setRequestedRole('engineer');
+        setRoleNotice('');
+      } else {
+        setRequestedRole(currentIsAdmin ? 'admin' : 'engineer');
+      }
     });
     return unsub;
   }, []);
@@ -168,8 +247,32 @@ function MainPlatform() {
     };
   }, [selectedGov]);
 
-  // Public Firestore Listeners (bounded with limit)
+  // Firestore network readiness state
+  const [firestoreOnline, setFirestoreOnline] = useState<boolean | null>(null);
+
   useEffect(() => {
+    let active = true;
+    void whenFirestoreReady().then((ok) => {
+      if (active) setFirestoreOnline(ok);
+    });
+    const handleOnline = () => {
+      void retryFirestoreConnection().then((ok) => {
+        if (active) setFirestoreOnline(ok);
+      });
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      active = false;
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
+
+  // Public Firestore Listeners (bounded with limit, gated on Firestore reachability)
+  useEffect(() => {
+    if (firestoreOnline !== true) {
+      return;
+    }
+
     const markersQuery = query(
       collection(db, 'mapMarkers'),
       where('isActive', '==', true),
@@ -272,11 +375,11 @@ function MainPlatform() {
       unsubNotif();
       unsubDataHub();
     };
-  }, []);
+  }, [firestoreOnline]);
 
-  // User-scoped Firestore Listeners (only when signed in)
+  // User-scoped Firestore Listeners (only when signed in and Firestore reachable)
   useEffect(() => {
-    if (!authReady || !user?.uid) {
+    if (!authReady || !user?.uid || firestoreOnline !== true) {
       setMyRegistrations([]);
       setApprovedRole(null);
       setChatThreads([]);
@@ -309,36 +412,85 @@ function MainPlatform() {
       (err) => handleFirestoreError(err, OperationType.GET, `approvedRoles/${user.uid}`)
     );
 
-    const chatQuery = isSuperAdmin
-      ? query(collection(db, 'chatThreads'), limit(50))
-      : query(
-          collection(db, 'chatThreads'),
-          where('creatorUid', '==', user.uid),
-          limit(30)
-        );
-    const unsubChats = onSnapshot(
-      chatQuery,
+    if (isSuperAdmin) {
+      const adminChatQuery = query(collection(db, 'chatThreads'), limit(50));
+      const unsubChats = onSnapshot(
+        adminChatQuery,
+        (snap) => {
+          setChatThreads(
+            snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ChatThreadRecord, 'id'>),
+            }))
+          );
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'chatThreads(admin)')
+      );
+
+      return () => {
+        unsubMyReg();
+        unsubRole();
+        unsubChats();
+      };
+    }
+
+    // For non-admin authenticated engineers/users: query both created threads and threads targeting their UID
+    let createdList: ChatThreadRecord[] = [];
+    let targetedList: ChatThreadRecord[] = [];
+    const mergeThreads = () => {
+      const byId = new Map<string, ChatThreadRecord>();
+      for (const item of [...targetedList, ...createdList]) {
+        byId.set(item.id, item);
+      }
+      setChatThreads(Array.from(byId.values()));
+    };
+
+    const createdQuery = query(
+      collection(db, 'chatThreads'),
+      where('creatorUid', '==', user.uid),
+      limit(30)
+    );
+    const targetedQuery = query(
+      collection(db, 'chatThreads'),
+      where('targetOwnerUid', '==', user.uid),
+      limit(30)
+    );
+
+    const unsubCreated = onSnapshot(
+      createdQuery,
       (snap) => {
-        setChatThreads(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ChatThreadRecord, 'id'>),
-          }))
-        );
+        createdList = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ChatThreadRecord, 'id'>),
+        }));
+        mergeThreads();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'chatThreads')
+      (err) => handleFirestoreError(err, OperationType.LIST, 'chatThreads(created)')
+    );
+
+    const unsubTargeted = onSnapshot(
+      targetedQuery,
+      (snap) => {
+        targetedList = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ChatThreadRecord, 'id'>),
+        }));
+        mergeThreads();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'chatThreads(targeted)')
     );
 
     return () => {
       unsubMyReg();
       unsubRole();
-      unsubChats();
+      unsubCreated();
+      unsubTargeted();
     };
-  }, [authReady, user?.uid, isSuperAdmin]);
+  }, [authReady, user?.uid, isSuperAdmin, firestoreOnline]);
 
-  // Super Admin global listeners (strictly gated on isSuperAdmin)
+  // Super Admin global listeners (strictly gated on isSuperAdmin and Firestore reachability)
   useEffect(() => {
-    if (!authReady || !isSuperAdmin) {
+    if (!authReady || !isSuperAdmin || firestoreOnline !== true) {
       setAllRegistrations([]);
       setAllMarketListings([]);
       return;
@@ -374,7 +526,7 @@ function MainPlatform() {
       unsubAllReg();
       unsubAllMarket();
     };
-  }, [authReady, isSuperAdmin]);
+  }, [authReady, isSuperAdmin, firestoreOnline]);
 
   const todayClimate = forecast[0];
   const tomorrowClimate = forecast[1];
@@ -396,18 +548,40 @@ function MainPlatform() {
   }, [todayClimate, tomorrowClimate, selectedGov]);
 
   const frostGuidance = useMemo(() => getFrostPreventiveGuidance(forecast), [forecast]);
-  const whatsappShareUrl = useMemo(() => {
+  const { whatsappShareUrl, telegramShareUrl } = useMemo(() => {
     const govName = lang === 'ar' ? selectedGov.nameAr : selectedGov.nameEn;
-    const minTempLabel =
-      frostGuidance.minTemp !== null ? `${frostGuidance.minTemp}°C` : '--';
-    const adviceText =
-      lang === 'ar' ? frostGuidance.adviceAr : frostGuidance.adviceEn;
-    const message =
+    let pageUrl = `https://sy-agri-climate-platform.pages.dev/?gov=${encodeURIComponent(selectedGov.id)}`;
+    if (typeof window !== 'undefined') {
+      try {
+        const u = new URL(window.location.href);
+        u.searchParams.set('gov', selectedGov.id);
+        pageUrl = u.toString();
+      } catch {
+        // Keep fallback URL with gov query parameter
+      }
+    }
+
+    const line1 =
       lang === 'ar'
-        ? `تنبيه الصقيع الزراعي — محافظة ${govName}\nأدنى حرارة صغرى متوقعة (7 أيام): ${minTempLabel}\nالتوصية الوقائية: ${adviceText}`
-        : `Agricultural Frost Alert — ${govName}\n7-Day Min Temp: ${minTempLabel}\nPreventive Guidance: ${adviceText}`;
-    return `https://wa.me/?text=${encodeURIComponent(message)}`;
-  }, [lang, selectedGov.nameAr, selectedGov.nameEn, frostGuidance]);
+        ? `تحذير الصقيع (${govName}) — ${frostGuidance.titleAr}`
+        : `Frost Warning (${govName}) — ${frostGuidance.titleEn}`;
+    const line2 =
+      lang === 'ar' ? frostGuidance.adviceAr : frostGuidance.adviceEn;
+
+    const whatsappMessage = `${line1}\n${line2} ${pageUrl}`;
+    const telegramMessage = `${line1}\n${line2}`;
+
+    return {
+      whatsappShareUrl: `https://wa.me/?text=${encodeURIComponent(whatsappMessage)}`,
+      telegramShareUrl: `https://t.me/share/url?url=${encodeURIComponent(pageUrl)}&text=${encodeURIComponent(telegramMessage)}`,
+    };
+  }, [
+    lang,
+    selectedGov.id,
+    selectedGov.nameAr,
+    selectedGov.nameEn,
+    frostGuidance,
+  ]);
 
   const unreadCount = Math.max(0, notifications.length - seenNotifCount);
 
@@ -428,20 +602,80 @@ function MainPlatform() {
   const handleSignIn = async () => {
     try {
       await signInWithGoogle();
+      if (firestoreOnline !== true) {
+        const ok = await retryFirestoreConnection();
+        setFirestoreOnline(ok);
+      }
     } catch {
       // Popup closed by user
     }
   };
 
+  const handleSwitchRole = async (targetRole: PlatformRole) => {
+    setRoleNotice('');
+    if (targetRole === 'farmer') {
+      setRequestedRole('farmer');
+      return;
+    }
+
+    if (!user) {
+      pendingRoleTargetRef.current = targetRole;
+      await handleSignIn();
+      return;
+    }
+
+    if (targetRole === 'admin' && !isSuperAdmin) {
+      setRequestedRole('engineer');
+      setRoleNotice(
+        lang === 'ar'
+          ? 'صلاحية الإدارة (admin) محصورة ببريد المشرفة المعتمد فقط. تبقى بوابة المهندس متاحة لك.'
+          : 'Admin view is restricted exclusively to the verified supervisor email. Engineer view remains active.'
+      );
+      return;
+    }
+
+    setRequestedRole(targetRole);
+  };
+
+  const handleSignOutToFarmer = async () => {
+    setRoleNotice('');
+    pendingRoleTargetRef.current = null;
+    setRequestedRole('farmer');
+    await logoutUser();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const openGuidedChat = (
     topic: 'agronomy' | 'market' | 'support',
     subject: string,
-    targetUid = 'support_admin'
+    targetUid = 'support_admin',
+    threadId: string | null = null
   ) => {
     setChatPrefillTopic(topic);
     setChatPrefillSubject(subject);
     setChatPrefillTargetUid(targetUid);
+    setChatInitialThreadId(threadId);
     setChatOpen(true);
+  };
+
+  const handleSubmitLocalConsultation = (
+    req: Omit<LocalConsultationRequest, 'id' | 'status' | 'createdAtIso'>
+  ) => {
+    const record: LocalConsultationRequest = {
+      ...req,
+      id: `local-${Date.now()}`,
+      status: 'open',
+      createdAtIso: new Date().toISOString(),
+    };
+    setLocalConsultations((prev) => [record, ...prev]);
+  };
+
+  const handleToggleLocalConsultationStatus = (id: string) => {
+    setLocalConsultations((prev) =>
+      prev.map((c) =>
+        c.id === id ? { ...c, status: c.status === 'open' ? 'resolved' : 'open' } : c
+      )
+    );
   };
 
   const [summaryRefreshTrigger, setSummaryRefreshTrigger] = useState(0);
@@ -465,8 +699,12 @@ function MainPlatform() {
         onSelectGov={setSelectedGovId}
         user={user}
         isSuperAdmin={isSuperAdmin}
+        activeRole={activeRole}
+        onSwitchRole={(r) => void handleSwitchRole(r)}
+        roleNotice={roleNotice}
+        onDismissRoleNotice={() => setRoleNotice('')}
         onSignIn={handleSignIn}
-        onSignOut={() => void logoutUser()}
+        onSignOut={() => void handleSignOutToFarmer()}
         onNavigateSection={scrollToSection}
         notifications={notifications}
         unreadCount={unreadCount}
@@ -477,120 +715,259 @@ function MainPlatform() {
         onOpenChat={() =>
           openGuidedChat(
             'agronomy',
-            lang === 'ar' ? 'استشارة زراعية فورية' : 'Instant Agronomy Consultation'
+            lang === 'ar'
+              ? `استشارة زراعية للمهندس (${selectedGov.nameAr})`
+              : `Engineer Consultation (${selectedGov.nameEn})`
           )
         }
-        onOpenFarmerPortal={() => scrollToSection('ecosystem-section')}
       />
 
       <main className="flex-1">
-        <ClimateForecastHeader
-          lang={lang}
-          selectedGov={selectedGov}
-          onSelectGov={setSelectedGovId}
-          forecast={forecast}
-          forecastSource={forecastSource}
-          recommendation={recommendation}
-          loading={forecastLoading}
-          onOpenAdvisorySection={() => scrollToSection('ecosystem-section')}
-          onOpenFarmerPortal={() => scrollToSection('ecosystem-section')}
-          onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
-          summaryRefreshTrigger={summaryRefreshTrigger}
-        />
+        {/* ROLE 1: FARMER (Default, open without login) */}
+        {activeRole === 'farmer' && (
+          <>
+            <ClimateForecastHeader
+              lang={lang}
+              userRole="farmer"
+              selectedGov={selectedGov}
+              onSelectGov={setSelectedGovId}
+              forecast={forecast}
+              forecastSource={forecastSource}
+              recommendation={recommendation}
+              loading={forecastLoading}
+              onOpenAdvisorySection={() => scrollToSection('ecosystem-section')}
+              onOpenFarmerPortal={() => scrollToSection('ecosystem-section')}
+              onRequestEngineerConsult={() =>
+                openGuidedChat(
+                  'agronomy',
+                  lang === 'ar'
+                    ? `استشارة زراعية للمهندس (${selectedGov.nameAr})`
+                    : `Engineer Consultation (${selectedGov.nameEn})`
+                )
+              }
+              whatsappShareUrl={whatsappShareUrl}
+              telegramShareUrl={telegramShareUrl}
+              instagramProjectUrl={SOCIAL_LINKS.instagram}
+              onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
+              summaryRefreshTrigger={summaryRefreshTrigger}
+            />
 
-        <RegionalProfileSection
-          lang={lang}
-          selectedGov={selectedGov}
-          onSelectGov={setSelectedGovId}
-          forecast={forecast}
-          onTriggerElsoSizing={handleTriggerElsoFromRegion}
-        />
+            <ElsoSizingEngine
+              lang={lang}
+              selectedGov={selectedGov}
+              onSelectGov={setSelectedGovId}
+              onSendSpecsToChat={(summarySubject) =>
+                openGuidedChat('agronomy', summarySubject, 'support_admin')
+              }
+              externalAppPreset={elsoPreset}
+              simplifiedMode={true}
+            />
 
-        <SyriaCropMap
-          lang={lang}
-          selectedGov={selectedGov}
-          onSelectGov={setSelectedGovId}
-          markers={mapMarkers}
-          onStartChatWithMarker={(marker) =>
-            openGuidedChat(
-              marker.entityType === 'pharmacy' ? 'agronomy' : 'market',
-              `${marker.displayName} · ${marker.crop}`,
-              marker.ownerUid
-            )
-          }
-          onOpenFarmerPortal={(govId) => {
-            setPortalGovId(govId);
-            scrollToSection('ecosystem-section');
-          }}
-        />
+            <SyriaCropMap
+              lang={lang}
+              selectedGov={selectedGov}
+              onSelectGov={setSelectedGovId}
+              markers={mapMarkers}
+              onStartChatWithMarker={(marker) =>
+                openGuidedChat(
+                  marker.entityType === 'pharmacy' ? 'agronomy' : 'market',
+                  `${marker.displayName} · ${marker.crop}`,
+                  marker.ownerUid
+                )
+              }
+              onOpenFarmerPortal={(govId) => {
+                setPortalGovId(govId);
+                scrollToSection('ecosystem-section');
+              }}
+            />
 
-        <EcosystemSection
-          lang={lang}
-          user={user}
-          isSuperAdmin={isSuperAdmin}
-          approvedRole={approvedRole}
-          selectedGov={selectedGov}
-          todayClimate={todayClimate}
-          recommendation={recommendation}
-          myRegistrations={myRegistrations}
-          advisories={advisories}
-          initialPortalGovId={portalGovId}
-          onRequireSignIn={handleSignIn}
-          onOpenChatTopic={(topic, subject, targetUid) =>
-            openGuidedChat(topic, subject, targetUid || 'support_admin')
-          }
-        />
+            <EcosystemSection
+              lang={lang}
+              user={user}
+              isSuperAdmin={isSuperAdmin}
+              approvedRole={approvedRole}
+              selectedGov={selectedGov}
+              todayClimate={todayClimate}
+              recommendation={recommendation}
+              myRegistrations={myRegistrations}
+              advisories={advisories}
+              initialPortalGovId={portalGovId}
+              onRequireSignIn={handleSignIn}
+              onOpenChatTopic={(topic, subject, targetUid) =>
+                openGuidedChat(topic, subject, targetUid || 'support_admin')
+              }
+            />
 
-        <ElsoSizingEngine
-          lang={lang}
-          selectedGov={selectedGov}
-          onSelectGov={setSelectedGovId}
-          onSendSpecsToChat={(summarySubject) =>
-            openGuidedChat('agronomy', summarySubject, 'support_admin')
-          }
-          externalAppPreset={elsoPreset}
-        />
+            <DirectMarketSection
+              lang={lang}
+              user={user}
+              isSuperAdmin={isSuperAdmin}
+              approvedRole={approvedRole}
+              listings={marketListings}
+              onRequireSignIn={handleSignIn}
+              onStartMarketChat={(listing) =>
+                openGuidedChat(
+                  'market',
+                  `${listing.sellerName} · ${listing.crop} (${listing.quantityTons}T)`,
+                  listing.ownerUid
+                )
+              }
+            />
+          </>
+        )}
 
-        <DirectMarketSection
-          lang={lang}
-          user={user}
-          isSuperAdmin={isSuperAdmin}
-          approvedRole={approvedRole}
-          listings={marketListings}
-          onRequireSignIn={handleSignIn}
-          onStartMarketChat={(listing) =>
-            openGuidedChat(
-              'market',
-              `${listing.sellerName} · ${listing.crop} (${listing.quantityTons}T)`,
-              listing.ownerUid
-            )
-          }
-        />
+        {/* ROLE 2: ENGINEER (Firebase Auth required — Incoming Requests by Governorate + Regional Summary + ELSO ONLY) */}
+        {activeRole === 'engineer' && user && (
+          <>
+            <div className="bg-white border-b border-[#052E1C]/10">
+              <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
+                  <UserCheck className="w-4 h-4" />
+                  <span>
+                    {lang === 'ar'
+                      ? `وضع المهندس (engineer) — ${user.displayName || user.email} · عرض طلبات المزارعين وملخص الإقليم وحاسبة ELSO فقط`
+                      : `Engineer Mode — ${user.displayName || user.email} · Requests, Regional Summary & ELSO Only`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOutToFarmer()}
+                  className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>
+                    {lang === 'ar' ? 'تسجيل الخروج والعودة لدور المزارع' : 'Sign Out to Farmer'}
+                  </span>
+                </button>
+              </div>
+            </div>
 
-        <DataHubSection
-          lang={lang}
-          config={dataHubConfig}
-          markers={mapMarkers}
-          selectedGovId={selectedGovId}
-          onSelectGov={setSelectedGovId}
-          summaryRefreshTrigger={summaryRefreshTrigger}
-          onSupabaseSynced={() => setSummaryRefreshTrigger((n) => n + 1)}
-        />
+            <EngineerRequestsSection
+              lang={lang}
+              selectedGov={selectedGov}
+              onSelectGov={setSelectedGovId}
+              chatThreads={chatThreads}
+              localConsultations={localConsultations}
+              onToggleLocalConsultationStatus={handleToggleLocalConsultationStatus}
+              onOpenChatThread={(threadId) =>
+                openGuidedChat('agronomy', '', 'support_admin', threadId)
+              }
+              engineerDisplayName={user.displayName || user.email || 'Engineer'}
+            />
 
-        {/* Hidden Super Admin Console: Strictly rendered ONLY when signed in as verified a.r.r.orroro@gmail.com */}
-        {isSuperAdmin && (
-          <SuperAdminConsole
-            lang={lang}
-            registrations={allRegistrations}
-            marketListings={allMarketListings}
-            chatThreads={chatThreads}
-            dataHubConfig={dataHubConfig}
-            onOpenChatDrawer={() => setChatOpen(true)}
-          />
+            <RegionalProfileSection
+              lang={lang}
+              selectedGov={selectedGov}
+              onSelectGov={setSelectedGovId}
+              forecast={forecast}
+              onTriggerElsoSizing={handleTriggerElsoFromRegion}
+            />
+
+            <ElsoSizingEngine
+              lang={lang}
+              selectedGov={selectedGov}
+              onSelectGov={setSelectedGovId}
+              onSendSpecsToChat={(summarySubject) =>
+                openGuidedChat('agronomy', summarySubject, 'support_admin')
+              }
+              externalAppPreset={elsoPreset}
+              simplifiedMode={false}
+            />
+          </>
+        )}
+
+        {/* ROLE 3: ADMIN (Restricted exclusively to verified Super Admin email a.r.r.orroro@gmail.com) */}
+        {activeRole === 'admin' && isSuperAdmin && (
+          <>
+            <div className="deep-forest-surface text-white border-b border-emerald-500/30">
+              <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-emerald-200">
+                  <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <span>
+                    {lang === 'ar'
+                      ? `وضع المشرفة العليا (admin) — ${user?.email} · الجداول الخام، جلب البيانات، Looker Studio / Tableau / Google Sheets، وإدارة الصلاحيات`
+                      : `Super Admin Mode — ${user?.email} · Raw Tables, Fetch Data, Looker Studio / Tableau / Google Sheets & Permissions`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOutToFarmer()}
+                  className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>
+                    {lang === 'ar' ? 'تسجيل الخروج (العودة لدور farmer)' : 'Sign Out (Return to Farmer)'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <SuperAdminConsole
+              lang={lang}
+              registrations={allRegistrations}
+              marketListings={allMarketListings}
+              chatThreads={chatThreads}
+              dataHubConfig={dataHubConfig}
+              onOpenChatDrawer={() => setChatOpen(true)}
+            />
+
+            <DataHubSection
+              lang={lang}
+              config={dataHubConfig}
+              markers={mapMarkers}
+              selectedGovId={selectedGovId}
+              onSelectGov={setSelectedGovId}
+              summaryRefreshTrigger={summaryRefreshTrigger}
+              onSupabaseSynced={() => setSummaryRefreshTrigger((n) => n + 1)}
+            />
+
+            <ClimateForecastHeader
+              lang={lang}
+              userRole="admin"
+              selectedGov={selectedGov}
+              onSelectGov={setSelectedGovId}
+              forecast={forecast}
+              forecastSource={forecastSource}
+              recommendation={recommendation}
+              loading={forecastLoading}
+              onOpenAdvisorySection={() => scrollToSection('super-admin-section')}
+              onOpenFarmerPortal={() => scrollToSection('super-admin-section')}
+              onRequestEngineerConsult={() =>
+                openGuidedChat(
+                  'support',
+                  lang === 'ar' ? 'مراجعة الإدارة' : 'Admin Review'
+                )
+              }
+              whatsappShareUrl={whatsappShareUrl}
+              telegramShareUrl={telegramShareUrl}
+              instagramProjectUrl={SOCIAL_LINKS.instagram}
+              onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
+              summaryRefreshTrigger={summaryRefreshTrigger}
+            />
+
+            <RegionalProfileSection
+              lang={lang}
+              selectedGov={selectedGov}
+              onSelectGov={setSelectedGovId}
+              forecast={forecast}
+              onTriggerElsoSizing={handleTriggerElsoFromRegion}
+            />
+
+            <ElsoSizingEngine
+              lang={lang}
+              selectedGov={selectedGov}
+              onSelectGov={setSelectedGovId}
+              onSendSpecsToChat={(summarySubject) =>
+                openGuidedChat('agronomy', summarySubject, 'support_admin')
+              }
+              externalAppPreset={elsoPreset}
+              simplifiedMode={false}
+            />
+          </>
         )}
       </main>
 
-      {/* Elegant Footer with Social Links & WhatsApp Frost Alert Share */}
+      {/* Elegant Footer with Social Links & WhatsApp / Telegram Alert Share */}
       <footer className="border-t border-[#052E1C]/10 bg-white/80 py-8">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-5">
           <div className="flex flex-col md:flex-row items-center justify-between gap-4">
@@ -601,7 +978,7 @@ function MainPlatform() {
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3">
-              {/* WhatsApp Frost Warning Share Button */}
+              {/* WhatsApp Frost Warning Share Button (Only WhatsApp & Telegram for frost alerts) */}
               <a
                 href={whatsappShareUrl}
                 target="_blank"
@@ -611,13 +988,41 @@ function MainPlatform() {
                 <Share2 className="w-3.5 h-3.5 shrink-0" />
                 <span>
                   {lang === 'ar'
-                    ? 'مشاركة تحذير الصقيع عبر واتساب'
-                    : 'Share Frost Alert on WhatsApp'}
+                    ? 'تحذير الصقيع · واتساب'
+                    : 'Frost Alert · WhatsApp'}
                 </span>
               </a>
 
-              {/* Social Links (Facebook, LinkedIn, X) */}
+              {/* Telegram Frost Warning Share Button */}
+              <a
+                href={telegramShareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3.5 py-2 rounded-lg bg-[#229ED9] hover:bg-[#1b88bc] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors whitespace-nowrap"
+              >
+                <Send className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {lang === 'ar'
+                    ? 'تحذير الصقيع · تلغرام'
+                    : 'Frost Alert · Telegram'}
+                </span>
+              </a>
+
+              {/* External Social Links (Instagram project page only + Facebook, LinkedIn, X) */}
               <div className="flex items-center gap-2">
+                <a
+                  href={SOCIAL_LINKS.instagram}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={lang === 'ar' ? 'صفحة المشروع على إنستغرام' : 'Project Instagram Page'}
+                  title={lang === 'ar' ? 'صفحة المشروع على إنستغرام' : 'Project Instagram Page'}
+                  className="px-2.5 h-9 rounded-lg border border-[#052E1C]/15 bg-[#FBF9F5] hover:border-emerald-600 hover:text-emerald-700 text-[#052E1C]/85 inline-flex items-center gap-1.5 text-xs font-bold transition-colors whitespace-nowrap"
+                >
+                  <svg className="w-4 h-4 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M7.8 2h8.4C19.4 2 22 4.6 22 7.8v8.4a5.8 5.8 0 0 1-5.8 5.8H7.8C4.6 22 2 19.4 2 16.2V7.8A5.8 5.8 0 0 1 7.8 2m-.2 2A3.6 3.6 0 0 0 4 7.6v8.8C4 18.39 5.61 20 7.6 20h8.8a3.6 3.6 0 0 0 3.6-3.6V7.6C20 5.61 18.39 4 16.4 4H7.6m9.65 1.5a1.25 1.25 0 0 1 1.25 1.25A1.25 1.25 0 0 1 17.25 8 1.25 1.25 0 0 1 16 6.75a1.25 1.25 0 0 1 1.25-1.25M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3Z" />
+                  </svg>
+                  <span>{lang === 'ar' ? 'إنستغرام المشروع' : 'Instagram'}</span>
+                </a>
                 <a
                   href={SOCIAL_LINKS.facebook}
                   target="_blank"
@@ -660,27 +1065,74 @@ function MainPlatform() {
 
           <div className="pt-4 border-t border-[#052E1C]/10 flex flex-wrap items-center justify-between gap-4 text-xs text-[#052E1C]/65">
             <div className="flex items-center gap-5 flex-wrap">
-              <button
-                type="button"
-                onClick={() => scrollToSection('map-section')}
-                className="hover:text-[#052E1C] cursor-pointer"
-              >
-                {lang === 'ar' ? 'خريطة المحاصيل' : 'Crop Map'}
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToSection('ecosystem-section')}
-                className="hover:text-[#052E1C] cursor-pointer"
-              >
-                {lang === 'ar' ? 'بوابة المزارعين' : 'Farmers Portal'}
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollToSection('datahub-section')}
-                className="hover:text-[#052E1C] cursor-pointer"
-              >
-                {lang === 'ar' ? 'مركز البيانات' : 'Data Hub'}
-              </button>
+              {activeRole === 'farmer' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('map-section')}
+                    className="hover:text-[#052E1C] cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'خريطة المحاصيل' : 'Crop Map'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('ecosystem-section')}
+                    className="hover:text-[#052E1C] cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'بوابة المزارعين' : 'Farmers Portal'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('elso-section')}
+                    className="hover:text-[#052E1C] cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'حاسبة ELSO المبسطة' : 'Simple ELSO'}
+                  </button>
+                </>
+              )}
+              {activeRole === 'engineer' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('engineer-requests-section')}
+                    className="hover:text-[#052E1C] cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'طلبات المزارعين' : 'Farmer Requests'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('regional-profile-section')}
+                    className="hover:text-[#052E1C] cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'ملخص الإقليم' : 'Regional Profile'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('elso-section')}
+                    className="hover:text-[#052E1C] cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'حاسبة ELSO' : 'ELSO Calculator'}
+                  </button>
+                </>
+              )}
+              {activeRole === 'admin' && isSuperAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('super-admin-section')}
+                    className="hover:text-[#052E1C] cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'إدارة الصلاحيات' : 'Permissions'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('datahub-section')}
+                    className="hover:text-[#052E1C] cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'الجداول والربط' : 'Data Hub'}
+                  </button>
+                </>
+              )}
             </div>
             <span className="font-mono-tabular">
               {lang === 'ar'
@@ -694,14 +1146,21 @@ function MainPlatform() {
       <GuidedChatDrawer
         lang={lang}
         isOpen={chatOpen}
-        onClose={() => setChatOpen(false)}
+        onClose={() => {
+          setChatOpen(false);
+          setChatInitialThreadId(null);
+        }}
         user={user}
         isSuperAdmin={isSuperAdmin}
         onRequireSignIn={handleSignIn}
         prefillTopic={chatPrefillTopic}
         prefillSubject={chatPrefillSubject}
         prefillTargetUid={chatPrefillTargetUid}
+        selectedGovId={selectedGovId}
         threads={chatThreads}
+        mapMarkers={mapMarkers}
+        initialThreadId={chatInitialThreadId}
+        onSubmitLocalConsultation={handleSubmitLocalConsultation}
       />
     </div>
   );

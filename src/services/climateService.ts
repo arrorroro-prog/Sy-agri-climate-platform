@@ -224,6 +224,60 @@ export function getFrostPreventiveGuidance(
   };
 }
 
+export interface RainWaterBalanceStatus {
+  coveragePct: number;
+  deficitMm: number;
+  tier: 'full' | 'partial' | 'insufficient';
+  statusAr: string;
+  statusEn: string;
+}
+
+export function evaluateRainWaterBalance(
+  totalRainMm: number,
+  totalEt0Mm: number
+): RainWaterBalanceStatus {
+  const rain = Math.max(0, Number(totalRainMm) || 0);
+  const et0 = Math.max(0, Number(totalEt0Mm) || 0);
+  const deficitMm = Math.max(0, Number((et0 - rain).toFixed(1)));
+
+  let coveragePct = 100;
+  if (et0 > 0) {
+    const rawPct = (rain / et0) * 100;
+    coveragePct =
+      rain >= et0
+        ? Math.round(rawPct)
+        : Math.min(99, Math.round(rawPct));
+  }
+
+  if (coveragePct >= 100) {
+    return {
+      coveragePct,
+      deficitMm: 0,
+      tier: 'full',
+      statusAr: 'يغطي العجز المائي بالكامل',
+      statusEn: 'Fully covers the water deficit',
+    };
+  }
+
+  if (coveragePct >= 70) {
+    return {
+      coveragePct,
+      deficitMm,
+      tier: 'partial',
+      statusAr: `يغطي معظم العجز المائي (يتبقى فرق ${deficitMm} مم)`,
+      statusEn: `Covers most of the water deficit (${deficitMm} mm remaining)`,
+    };
+  }
+
+  return {
+    coveragePct,
+    deficitMm,
+    tier: 'insufficient',
+    statusAr: 'لا يغطي العجز المائي ويُوصى بالري التكميلي',
+    statusEn: 'Does not cover the water deficit; supplemental irrigation recommended',
+  };
+}
+
 export interface ArchiveGovernorateOption {
   id: string;
   nameAr: string;

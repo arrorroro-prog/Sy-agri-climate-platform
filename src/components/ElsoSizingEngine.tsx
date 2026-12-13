@@ -25,6 +25,7 @@ interface ElsoSizingEngineProps {
   onSelectGov: (govId: string) => void;
   onSendSpecsToChat: (summarySubject: string) => void;
   externalAppPreset?: { application: ElsoApplicationType; nonce: number } | null;
+  simplifiedMode?: boolean;
 }
 
 export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
@@ -33,6 +34,7 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
   onSelectGov,
   onSendSpecsToChat,
   externalAppPreset,
+  simplifiedMode = false,
 }) => {
   const isAr = lang === 'ar';
   const [application, setApplication] = useState<ElsoApplicationType>('greenhouse_heating');
@@ -89,14 +91,22 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-8">
           <div>
             <p className="text-xs font-bold text-emerald-700 mb-1">
-              {isAr
-                ? 'الهندسة الشمسية والتخزين المستقل · بيانات سوريا 2021–2025'
-                : 'Off-Grid Solar & Storage Engineering · Syria 2021–2025 Dataset'}
+              {simplifiedMode
+                ? isAr
+                  ? 'حاسبة المزارع السريعة · التوجيه القياسي 180° جنوباً'
+                  : 'Quick Farmer Calculator · 180° True South Alignment'
+                : isAr
+                  ? 'الهندسة الشمسية والتخزين المستقل · بيانات سوريا 2021–2025'
+                  : 'Off-Grid Solar & Storage Engineering · Syria 2021–2025 Dataset'}
             </p>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-[#052E1C] text-balance">
-              {isAr
-                ? 'حاسبة تحجيم أنظمة الطاقة والتخزين المستقلة (ELSO Sizing Engine)'
-                : 'ELSO Off-Grid Solar & Battery Safety Sizing Engine'}
+              {simplifiedMode
+                ? isAr
+                  ? 'حاسبة ELSO المبسطة للمزارع'
+                  : 'Simplified Farmer ELSO Calculator'
+                : isAr
+                  ? 'حاسبة تحجيم أنظمة الطاقة والتخزين المستقلة (ELSO Sizing Engine)'
+                  : 'ELSO Off-Grid Solar & Battery Safety Sizing Engine'}
             </h2>
           </div>
 
@@ -305,36 +315,46 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
 
           {/* OUTPUT CARDS + COMPARATIVE CHART + RECOMMENDATION */}
           <div className="lg:col-span-7 space-y-5">
-            {/* 4 Clear Numeric Engineering Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-              {/* Card 1: Thermal Loss % */}
-              <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-4">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-700 mb-2">
-                  <ThermometerSun className="w-4 h-4 shrink-0" />
-                  <span>{isAr ? 'الفقد والتدهور الحراري' : 'Thermal Derating'}</span>
+            {/* Numeric Cards (3 concise cards in simplified farmer mode, 4 engineering cards in full mode) */}
+            <div
+              className={`grid grid-cols-1 ${
+                simplifiedMode ? 'sm:grid-cols-3' : 'sm:grid-cols-2 xl:grid-cols-4'
+              } gap-4`}
+            >
+              {/* Card 1: Thermal Loss % (Full engineering mode only) */}
+              {!simplifiedMode && (
+                <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-4">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-700 mb-2">
+                    <ThermometerSun className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? 'الفقد والتدهور الحراري' : 'Thermal Derating'}</span>
+                  </div>
+                  <div className="text-2xl font-extrabold text-[#052E1C] font-mono-tabular">
+                    {result.thermalLossPct}%
+                  </div>
+                  <p className="text-[11px] text-[#052E1C]/65 mt-1 font-mono-tabular">
+                    {isAr
+                      ? `فقد كلي مع العاكس: ${result.totalDeratingPct}%`
+                      : `Total w/ BOS: ${result.totalDeratingPct}%`}
+                  </p>
                 </div>
-                <div className="text-2xl font-extrabold text-[#052E1C] font-mono-tabular">
-                  {result.thermalLossPct}%
-                </div>
-                <p className="text-[11px] text-[#052E1C]/65 mt-1 font-mono-tabular">
-                  {isAr
-                    ? `فقد كلي مع العاكس: ${result.totalDeratingPct}%`
-                    : `Total w/ BOS: ${result.totalDeratingPct}%`}
-                </p>
-              </div>
+              )}
 
               {/* Card 2: Required Actual PV Array (kWp) */}
               <div className="bg-white border border-emerald-600/30 rounded-2xl p-4">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 mb-2">
                   <Sun className="w-4 h-4 shrink-0" />
-                  <span>{isAr ? 'القدرة الشمسية الفعلية' : 'Actual PV Capacity'}</span>
+                  <span>{isAr ? 'القدرة الشمسية المطلوبة' : 'Required PV Capacity'}</span>
                 </div>
                 <div className="text-2xl font-extrabold text-[#052E1C] font-mono-tabular">
                   {result.actualPvKwp}{' '}
                   <span className="text-xs font-bold text-[#052E1C]/60">kWp</span>
                 </div>
                 <p className="text-[11px] text-emerald-800 font-semibold mt-1 font-mono-tabular">
-                  +{result.thermalCompensationKwp} kWp {isAr ? 'تعويض حراري' : 'thermal comp.'}
+                  {simplifiedMode
+                    ? isAr
+                      ? `ميل الألواح: ${result.optimalTiltDeg}° · اتجاه 180°`
+                      : `Tilt: ${result.optimalTiltDeg}° · 180° South`
+                    : `+${result.thermalCompensationKwp} kWp ${isAr ? 'تعويض حراري' : 'thermal comp.'}`}
                 </p>
               </div>
 
@@ -349,7 +369,11 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                   <span className="text-xs font-bold text-emerald-200">kWh</span>
                 </div>
                 <p className="text-[11px] text-emerald-200/85 mt-1 font-mono-tabular">
-                  +{result.safetyDeltaKwh} kWh {isAr ? 'هامش أمان مناخي' : 'weather buffer'}
+                  {simplifiedMode
+                    ? isAr
+                      ? `تكفي ${result.autonomyDaysUsed} يوم غائم`
+                      : `${result.autonomyDaysUsed}d cloudy reserve`
+                    : `+${result.safetyDeltaKwh} kWh ${isAr ? 'هامش أمان مناخي' : 'weather buffer'}`}
                 </p>
               </div>
 
@@ -369,7 +393,8 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
               </div>
             </div>
 
-            {/* Comparative Chart: Nominal vs ELSO + 2021-2025 Seasonal Profile */}
+            {/* Comparative Chart: Nominal vs ELSO + 2021-2025 Seasonal Profile (Engineer & Admin full mode only) */}
+            {!simplifiedMode && (
             <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-5 grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Left Chart: Nominal Sizing vs ELSO Compensated Sizing */}
               <div>
@@ -496,14 +521,19 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                 </div>
               </div>
             </div>
+            )}
 
             {/* Operational Recommendation Box */}
             <div className="bg-white border border-[#052E1C]/15 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="text-xs font-bold text-emerald-700">
-                  {isAr
-                    ? 'التوصية الهندسية والتشغيلية الجاهزة'
-                    : 'Ready-to-Deploy Engineering Recommendation'}
+                  {simplifiedMode
+                    ? isAr
+                      ? 'ملخص التوصية للمزارع'
+                      : 'Farmer Sizing Summary'
+                    : isAr
+                      ? 'التوصية الهندسية والتشغيلية الجاهزة'
+                      : 'Ready-to-Deploy Engineering Recommendation'}
                 </div>
                 <p className="text-xs sm:text-sm text-[#052E1C]/85 leading-relaxed">
                   {isAr ? result.recommendationAr : result.recommendationEn}
@@ -521,7 +551,15 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                 className="px-4 py-2.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
               >
                 <MessageSquare className="w-4 h-4" />
-                <span>{isAr ? 'مراجعة مع المهندس' : 'Consult Engineer'}</span>
+                <span>
+                  {simplifiedMode
+                    ? isAr
+                      ? 'إرسال طلب استشارة للمهندس'
+                      : 'Send Consultation to Engineer'
+                    : isAr
+                      ? 'مراجعة مع المهندس'
+                      : 'Consult Engineer'}
+                </span>
               </button>
             </div>
           </div>

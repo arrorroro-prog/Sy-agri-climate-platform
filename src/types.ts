@@ -1,10 +1,23 @@
 export type Language = 'ar' | 'en';
+export type PlatformRole = 'farmer' | 'engineer' | 'admin';
 
 export type CropType = 'citrus' | 'olives' | 'wheat' | 'cotton' | 'vegetables';
 export type SeasonType = 'spring' | 'summer' | 'autumn' | 'winter' | 'all';
 export type IrrigationSystem = 'drip' | 'sprinkler' | 'surface' | 'solar_pump' | 'advisory';
 export type EntityType = 'farmer' | 'pharmacy';
 export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface LocalConsultationRequest {
+  id: string;
+  governorateId: string;
+  visitorName: string;
+  visitorPhone: string;
+  topic: 'agronomy' | 'market' | 'support';
+  subject: string;
+  details: string;
+  status: 'open' | 'resolved';
+  createdAtIso: string;
+}
 
 export interface GovernorateInfo {
   id: string;

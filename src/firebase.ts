@@ -1,9 +1,12 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
+  disableNetwork,
   doc,
+  enableNetwork,
   getDocFromServer,
   getFirestore,
+  setLogLevel,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -71,33 +74,93 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export async function testConnection(): Promise<void> {
+async function probeFirestoreRest(timeoutMs = 3500): Promise<'ok' | 'bad-config' | 'unreachable'> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return;
+    return 'unreachable';
   }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        return;
-      }
-      try {
-        await getDocFromServer(doc(db, 'test', 'connection'));
-      } catch (retryError) {
-        if (
-          retryError instanceof Error &&
-          retryError.message.includes('the client is offline')
-        ) {
-          console.error('Please check your Firebase configuration.');
-        }
-      }
+    const restUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/test/connection?key=${firebaseConfig.apiKey}`;
+    const res = await fetch(restUrl, { signal: controller.signal });
+    if (res.status === 404 || res.status === 400) {
+      return 'bad-config';
     }
+    return 'ok';
+  } catch {
+    return 'unreachable';
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-void testConnection();
+async function enterOfflineFallback(reason: string): Promise<false> {
+  setLogLevel('silent');
+  await disableNetwork(db).catch(() => {});
+  console.warn(reason);
+  return false;
+}
+
+export async function testConnection(): Promise<boolean> {
+  const restState = await probeFirestoreRest(3500);
+  if (restState === 'bad-config') {
+    console.error('Please check your Firebase configuration.');
+    return false;
+  }
+  if (restState === 'unreachable') {
+    return enterOfflineFallback(
+      'Cloud Firestore (firestore.googleapis.com) is unreachable from the current network; operating in offline mode.'
+    );
+  }
+
+  let guardTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const serverCheck = getDocFromServer(doc(db, 'test', 'connection')).then(
+      () => 'connected' as const,
+      (error: unknown) => {
+        if (error instanceof Error && error.message.includes('the client is offline')) {
+          return 'offline' as const;
+        }
+        // Server responded (e.g. permission-denied on test/connection) -> backend is reachable
+        return 'connected' as const;
+      }
+    );
+
+    const timeoutCheck = new Promise<'timeout'>((resolve) => {
+      guardTimer = setTimeout(() => resolve('timeout'), 8000);
+    });
+
+    const outcome = await Promise.race([serverCheck, timeoutCheck]);
+    if (guardTimer !== undefined) clearTimeout(guardTimer);
+
+    if (outcome === 'connected') {
+      setLogLevel('error');
+      return true;
+    }
+
+    return enterOfflineFallback(
+      'Firestore real-time stream did not respond within 8 seconds; operating in offline mode until stream recovers.'
+    );
+  } catch {
+    if (guardTimer !== undefined) clearTimeout(guardTimer);
+    return enterOfflineFallback(
+      'Cloud Firestore connection check failed; operating in offline mode.'
+    );
+  }
+}
+
+let connectionPromise: Promise<boolean> = testConnection();
+
+export function whenFirestoreReady(): Promise<boolean> {
+  return connectionPromise;
+}
+
+export async function retryFirestoreConnection(): Promise<boolean> {
+  setLogLevel('error');
+  await enableNetwork(db).catch(() => {});
+  connectionPromise = testConnection();
+  return connectionPromise;
+}
 
 export async function signInWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
