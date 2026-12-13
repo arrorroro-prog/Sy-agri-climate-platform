@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BatteryCharging,
   Calculator,
@@ -24,6 +24,7 @@ interface ElsoSizingEngineProps {
   selectedGov: GovernorateInfo;
   onSelectGov: (govId: string) => void;
   onSendSpecsToChat: (summarySubject: string) => void;
+  externalAppPreset?: { application: ElsoApplicationType; nonce: number } | null;
 }
 
 export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
@@ -31,6 +32,7 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
   selectedGov,
   onSelectGov,
   onSendSpecsToChat,
+  externalAppPreset,
 }) => {
   const isAr = lang === 'ar';
   const [application, setApplication] = useState<ElsoApplicationType>('greenhouse_heating');
@@ -44,6 +46,11 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
     setLoadKw(ELSO_APPLICATIONS[nextApp].defaultLoadKw);
     setOperatingHours(ELSO_APPLICATIONS[nextApp].defaultHours);
   };
+
+  useEffect(() => {
+    if (!externalAppPreset) return;
+    handleApplicationChange(externalAppPreset.application);
+  }, [externalAppPreset]);
 
   const gov = useMemo(() => getGovernorateById(selectedGov.id), [selectedGov.id]);
   const climate2125 =

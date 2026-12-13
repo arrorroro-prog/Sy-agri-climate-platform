@@ -143,6 +143,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   }, [isAr]);
 
   const navItems = [
+    { id: 'regional-profile-section', labelAr: 'ملف الإقليم', labelEn: 'Regional Profile' },
     { id: 'map-section', labelAr: 'خريطة المحاصيل', labelEn: 'Crop Map' },
     { id: 'ecosystem-section', labelAr: 'البوابات الزراعية', labelEn: 'Ecosystem' },
     { id: 'elso-section', labelAr: 'حاسبة ELSO', labelEn: 'ELSO Sizing' },

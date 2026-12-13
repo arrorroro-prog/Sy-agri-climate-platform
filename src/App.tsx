@@ -41,9 +41,11 @@ import { Share2 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopHeader } from './components/TopHeader';
 import { ClimateForecastHeader } from './components/ClimateForecastHeader';
+import { RegionalProfileSection } from './components/RegionalProfileSection';
 import { SyriaCropMap } from './components/SyriaCropMap';
 import { EcosystemSection } from './components/EcosystemSection';
 import { ElsoSizingEngine } from './components/ElsoSizingEngine';
+import { ElsoApplicationType } from './data/elsoDataset';
 import { DirectMarketSection } from './components/DirectMarketSection';
 import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
@@ -443,6 +445,16 @@ function MainPlatform() {
   };
 
   const [summaryRefreshTrigger, setSummaryRefreshTrigger] = useState(0);
+  const [elsoPreset, setElsoPreset] = useState<{
+    application: ElsoApplicationType;
+    nonce: number;
+  } | null>(null);
+
+  const handleTriggerElsoFromRegion = (govId: string, application: ElsoApplicationType) => {
+    setSelectedGovId(govId);
+    setElsoPreset({ application, nonce: Date.now() });
+    scrollToSection('elso-section');
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#052E1C]">
@@ -484,6 +496,14 @@ function MainPlatform() {
           onOpenFarmerPortal={() => scrollToSection('ecosystem-section')}
           onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
           summaryRefreshTrigger={summaryRefreshTrigger}
+        />
+
+        <RegionalProfileSection
+          lang={lang}
+          selectedGov={selectedGov}
+          onSelectGov={setSelectedGovId}
+          forecast={forecast}
+          onTriggerElsoSizing={handleTriggerElsoFromRegion}
         />
 
         <SyriaCropMap
@@ -528,6 +548,7 @@ function MainPlatform() {
           onSendSpecsToChat={(summarySubject) =>
             openGuidedChat('agronomy', summarySubject, 'support_admin')
           }
+          externalAppPreset={elsoPreset}
         />
 
         <DirectMarketSection
