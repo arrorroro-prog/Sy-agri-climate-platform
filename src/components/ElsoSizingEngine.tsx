@@ -99,14 +99,19 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                   ? 'الهندسة الشمسية والتخزين المستقل · بيانات سوريا 2021–2025'
                   : 'Off-Grid Solar & Storage Engineering · Syria 2021–2025 Dataset'}
             </p>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-[#052E1C] text-balance">
-              {simplifiedMode
-                ? isAr
-                  ? 'حاسبة ELSO المبسطة للمزارع'
-                  : 'Simplified Farmer ELSO Calculator'
-                : isAr
-                  ? 'حاسبة تحجيم أنظمة الطاقة والتخزين المستقلة (ELSO Sizing Engine)'
-                  : 'ELSO Off-Grid Solar & Battery Safety Sizing Engine'}
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-[#052E1C] text-balance flex items-center gap-2">
+              {simplifiedMode && (
+                <Calculator className="w-5 h-5 text-emerald-700 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {simplifiedMode
+                  ? isAr
+                    ? 'حاسبة ELSO المبسطة للمزارع'
+                    : 'Simplified Farmer ELSO Calculator'
+                  : isAr
+                    ? 'حاسبة تحجيم أنظمة الطاقة والتخزين المستقلة (ELSO Sizing Engine)'
+                    : 'ELSO Off-Grid Solar & Battery Safety Sizing Engine'}
+              </span>
             </h2>
           </div>
 

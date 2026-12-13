@@ -41,7 +41,7 @@ import {
   getFrostPreventiveGuidance,
 } from './services/climateService';
 import { playNotificationChime } from './utils/audioAlert';
-import { LogOut, Send, Share2, ShieldCheck, UserCheck } from 'lucide-react';
+import { ArrowDown, Check, Copy, LogOut, Send, Share2, ShieldCheck, UserCheck } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopHeader } from './components/TopHeader';
 import { ClimateForecastHeader } from './components/ClimateForecastHeader';
@@ -547,8 +547,11 @@ function MainPlatform() {
     return buildPredictiveRecommendation(fallbackToday, tomorrowClimate, selectedGov);
   }, [todayClimate, tomorrowClimate, selectedGov]);
 
+  const [shareCopied, setShareCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
   const frostGuidance = useMemo(() => getFrostPreventiveGuidance(forecast), [forecast]);
-  const { whatsappShareUrl, telegramShareUrl } = useMemo(() => {
+  const { whatsappShareUrl, telegramShareUrl, copyShareText } = useMemo(() => {
     const govName = lang === 'ar' ? selectedGov.nameAr : selectedGov.nameEn;
     let pageUrl = `https://sy-agri-climate-platform.pages.dev/?gov=${encodeURIComponent(selectedGov.id)}`;
     if (typeof window !== 'undefined') {
@@ -563,17 +566,21 @@ function MainPlatform() {
 
     const line1 =
       lang === 'ar'
-        ? `تحذير الصقيع (${govName}) — ${frostGuidance.titleAr}`
-        : `Frost Warning (${govName}) — ${frostGuidance.titleEn}`;
+        ? `توصية ${govName} وتحذير الصقيع — ${frostGuidance.titleAr}`
+        : `${govName} Recommendation & Frost Alert — ${frostGuidance.titleEn}`;
     const line2 =
-      lang === 'ar' ? frostGuidance.adviceAr : frostGuidance.adviceEn;
+      lang === 'ar'
+        ? `${frostGuidance.adviceAr} (${recommendation.solarWindowAr})`
+        : `${frostGuidance.adviceEn} (${recommendation.solarWindowEn})`;
 
     const whatsappMessage = `${line1}\n${line2} ${pageUrl}`;
     const telegramMessage = `${line1}\n${line2}`;
+    const copyText = `${line1}\n${line2}\n${pageUrl}`;
 
     return {
       whatsappShareUrl: `https://wa.me/?text=${encodeURIComponent(whatsappMessage)}`,
       telegramShareUrl: `https://t.me/share/url?url=${encodeURIComponent(pageUrl)}&text=${encodeURIComponent(telegramMessage)}`,
+      copyShareText: copyText,
     };
   }, [
     lang,
@@ -581,7 +588,31 @@ function MainPlatform() {
     selectedGov.nameAr,
     selectedGov.nameEn,
     frostGuidance,
+    recommendation.solarWindowAr,
+    recommendation.solarWindowEn,
   ]);
+
+  const handleCopyShareSummary = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(copyShareText);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = copyShareText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setShareCopied(true);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setShareCopied(false), 2400);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   const unreadCount = Math.max(0, notifications.length - seenNotifCount);
 
@@ -726,6 +757,70 @@ function MainPlatform() {
         {/* ROLE 1: FARMER (Default, open without login) */}
         {activeRole === 'farmer' && (
           <>
+            <section
+              aria-label={
+                lang === 'ar'
+                  ? 'استقبال المزارع السريع'
+                  : 'Farmer Quick Welcome'
+              }
+              className="bg-white border-b border-[#052E1C]/10"
+            >
+              <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+                <div className="max-w-3xl space-y-4">
+                  <h2 className="text-2xl sm:text-3xl font-extrabold text-[#052E1C] leading-tight text-balance">
+                    {lang === 'ar'
+                      ? 'أخبرنا عن مزرعتك، ونحن نحسب لك'
+                      : 'Tell us about your farm, and we calculate for you'}
+                  </h2>
+
+                  <p className="text-sm sm:text-base text-[#052E1C]/80 leading-relaxed max-w-2xl">
+                    {lang === 'ar'
+                      ? 'حدّد محافظتك ونوع زراعتك، وسنجهّز لك رابطاً مباشراً لتنبيهات الصقيع وموعد الري وحجم الطاقة الشمسية والبطاريات لمزرعتك.'
+                      : 'Select your governorate and farming type, and we will prepare a direct link for frost alerts, irrigation timing, and solar & battery sizing for your farm.'}
+                  </p>
+
+                  <p className="text-xs sm:text-sm font-semibold text-emerald-800 leading-relaxed">
+                    {lang === 'ar'
+                      ? 'الاستخدام مجاني بالكامل | بدون أجهزة أو حساسات في البداية | دقيقتان فقط وتبدأ فوراً.'
+                      : 'Completely free to use | No devices or sensors required at first | Just 2 minutes to start immediately.'}
+                  </p>
+
+                  <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-[#052E1C]/10 bg-[#FBF9F5]">
+                    <img
+                      src="/farmer-welcome.png"
+                      alt={
+                        lang === 'ar'
+                          ? 'مزرعة سورية مروية بالطاقة الشمسية والتنقيط الذكي'
+                          : 'Syrian farm with solar-powered precision drip irrigation'
+                      }
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (img.dataset.fallbackApplied) return;
+                        img.dataset.fallbackApplied = '1';
+                        img.src = '/src/assets/images/farmer_welcome_1797167418610.jpg';
+                      }}
+                      className="w-full h-auto aspect-video object-cover block"
+                    />
+                  </div>
+
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => scrollToSection('elso-section')}
+                      className="min-h-[44px] w-full sm:w-auto py-2.5 px-6 rounded-xl gloss-emerald text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-sm hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
+                    >
+                      <span>
+                        {lang === 'ar'
+                          ? 'ابدأ حساب مزرعتك مجاناً'
+                          : 'Start calculating your farm for free'}
+                      </span>
+                      <ArrowDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
             <ClimateForecastHeader
               lang={lang}
               userRole="farmer"
@@ -747,6 +842,8 @@ function MainPlatform() {
               }
               whatsappShareUrl={whatsappShareUrl}
               telegramShareUrl={telegramShareUrl}
+              onCopyShareSummary={() => void handleCopyShareSummary()}
+              shareCopied={shareCopied}
               instagramProjectUrl={SOCIAL_LINKS.instagram}
               onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
               summaryRefreshTrigger={summaryRefreshTrigger}
@@ -940,6 +1037,8 @@ function MainPlatform() {
               }
               whatsappShareUrl={whatsappShareUrl}
               telegramShareUrl={telegramShareUrl}
+              onCopyShareSummary={() => void handleCopyShareSummary()}
+              shareCopied={shareCopied}
               instagramProjectUrl={SOCIAL_LINKS.instagram}
               onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
               summaryRefreshTrigger={summaryRefreshTrigger}
@@ -977,38 +1076,78 @@ function MainPlatform() {
                 : `© ${new Date().getFullYear()} Syria Smart Agriculture & Climate Forecasting Platform (14 Governorates)`}
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              {/* WhatsApp Frost Warning Share Button (Only WhatsApp & Telegram for frost alerts) */}
-              <a
-                href={whatsappShareUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-3.5 py-2 rounded-lg bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors whitespace-nowrap"
-              >
-                <Share2 className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {lang === 'ar'
-                    ? 'تحذير الصقيع · واتساب'
-                    : 'Frost Alert · WhatsApp'}
+            <div className="flex flex-wrap items-center justify-center gap-4">
+              {/* Share Bar: Single Title + Single Share Icon + WhatsApp, Telegram, Copy Link icons only */}
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#052E1C]/80">
+                  <Share2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+                  <span>
+                    {lang === 'ar' ? 'مشاركة ملخص التوصية' : 'Share Summary'}
+                  </span>
                 </span>
-              </a>
 
-              {/* Telegram Frost Warning Share Button */}
-              <a
-                href={telegramShareUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-3.5 py-2 rounded-lg bg-[#229ED9] hover:bg-[#1b88bc] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors whitespace-nowrap"
-              >
-                <Send className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {lang === 'ar'
-                    ? 'تحذير الصقيع · تلغرام'
-                    : 'Frost Alert · Telegram'}
-                </span>
-              </a>
+                <a
+                  href={whatsappShareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={lang === 'ar' ? 'مشاركة عبر واتساب' : 'Share via WhatsApp'}
+                  title={lang === 'ar' ? 'مشاركة عبر واتساب' : 'Share via WhatsApp'}
+                  className="w-9 h-9 rounded-lg bg-[#25D366] hover:bg-[#1ebe5d] text-white flex items-center justify-center shadow-sm transition-colors"
+                >
+                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91S17.5 2 12.04 2m5.52 14.12c-.23.65-1.35 1.24-1.88 1.31-.49.07-1.12.1-1.8-.11-.42-.13-.95-.31-1.63-.6-2.86-1.24-4.73-4.13-4.87-4.32-.14-.19-1.16-1.54-1.16-2.94 0-1.4.73-2.09.99-2.38.26-.29.57-.36.76-.36.19 0 .38 0 .54.01.18.01.41-.07.64.49.23.57.79 1.94.86 2.08.07.14.12.31.02.5-.09.19-.14.31-.28.48-.14.17-.3.37-.42.5-.14.14-.29.29-.12.58.16.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.45.12.62-.07.17-.19.72-.84.91-1.13.19-.29.38-.24.64-.14.26.1 1.66.78 1.94.92.29.14.48.21.55.33.07.12.07.69-.16 1.34Z" />
+                  </svg>
+                </a>
 
-              {/* External Social Links (Instagram project page only + Facebook, LinkedIn, X) */}
+                <a
+                  href={telegramShareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={lang === 'ar' ? 'مشاركة عبر تلغرام' : 'Share via Telegram'}
+                  title={lang === 'ar' ? 'مشاركة عبر تلغرام' : 'Share via Telegram'}
+                  className="w-9 h-9 rounded-lg bg-[#229ED9] hover:bg-[#1b88bc] text-white flex items-center justify-center shadow-sm transition-colors"
+                >
+                  <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyShareSummary()}
+                  aria-label={
+                    shareCopied
+                      ? lang === 'ar'
+                        ? 'تم نسخ الرابط والملخص'
+                        : 'Link & Summary Copied'
+                      : lang === 'ar'
+                        ? 'نسخ رابط المحافظة وملخص التوصية'
+                        : 'Copy Link & Summary'
+                  }
+                  title={
+                    shareCopied
+                      ? lang === 'ar'
+                        ? 'تم النسخ'
+                        : 'Copied'
+                      : lang === 'ar'
+                        ? 'نسخ الرابط'
+                        : 'Copy Link'
+                  }
+                  className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                    shareCopied
+                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                      : 'border-[#052E1C]/15 bg-[#FBF9F5] hover:border-emerald-600 hover:text-emerald-700 text-[#052E1C]/85'
+                  }`}
+                >
+                  {shareCopied ? (
+                    <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+
+              <span className="hidden sm:inline-block h-5 w-px bg-[#052E1C]/15" aria-hidden="true" />
+
+              {/* Separated External Project Links (Instagram project page + Facebook, LinkedIn, X) */}
               <div className="flex items-center gap-2">
                 <a
                   href={SOCIAL_LINKS.instagram}
@@ -1016,12 +1155,11 @@ function MainPlatform() {
                   rel="noopener noreferrer"
                   aria-label={lang === 'ar' ? 'صفحة المشروع على إنستغرام' : 'Project Instagram Page'}
                   title={lang === 'ar' ? 'صفحة المشروع على إنستغرام' : 'Project Instagram Page'}
-                  className="px-2.5 h-9 rounded-lg border border-[#052E1C]/15 bg-[#FBF9F5] hover:border-emerald-600 hover:text-emerald-700 text-[#052E1C]/85 inline-flex items-center gap-1.5 text-xs font-bold transition-colors whitespace-nowrap"
+                  className="w-9 h-9 rounded-lg border border-[#052E1C]/15 bg-[#FBF9F5] hover:border-emerald-600 hover:text-emerald-700 text-[#052E1C]/85 flex items-center justify-center transition-colors"
                 >
                   <svg className="w-4 h-4 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M7.8 2h8.4C19.4 2 22 4.6 22 7.8v8.4a5.8 5.8 0 0 1-5.8 5.8H7.8C4.6 22 2 19.4 2 16.2V7.8A5.8 5.8 0 0 1 7.8 2m-.2 2A3.6 3.6 0 0 0 4 7.6v8.8C4 18.39 5.61 20 7.6 20h8.8a3.6 3.6 0 0 0 3.6-3.6V7.6C20 5.61 18.39 4 16.4 4H7.6m9.65 1.5a1.25 1.25 0 0 1 1.25 1.25A1.25 1.25 0 0 1 17.25 8 1.25 1.25 0 0 1 16 6.75a1.25 1.25 0 0 1 1.25-1.25M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3Z" />
                   </svg>
-                  <span>{lang === 'ar' ? 'إنستغرام المشروع' : 'Instagram'}</span>
                 </a>
                 <a
                   href={SOCIAL_LINKS.facebook}
@@ -1134,11 +1272,22 @@ function MainPlatform() {
                 </>
               )}
             </div>
-            <span className="font-mono-tabular">
-              {lang === 'ar'
-                ? `${selectedGov.nameAr} · أدنى صغرى 7 أيام: ${frostGuidance.minTemp !== null ? `${frostGuidance.minTemp}°C` : '—'}`
-                : `${selectedGov.nameEn} · 7-Day Min: ${frostGuidance.minTemp !== null ? `${frostGuidance.minTemp}°C` : '—'}`}
-            </span>
+            <div className="flex flex-wrap items-center gap-4">
+              <a
+                href="https://sy-agri-climate-platform.pages.dev"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono-tabular font-semibold text-emerald-800 hover:text-emerald-700 underline underline-offset-2"
+              >
+                sy-agri-climate-platform.pages.dev
+              </a>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-tabular">
+                {lang === 'ar'
+                  ? `${selectedGov.nameAr} · أدنى صغرى 7 أيام: ${frostGuidance.minTemp !== null ? `${frostGuidance.minTemp}°C` : '—'}`
+                  : `${selectedGov.nameEn} · 7-Day Min: ${frostGuidance.minTemp !== null ? `${frostGuidance.minTemp}°C` : '—'}`}
+              </span>
+            </div>
           </div>
         </div>
       </footer>

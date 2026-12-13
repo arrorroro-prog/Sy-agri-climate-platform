@@ -14,7 +14,8 @@ import {
   MessageSquare,
   Share2,
   Send,
-  ExternalLink,
+  Copy,
+  Check,
 } from 'lucide-react';
 import {
   DailyClimatePoint,
@@ -51,6 +52,8 @@ interface ClimateForecastHeaderProps {
   onRequestEngineerConsult: () => void;
   whatsappShareUrl: string;
   telegramShareUrl: string;
+  onCopyShareSummary: () => void;
+  shareCopied: boolean;
   instagramProjectUrl: string;
   onForecastSaved?: () => void;
   summaryRefreshTrigger?: number;
@@ -70,6 +73,8 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
   onRequestEngineerConsult,
   whatsappShareUrl,
   telegramShareUrl,
+  onCopyShareSummary,
+  shareCopied,
   instagramProjectUrl,
   onForecastSaved,
   summaryRefreshTrigger = 0,
@@ -437,6 +442,12 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                 {isAr
                   ? 'مراقبة يومية للشعاع الشمسي ومعدل الهطول المطري مع توصيات تشغيلية دقيقة لمضخات الطاقة الشمسية والري بالتنقيط، وربط مباشر بين المزارعين والصيدليات الزراعية والمصانع.'
                   : 'Daily solar irradiance and precipitation forecasting paired with predictive solar-pumping and drip irrigation guidance, connecting Syrian farmers, agronomists, and processing factories.'}
+              </p>
+
+              <p className="mt-2.5 text-xs sm:text-sm font-semibold text-emerald-800 leading-relaxed max-w-2xl">
+                {isAr
+                  ? 'منتج أولي تشغيلي (MVP) لدعم قرار الطاقة الشمسية والري في 14 محافظة سورية — جاهز للاختبار الميداني في اللاذقية.'
+                  : 'Operational MVP supporting solar energy and irrigation decisions across 14 Syrian governorates — ready for field testing in Latakia.'}
               </p>
             </div>
 
@@ -1821,39 +1832,92 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                 </span>
               </button>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <a
-                  href={whatsappShareUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="py-2.5 px-3.5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-sm"
-                >
-                  <Share2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isAr ? 'تحذير الصقيع · واتساب' : 'Frost Alert · WhatsApp'}</span>
-                </a>
-                <a
-                  href={telegramShareUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="py-2.5 px-3.5 rounded-xl bg-[#229ED9] hover:bg-[#1b88bc] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-sm"
-                >
-                  <Send className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isAr ? 'تحذير الصقيع · تلغرام' : 'Frost Alert · Telegram'}</span>
-                </a>
+              {/* Unified Share Bar: Single Title + Single Share Icon + WhatsApp, Telegram, Copy Link icons only */}
+              <div className="pt-1 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-200">
+                  <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {isAr ? 'مشاركة ملخص التوصية' : 'Share Summary'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <a
+                    href={whatsappShareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={isAr ? 'مشاركة عبر واتساب' : 'Share via WhatsApp'}
+                    title={isAr ? 'مشاركة عبر واتساب' : 'Share via WhatsApp'}
+                    className="w-9 h-9 rounded-lg bg-[#25D366] hover:bg-[#1ebe5d] text-white flex items-center justify-center transition-colors shadow-sm"
+                  >
+                    <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91S17.5 2 12.04 2m5.52 14.12c-.23.65-1.35 1.24-1.88 1.31-.49.07-1.12.1-1.8-.11-.42-.13-.95-.31-1.63-.6-2.86-1.24-4.73-4.13-4.87-4.32-.14-.19-1.16-1.54-1.16-2.94 0-1.4.73-2.09.99-2.38.26-.29.57-.36.76-.36.19 0 .38 0 .54.01.18.01.41-.07.64.49.23.57.79 1.94.86 2.08.07.14.12.31.02.5-.09.19-.14.31-.28.48-.14.17-.3.37-.42.5-.14.14-.29.29-.12.58.16.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.45.12.62-.07.17-.19.72-.84.91-1.13.19-.29.38-.24.64-.14.26.1 1.66.78 1.94.92.29.14.48.21.55.33.07.12.07.69-.16 1.34Z" />
+                    </svg>
+                  </a>
+
+                  <a
+                    href={telegramShareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={isAr ? 'مشاركة عبر تلغرام' : 'Share via Telegram'}
+                    title={isAr ? 'مشاركة عبر تلغرام' : 'Share via Telegram'}
+                    className="w-9 h-9 rounded-lg bg-[#229ED9] hover:bg-[#1b88bc] text-white flex items-center justify-center transition-colors shadow-sm"
+                  >
+                    <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={onCopyShareSummary}
+                    aria-label={
+                      shareCopied
+                        ? isAr
+                          ? 'تم نسخ الرابط والملخص'
+                          : 'Link & Summary Copied'
+                        : isAr
+                          ? 'نسخ رابط المحافظة وملخص التوصية'
+                          : 'Copy Link & Summary'
+                    }
+                    title={
+                      shareCopied
+                        ? isAr
+                          ? 'تم النسخ'
+                          : 'Copied'
+                        : isAr
+                          ? 'نسخ الرابط'
+                          : 'Copy Link'
+                    }
+                    className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                      shareCopied
+                        ? 'bg-emerald-400 border-emerald-300 text-[#052E1C]'
+                        : 'bg-white/15 hover:bg-white/25 border-white/25 text-white'
+                    }`}
+                  >
+                    {shareCopied ? (
+                      <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </div>
 
+              {/* Separate External Project Instagram Link */}
               <div className="pt-2 border-t border-white/15 flex items-center justify-between gap-2 text-[11px] text-white/75">
                 <span>
-                  {isAr ? 'تابع أخبار المشروع:' : 'Follow project updates:'}
+                  {isAr ? 'صفحة المشروع:' : 'Project Page:'}
                 </span>
                 <a
                   href={instagramProjectUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-emerald-300 hover:text-white font-bold transition-colors"
+                  aria-label={isAr ? 'صفحة المشروع على إنستغرام' : 'Project Instagram Page'}
+                  title={isAr ? 'صفحة المشروع على إنستغرام' : 'Project Instagram Page'}
+                  className="w-8 h-8 rounded-lg border border-white/20 bg-white/10 hover:bg-white/20 text-emerald-200 hover:text-white inline-flex items-center justify-center transition-colors"
                 >
-                  <span>{isAr ? 'صفحة المشروع على إنستغرام' : 'Project Instagram Page'}</span>
-                  <ExternalLink className="w-3 h-3 shrink-0" />
+                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M7.8 2h8.4C19.4 2 22 4.6 22 7.8v8.4a5.8 5.8 0 0 1-5.8 5.8H7.8C4.6 22 2 19.4 2 16.2V7.8A5.8 5.8 0 0 1 7.8 2m-.2 2A3.6 3.6 0 0 0 4 7.6v8.8C4 18.39 5.61 20 7.6 20h8.8a3.6 3.6 0 0 0 3.6-3.6V7.6C20 5.61 18.39 4 16.4 4H7.6m9.65 1.5a1.25 1.25 0 0 1 1.25 1.25A1.25 1.25 0 0 1 17.25 8 1.25 1.25 0 0 1 16 6.75a1.25 1.25 0 0 1 1.25-1.25M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3Z" />
+                  </svg>
                 </a>
               </div>
             </div>
