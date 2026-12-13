@@ -803,6 +803,36 @@ function MainPlatform() {
                     />
                   </div>
 
+                  {/* Single-Line 3-Step Flow Strip */}
+                  <div
+                    aria-label={
+                      lang === 'ar'
+                        ? 'خطوات استخدام المنصة'
+                        : 'Platform 3-step workflow'
+                    }
+                    className="w-full max-w-xl rounded-xl border border-[#052E1C]/10 bg-[#FBF9F5] px-3 sm:px-4 py-2.5 overflow-x-auto"
+                  >
+                    <div className="flex items-center justify-between gap-2 sm:gap-3 whitespace-nowrap text-[11px] sm:text-xs font-bold text-[#052E1C]">
+                      <span className="shrink-0">
+                        {lang === 'ar' ? '1. اختر محافظتك' : '1. Choose Governorate'}
+                      </span>
+                      <span className="text-emerald-700 font-extrabold shrink-0" aria-hidden="true">
+                        {lang === 'ar' ? '←' : '→'}
+                      </span>
+                      <span className="shrink-0">
+                        {lang === 'ar'
+                          ? '2. شاهد تنبيه الصقيع والري'
+                          : '2. View Frost & Irrigation Alert'}
+                      </span>
+                      <span className="text-emerald-700 font-extrabold shrink-0" aria-hidden="true">
+                        {lang === 'ar' ? '←' : '→'}
+                      </span>
+                      <span className="shrink-0 font-mono-tabular">
+                        {lang === 'ar' ? '3. احسب الطاقة (ELSO)' : '3. Size Solar (ELSO)'}
+                      </span>
+                    </div>
+                  </div>
+
                   <div className="pt-1">
                     <button
                       type="button"
