@@ -218,3 +218,12 @@ export interface VisitorSessionRecord {
   visitedAt?: unknown;
   lastSeenAt?: unknown;
 }
+
+export interface VisitorFeedbackRecord {
+  id: string;
+  sessionId: string;
+  rating: number;
+  note: string;
+  governorateId: string;
+  createdAt?: unknown;
+}

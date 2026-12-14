@@ -37,6 +37,7 @@ import {
   NotificationRecord,
   PlatformRole,
   RegistrationRecord,
+  VisitorFeedbackRecord,
   VisitorSessionRecord,
 } from './types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from './data/syriaData';
@@ -80,6 +81,7 @@ import { SmartFertilizationCard } from './components/SmartFertilizationCard';
 import { SeasonalYieldCard } from './components/SeasonalYieldCard';
 import { SolarCompassCard } from './components/SolarCompassCard';
 import { ShareLinksBundle, ShareSummaryBar } from './components/ShareSummaryBar';
+import { FarmerFeedbackCard } from './components/FarmerFeedbackCard';
 
 const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   isPublic: true,
@@ -188,6 +190,7 @@ function MainPlatform() {
   const [allRegistrations, setAllRegistrations] = useState<RegistrationRecord[]>([]);
   const [allMarketListings, setAllMarketListings] = useState<MarketListingRecord[]>([]);
   const [visitorSessions, setVisitorSessions] = useState<VisitorSessionRecord[]>([]);
+  const [visitorFeedback, setVisitorFeedback] = useState<VisitorFeedbackRecord[]>([]);
   const [lastNewVisitorEvent, setLastNewVisitorEvent] = useState<{
     governorateId: string;
     arrivedAtMs: number;
@@ -651,6 +654,7 @@ function MainPlatform() {
       setAllRegistrations([]);
       setAllMarketListings([]);
       setVisitorSessions([]);
+      setVisitorFeedback([]);
       setLastNewVisitorEvent(null);
       initialVisitorLoadRef.current = true;
       return;
@@ -658,6 +662,10 @@ function MainPlatform() {
 
     initialVisitorLoadRef.current = true;
     const todayDayKey = getDamascusDayKey();
+    const weekStartDayKey = getDamascusDayKey(new Date(Date.now() - 6 * 86_400_000));
+    const monthStartDayKey = `${todayDayKey.slice(0, 7)}-01`;
+    const minStartDayKey =
+      weekStartDayKey < monthStartDayKey ? weekStartDayKey : monthStartDayKey;
 
     const unsubAllReg = onSnapshot(
       query(collection(db, 'registrations'), limit(100)),
@@ -688,8 +696,8 @@ function MainPlatform() {
     const unsubVisitors = onSnapshot(
       query(
         collection(db, 'visitorSessions'),
-        where('dayKey', '==', todayDayKey),
-        limit(250)
+        where('dayKey', '>=', minStartDayKey),
+        limit(500)
       ),
       (snap) => {
         const items = snap.docs.map((d) => ({
@@ -699,7 +707,11 @@ function MainPlatform() {
         setVisitorSessions(items);
 
         if (!initialVisitorLoadRef.current) {
-          const addedChanges = snap.docChanges().filter((c) => c.type === 'added');
+          const addedChanges = snap.docChanges().filter((c) => {
+            if (c.type !== 'added') return false;
+            const d = c.doc.data() as Omit<VisitorSessionRecord, 'id'>;
+            return d.dayKey === todayDayKey;
+          });
           if (addedChanges.length > 0) {
             const latest = addedChanges[addedChanges.length - 1].doc.data() as Omit<
               VisitorSessionRecord,
@@ -716,10 +728,24 @@ function MainPlatform() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'visitorSessions(admin)')
     );
 
+    const unsubFeedback = onSnapshot(
+      query(collection(db, 'visitorFeedback'), limit(150)),
+      (snap) => {
+        setVisitorFeedback(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<VisitorFeedbackRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'visitorFeedback(admin)')
+    );
+
     return () => {
       unsubAllReg();
       unsubAllMarket();
       unsubVisitors();
+      unsubFeedback();
     };
   }, [authReady, isSuperAdmin, firestoreOnline]);
 
@@ -1345,6 +1371,14 @@ function MainPlatform() {
                 summaryRefreshTrigger={summaryRefreshTrigger}
               />
 
+              {activeMainTab === 'overview' && activeRole === 'farmer' && (
+                <FarmerFeedbackCard
+                  lang={lang}
+                  selectedGov={selectedGov}
+                  firestoreOnline={firestoreOnline}
+                />
+              )}
+
               {/* TAB 3: AGRONOMY & FERTILIZATION (الزراعة والتسميد) */}
               {activeMainTab === 'agronomy' && (
                 <div className="space-y-5">
@@ -1525,6 +1559,7 @@ function MainPlatform() {
                       chatThreads={chatThreads}
                       dataHubConfig={dataHubConfig}
                       visitorSessions={visitorSessions}
+                      visitorFeedback={visitorFeedback}
                       lastNewVisitorEvent={lastNewVisitorEvent}
                       onOpenChatDrawer={() => setChatOpen(true)}
                       embedded={true}

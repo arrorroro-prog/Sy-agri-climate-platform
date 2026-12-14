@@ -255,6 +255,28 @@ service cloud.firestore {
         && data.lastSeenAt is timestamp;
     }
 
+    function isValidVisitorFeedback(data) {
+      return data.keys().hasAll([
+          'sessionId', 'rating', 'note', 'governorateId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'rating', 'note', 'governorateId', 'createdAt'
+        ])
+        && isValidId(data.sessionId)
+        && data.sessionId.size() >= 12
+        && data.rating is int
+        && data.rating >= 1
+        && data.rating <= 5
+        && data.note is string
+        && data.note.size() <= 400
+        && data.governorateId is string
+        && data.governorateId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Registrations (PII Protected: Owner or Super Admin only)
@@ -516,6 +538,19 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['governorateId', 'dayKey', 'lastSeenAt']);
 
       allow delete: if isSuperAdmin();
+    }
+
+    // 10. Anonymous Visitor Star Ratings & Feedback Notes (One per sessionId; Super Admin read-only)
+    match /visitorFeedback/{feedbackId} {
+      allow get, list: if isSuperAdmin();
+
+      allow create: if isValidId(feedbackId)
+        && feedbackId.size() >= 12
+        && isValidVisitorFeedback(incoming())
+        && incoming().sessionId == feedbackId
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if isSuperAdmin();
     }
   }
 }

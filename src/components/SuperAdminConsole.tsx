@@ -19,11 +19,13 @@ import {
   Database,
   Download,
   MapPin,
+  MessageSquareText,
   QrCode,
   Radio,
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Star,
   Trash2,
   Users,
   XCircle,
@@ -35,6 +37,7 @@ import {
   Language,
   MarketListingRecord,
   RegistrationRecord,
+  VisitorFeedbackRecord,
   VisitorSessionRecord,
 } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
@@ -52,9 +55,23 @@ interface SuperAdminConsoleProps {
   chatThreads: ChatThreadRecord[];
   dataHubConfig: DataHubConfigRecord;
   visitorSessions?: VisitorSessionRecord[];
+  visitorFeedback?: VisitorFeedbackRecord[];
   lastNewVisitorEvent?: { governorateId: string; arrivedAtMs: number } | null;
   onOpenChatDrawer: () => void;
   embedded?: boolean;
+}
+
+function getDamascusDayKey(date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Damascus',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const y = parts.find((p) => p.type === 'year')?.value || '2026';
+  const m = parts.find((p) => p.type === 'month')?.value || '01';
+  const d = parts.find((p) => p.type === 'day')?.value || '01';
+  return `${y}-${m}-${d}`;
 }
 
 function getTimestampMs(val: unknown): number {
@@ -69,6 +86,19 @@ function getTimestampMs(val: unknown): number {
   return 0;
 }
 
+function formatDamascusDateTime(val: unknown, isAr: boolean): string {
+  const ms = getTimestampMs(val);
+  if (!ms) return isAr ? 'الآن' : 'Just now';
+  return new Intl.DateTimeFormat(isAr ? 'ar-SY-u-nu-latn' : 'en-GB', {
+    timeZone: 'Asia/Damascus',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date(ms));
+}
+
 export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   lang,
   registrations,
@@ -76,6 +106,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   chatThreads,
   dataHubConfig,
   visitorSessions = [],
+  visitorFeedback = [],
   lastNewVisitorEvent = null,
   onOpenChatDrawer,
   embedded = false,
@@ -104,11 +135,23 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 
   const visitorRadarStats = useMemo(() => {
     const nowMs = Date.now();
+    const todayDayKey = getDamascusDayKey(new Date(nowMs));
+    const weekStartDayKey = getDamascusDayKey(new Date(nowMs - 6 * 86_400_000));
+    const monthPrefix = todayDayKey.slice(0, 7);
+
+    const todaySessions = visitorSessions.filter((s) => s.dayKey === todayDayKey);
+    const weekTotal = visitorSessions.filter(
+      (s) => typeof s.dayKey === 'string' && s.dayKey >= weekStartDayKey
+    ).length;
+    const monthTotal = visitorSessions.filter(
+      (s) => typeof s.dayKey === 'string' && s.dayKey.startsWith(monthPrefix)
+    ).length;
+
     const activeCutoffMs = nowMs - 15 * 60 * 1000;
-    const activeNow = visitorSessions.filter(
+    const activeNow = todaySessions.filter(
       (s) => Math.max(getTimestampMs(s.lastSeenAt), getTimestampMs(s.visitedAt)) >= activeCutoffMs
     );
-    const pool = activeNow.length > 0 ? activeNow : visitorSessions;
+    const pool = activeNow.length > 0 ? activeNow : todaySessions;
 
     const counts = new Map<string, { count: number; latestMs: number }>();
     for (const s of pool) {
@@ -139,12 +182,35 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     }
 
     return {
-      todayTotal: visitorSessions.length,
+      todayTotal: todaySessions.length,
+      weekTotal,
+      monthTotal,
       activeNowCount: activeNow.length,
       topGov: topGovId ? getGovernorateById(topGovId) : null,
       topGovCount: topCount,
     };
   }, [visitorSessions]);
+
+  const feedbackStats = useMemo(() => {
+    const valid = visitorFeedback.filter(
+      (f) => typeof f.rating === 'number' && f.rating >= 1 && f.rating <= 5
+    );
+    const totalCount = valid.length;
+    const avg =
+      totalCount > 0
+        ? Number((valid.reduce((acc, f) => acc + f.rating, 0) / totalCount).toFixed(1))
+        : 0;
+    const sorted = [...valid].sort(
+      (a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt)
+    );
+    const notesCount = sorted.filter((f) => f.note && f.note.trim().length > 0).length;
+    return {
+      totalCount,
+      averageRating: avg,
+      notesCount,
+      recentItems: sorted.slice(0, 15),
+    };
+  }, [visitorFeedback]);
 
   // Broadcast Alert Form
   const [alertGov, setAlertGov] = useState('all');
@@ -608,17 +674,18 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           </div>
         </div>
 
-        {/* Live Visitor Radar Compact Card */}
+        {/* Live Visitor Radar + Weekly/Monthly Counters + Ratings & Visitor Feedback */}
         <div
-          className={`mb-5 rounded-2xl border px-4 py-3.5 transition-all duration-300 ${
+          className={`mb-5 rounded-2xl border p-4 space-y-4 transition-all duration-300 ${
             radarAlertActive
               ? 'bg-emerald-500/15 border-emerald-400/75 ring-1 ring-emerald-400/50 shadow-md'
               : 'bg-[#042316]/90 border-emerald-400/25'
           }`}
         >
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+          {/* Row 1: Radar Header + Today / Week / Month / Top Governorate */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-center">
             {/* Radar Title + Pulsing Green Indicator */}
-            <div className="md:col-span-5 flex items-center gap-3 min-w-0">
+            <div className="xl:col-span-4 flex items-center gap-3 min-w-0">
               <div className="relative flex items-center justify-center w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/35 shrink-0">
                 <Radio className="w-4 h-4 text-emerald-300" />
                 <span
@@ -663,30 +730,50 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               </div>
             </div>
 
-            {/* Today's Total Visits */}
-            <div className="md:col-span-3 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10">
-              <Users className="w-4 h-4 text-emerald-300 shrink-0" />
-              <div className="min-w-0">
-                <div className="text-[10px] text-white/65">
-                  {isAr ? 'إجمالي زيارات اليوم' : "Today's Total Visits"}
+            {/* Today / Week / Month Visit Counters */}
+            <div className="xl:col-span-5 grid grid-cols-3 gap-2">
+              <div className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-white/5 border border-white/10 min-w-0">
+                <Users className="w-4 h-4 text-emerald-300 shrink-0 hidden sm:block" />
+                <div className="min-w-0">
+                  <div className="text-[10px] text-white/65 truncate">
+                    {isAr ? 'زيارات اليوم' : 'Today'}
+                  </div>
+                  <div className="text-sm sm:text-base font-extrabold text-white font-mono-tabular flex items-baseline gap-1">
+                    <span>{visitorRadarStats.todayTotal}</span>
+                    {visitorRadarStats.activeNowCount > 0 && (
+                      <span className="text-[10px] font-semibold text-emerald-300">
+                        ({visitorRadarStats.activeNowCount})
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="text-sm sm:text-base font-extrabold text-white font-mono-tabular flex items-baseline gap-1.5">
-                  <span>{visitorRadarStats.todayTotal}</span>
-                  {visitorRadarStats.activeNowCount > 0 && (
-                    <span className="text-[10px] font-semibold text-emerald-300">
-                      ({visitorRadarStats.activeNowCount} {isAr ? 'الآن' : 'now'})
-                    </span>
-                  )}
+              </div>
+
+              <div className="px-2.5 py-2 rounded-xl bg-white/5 border border-white/10 min-w-0">
+                <div className="text-[10px] text-white/65 truncate">
+                  {isAr ? 'زيارات الأسبوع' : 'This Week'}
+                </div>
+                <div className="text-sm sm:text-base font-extrabold text-emerald-200 font-mono-tabular">
+                  {visitorRadarStats.weekTotal}
+                </div>
+              </div>
+
+              <div className="px-2.5 py-2 rounded-xl bg-white/5 border border-white/10 min-w-0">
+                <div className="text-[10px] text-white/65 truncate">
+                  {isAr ? 'زيارات الشهر' : 'This Month'}
+                </div>
+                <div className="text-sm sm:text-base font-extrabold text-amber-200 font-mono-tabular">
+                  {visitorRadarStats.monthTotal}
                 </div>
               </div>
             </div>
 
             {/* Top Governorate Now */}
-            <div className="md:col-span-4 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10">
+            <div className="xl:col-span-3 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10 min-w-0">
               <MapPin className="w-4 h-4 text-emerald-300 shrink-0" />
               <div className="min-w-0">
                 <div className="text-[10px] text-white/65">
-                  {isAr ? 'المحافظة الأكثر تصفحاً الآن' : 'Top Browsed Governorate Now'}
+                  {isAr ? 'المحافظة الأكثر تصفحاً الآن' : 'Top Governorate Now'}
                 </div>
                 <div className="text-xs sm:text-sm font-extrabold text-emerald-200 truncate">
                   {visitorRadarStats.topGov ? (
@@ -704,6 +791,135 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                   )}
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* Row 2: Overall Star Rating Summary + Latest Visitor Messages */}
+          <div className="pt-3 border-t border-white/10 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+            {/* Overall Platform Rating (out of 5 stars) */}
+            <div className="lg:col-span-4 rounded-xl bg-white/5 border border-white/10 p-3.5 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+                  <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+                  <span>{isAr ? 'متوسط التقييم العام' : 'Overall Platform Rating'}</span>
+                </span>
+                <span className="text-[11px] font-mono-tabular text-white/70">
+                  {feedbackStats.totalCount} {isAr ? 'تقييم' : 'ratings'}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-2xl sm:text-3xl font-extrabold text-white font-mono-tabular">
+                    {feedbackStats.totalCount > 0 ? feedbackStats.averageRating.toFixed(1) : '—'}
+                  </span>
+                  <span className="text-xs text-white/60 font-mono-tabular">/ 5</span>
+                </div>
+
+                <div
+                  className="flex items-center gap-0.5"
+                  aria-label={
+                    isAr
+                      ? `متوسط التقييم ${feedbackStats.averageRating} من 5 نجوم`
+                      : `Average rating ${feedbackStats.averageRating} out of 5`
+                  }
+                >
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <Star
+                      key={star}
+                      className={`w-4 h-4 ${
+                        star <= Math.round(feedbackStats.averageRating)
+                          ? 'text-amber-400 fill-amber-400'
+                          : 'text-white/20'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <p className="text-[11px] text-white/60 mt-2">
+                {feedbackStats.notesCount > 0
+                  ? isAr
+                    ? `${feedbackStats.notesCount} ملاحظة مكتوبة من المزارعين والزوار`
+                    : `${feedbackStats.notesCount} written notes from visitors`
+                  : isAr
+                    ? 'تقييمات مباشرة من واجهة المزارع بدون تسجيل'
+                    : 'Direct ratings from the farmer view'}
+              </p>
+            </div>
+
+            {/* Latest Visitor Messages & Notes */}
+            <div className="lg:col-span-8 rounded-xl bg-white/5 border border-white/10 p-3.5 flex flex-col">
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <span className="text-xs font-bold text-emerald-200 flex items-center gap-1.5">
+                  <MessageSquareText className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>
+                    {isAr
+                      ? 'آخر رسائل وملاحظات الزوار الواردة'
+                      : 'Latest Visitor Messages & Notes'}
+                  </span>
+                </span>
+                <span className="text-[10px] text-white/60 font-mono-tabular">
+                  {feedbackStats.recentItems.length > 0
+                    ? `${feedbackStats.recentItems.length}`
+                    : '0'}
+                </span>
+              </div>
+
+              {feedbackStats.recentItems.length === 0 ? (
+                <div className="flex-1 flex items-center justify-center py-4 text-xs text-white/60">
+                  {isAr
+                    ? 'لا توجد تقييمات أو ملاحظات من الزوار حتى الآن.'
+                    : 'No visitor ratings or feedback messages yet.'}
+                </div>
+              ) : (
+                <div className="max-h-44 overflow-y-auto space-y-2 pe-1">
+                  {feedbackStats.recentItems.map((fb) => {
+                    const gov = getGovernorateById(fb.governorateId);
+                    const hasNote = fb.note && fb.note.trim().length > 0;
+                    return (
+                      <div
+                        key={fb.id}
+                        className="rounded-lg bg-[#052E1C]/80 border border-white/10 px-3 py-2 flex flex-col gap-1"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-0.5">
+                              {[1, 2, 3, 4, 5].map((star) => (
+                                <Star
+                                  key={star}
+                                  className={`w-3 h-3 ${
+                                    star <= fb.rating
+                                      ? 'text-amber-400 fill-amber-400'
+                                      : 'text-white/20'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200">
+                              {isAr ? gov.nameAr : gov.nameEn}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-white/55 font-mono-tabular">
+                            {formatDamascusDateTime(fb.createdAt, isAr)}
+                          </span>
+                        </div>
+                        <p
+                          className={`text-xs leading-relaxed ${
+                            hasNote ? 'text-white/90' : 'text-white/50 italic'
+                          }`}
+                        >
+                          {hasNote
+                            ? fb.note
+                            : isAr
+                              ? `تقييم بالنجوم (${fb.rating}/5) بدون ملاحظة مكتوبة`
+                              : `Star-only rating (${fb.rating}/5)`}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>

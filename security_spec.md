@@ -7,6 +7,7 @@
 4. **Master Gate on Chat Messages**: Subcollection `chatThreads/{threadId}/messages/{messageId}` strictly validates parent thread ownership (`creatorUid`, `targetOwnerUid`, or `isSuperAdmin()`) via `get(...)`.
 5. **Temporal Integrity & Immutability**: `createdAt` and `ownerUid`/`creatorUid`/`senderUid` cannot be forged or mutated after creation.
 6. **Anonymous Visitor Radar Privacy**: `visitorSessions/{sessionId}` stores zero PII (only random `sessionId`, `governorateId`, `dayKey`, `visitedAt`, `lastSeenAt`); reads (`get`, `list`) and `delete` are strictly restricted to `isSuperAdmin()`.
+7. **Anonymous Visitor Feedback Integrity**: `visitorFeedback/{feedbackId}` allows one-time anonymous `create` bound to `feedbackId == sessionId` with `rating` strictly `1..5` integer, optional `note` bounded to 400 chars, valid Syrian `governorateId`, and `createdAt == request.time`; all reads (`get`, `list`), `update`, and `delete` are strictly restricted to `isSuperAdmin()`.
 
 ## 2. Dirty Dozen Attack Payloads (Must Return PERMISSION_DENIED)
 1. **Unverified Admin Email Spoof**: Token with `email: 'a.r.r.orroro@gmail.com'`, `email_verified: false` attempts to update `registrations/{id}` to `status: 'approved'`.
@@ -22,3 +23,4 @@
 11. **Oversized ID Poisoning**: User attempts to write `registrations/${'a'.repeat(300)}`.
 12. **DataHub Hijack**: Non-admin attempts to overwrite `appSettings/dataHub` with malicious `tableauUrl`.
 13. **Visitor Radar Scraping & Injection**: Unauthenticated or non-admin user attempts `get`/`list` on `visitorSessions`, writes an unknown `governorateId`, injects extra PII fields, or mutates `visitedAt`.
+14. **Feedback Abuse & Scraping**: Unauthenticated or non-admin user attempts `get`/`list` on `visitorFeedback`, submits `rating: 6` or `rating: 0`, overwrites an existing session's feedback (`update`), or injects shadow fields.

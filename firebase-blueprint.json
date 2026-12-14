@@ -277,6 +277,25 @@
         "visitedAt",
         "lastSeenAt"
       ]
+    },
+    "VisitorFeedback": {
+      "title": "VisitorFeedback",
+      "description": "Anonymous one-per-session 1-to-5 star platform rating and optional developer feedback note submitted from the farmer view (zero PII).",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 12, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "note": { "type": "string", "maxLength": 400 },
+        "governorateId": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-z_]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sessionId",
+        "rating",
+        "note",
+        "governorateId",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -319,6 +338,10 @@
     "/visitorSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/VisitorSession" },
       "description": "Anonymous visitor session records for the Super Admin Live Visitor Radar."
+    },
+    "/visitorFeedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/VisitorFeedback" },
+      "description": "Anonymous star ratings and visitor notes readable exclusively by Super Admin."
     }
   }
 }
