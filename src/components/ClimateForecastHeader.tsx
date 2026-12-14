@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sun,
   CloudRain,
@@ -16,6 +16,8 @@ import {
   Send,
   Copy,
   Check,
+  Volume2,
+  X,
 } from 'lucide-react';
 import {
   DailyClimatePoint,
@@ -37,6 +39,7 @@ import {
   supabase,
   upsertClimateForecasts,
 } from '../supabaseClient';
+import { playFrostAlertChime } from '../utils/audioAlert';
 
 interface ClimateForecastHeaderProps {
   lang: Language;
@@ -55,6 +58,7 @@ interface ClimateForecastHeaderProps {
   onCopyShareSummary: () => void;
   shareCopied: boolean;
   instagramProjectUrl: string;
+  soundEnabled?: boolean;
   onForecastSaved?: () => void;
   summaryRefreshTrigger?: number;
 }
@@ -76,11 +80,22 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
   onCopyShareSummary,
   shareCopied,
   instagramProjectUrl,
+  soundEnabled = true,
   onForecastSaved,
   summaryRefreshTrigger = 0,
 }) => {
   const isAr = lang === 'ar';
   const [hoveredIdx, setHoveredIdx] = useState<number>(0);
+  const [frostAlertPopup, setFrostAlertPopup] = useState<{
+    govNameAr: string;
+    govNameEn: string;
+    minTemp: number;
+    dates: string[];
+    adviceAr: string;
+    adviceEn: string;
+    audioPlayed: boolean;
+  } | null>(null);
+  const lastFrostAlertKeyRef = useRef<string>('');
   const [savingSupabase, setSavingSupabase] = useState(false);
   const [supabaseFeedback, setSupabaseFeedback] = useState<{
     type: 'ok' | 'err';
@@ -404,6 +419,92 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
       frostBars,
     };
   }, [activeDay, forecast, savedRainRows, isAr]);
+
+  // Automatic Instant Audio + Popup Alert when live Open-Meteo API forecast drops below 2°C
+  useEffect(() => {
+    if (loading || forecastSource !== 'live' || forecast.length === 0) {
+      if (!loading && forecastSource !== 'live') {
+        lastFrostAlertKeyRef.current = '';
+        setFrostAlertPopup(null);
+      }
+      return;
+    }
+
+    const subTwoDays = forecast.filter((d) => d.tempMin < 2);
+    const minTemp = agriRiskIndicators.minUpcomingTemp;
+
+    if (minTemp === null || minTemp >= 2 || subTwoDays.length === 0) {
+      lastFrostAlertKeyRef.current = '';
+      setFrostAlertPopup(null);
+      return;
+    }
+
+    const dates = subTwoDays.map((d) => d.date);
+    const alertKey = `${selectedGov.id}:${minTemp}:${dates.join(',')}`;
+    if (lastFrostAlertKeyRef.current === alertKey) {
+      return;
+    }
+    lastFrostAlertKeyRef.current = alertKey;
+
+    const guidance = getFrostPreventiveGuidance(forecast);
+    const audioPlayed = soundEnabled ? playFrostAlertChime() : false;
+
+    setFrostAlertPopup({
+      govNameAr: selectedGov.nameAr,
+      govNameEn: selectedGov.nameEn,
+      minTemp,
+      dates,
+      adviceAr: guidance.adviceAr,
+      adviceEn: guidance.adviceEn,
+      audioPlayed,
+    });
+
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
+      try {
+        new Notification(
+          isAr
+            ? `تحذير صقيع عاجل — ${selectedGov.nameAr} (${minTemp}°C)`
+            : `Urgent Frost Alert — ${selectedGov.nameEn} (${minTemp}°C)`,
+          {
+            body: isAr ? guidance.adviceAr : guidance.adviceEn,
+          }
+        );
+      } catch {
+        // Ignore browser notification restrictions
+      }
+    }
+
+    if (soundEnabled && !audioPlayed && typeof window !== 'undefined') {
+      const triggerOnFirstGesture = () => {
+        const played = playFrostAlertChime();
+        if (played) {
+          setFrostAlertPopup((prev) => (prev ? { ...prev, audioPlayed: true } : prev));
+        }
+        window.removeEventListener('pointerdown', triggerOnFirstGesture);
+        window.removeEventListener('keydown', triggerOnFirstGesture);
+      };
+      window.addEventListener('pointerdown', triggerOnFirstGesture, { once: true });
+      window.addEventListener('keydown', triggerOnFirstGesture, { once: true });
+      return () => {
+        window.removeEventListener('pointerdown', triggerOnFirstGesture);
+        window.removeEventListener('keydown', triggerOnFirstGesture);
+      };
+    }
+  }, [
+    loading,
+    forecastSource,
+    forecast,
+    agriRiskIndicators.minUpcomingTemp,
+    selectedGov.id,
+    selectedGov.nameAr,
+    selectedGov.nameEn,
+    soundEnabled,
+    isAr,
+  ]);
 
   return (
     <section
@@ -1141,6 +1242,39 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                       ? `مدى 7 أيام: ${agriRiskIndicators.minUpcomingTemp ?? '--'}°C إلى ${agriRiskIndicators.maxUpcomingTemp ?? '--'}°C (العتبات ≤2°C / ≥35°C)`
                       : `7-day span: ${agriRiskIndicators.minUpcomingTemp ?? '--'}°C to ${agriRiskIndicators.maxUpcomingTemp ?? '--'}°C (≤2°C / ≥35°C)`}
               </p>
+
+              {forecastSource === 'live' &&
+                !loading &&
+                agriRiskIndicators.minUpcomingTemp !== null &&
+                agriRiskIndicators.minUpcomingTemp < 2 && (
+                  <div className="mt-2.5 pt-2 border-t border-red-200/80 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-red-800">
+                      {isAr
+                        ? 'تنبيه فوري مفعّل (< 2°C)'
+                        : 'Instant alert active (< 2°C)'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const played = playFrostAlertChime();
+                        const guidance = getFrostPreventiveGuidance(forecast);
+                        setFrostAlertPopup({
+                          govNameAr: selectedGov.nameAr,
+                          govNameEn: selectedGov.nameEn,
+                          minTemp: agriRiskIndicators.minUpcomingTemp as number,
+                          dates: forecast.filter((d) => d.tempMin < 2).map((d) => d.date),
+                          adviceAr: guidance.adviceAr,
+                          adviceEn: guidance.adviceEn,
+                          audioPlayed: played,
+                        });
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                    >
+                      <Volume2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      <span>{isAr ? 'تنبيه صوتي' : 'Play Alert'}</span>
+                    </button>
+                  </div>
+                )}
             </div>
 
             {/* 4. Solar Energy Available for Pumping = shortwave_radiation_sum * 0.2778 */}
@@ -1946,6 +2080,70 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
           loading={loading}
         />
       </div>
+
+      {/* Instant Popup Notification when Live Open-Meteo API Min Temp < 2°C */}
+      {frostAlertPopup && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="fixed bottom-5 end-5 z-50 w-[min(92vw,390px)] rounded-2xl border border-red-300 bg-white shadow-2xl p-4 text-[#052E1C]"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2 text-red-700 font-extrabold text-sm">
+              <Snowflake className="w-4 h-4 text-sky-600 shrink-0" aria-hidden="true" />
+              <span>
+                {isAr
+                  ? `تحذير صقيع فوري (< 2°C) — ${frostAlertPopup.govNameAr}`
+                  : `Instant Frost Alert (< 2°C) — ${frostAlertPopup.govNameEn}`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFrostAlertPopup(null)}
+              aria-label={isAr ? 'إغلاق الإشعار' : 'Dismiss alert'}
+              className="p-1 rounded-lg text-[#052E1C]/60 hover:text-[#052E1C] hover:bg-[#FBF9F5] cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="mt-2 space-y-1.5 text-xs">
+            <p className="font-bold text-[#052E1C] font-mono-tabular">
+              {isAr
+                ? `رصد API مباشر: أدنى صغرى متوقعة ${frostAlertPopup.minTemp}°C (${frostAlertPopup.dates.join('، ')})`
+                : `Live API Forecast: Min temp ${frostAlertPopup.minTemp}°C (${frostAlertPopup.dates.join(', ')})`}
+            </p>
+            <p className="text-[#052E1C]/80 leading-relaxed">
+              {isAr ? frostAlertPopup.adviceAr : frostAlertPopup.adviceEn}
+            </p>
+          </div>
+
+          <div className="mt-3 pt-2.5 border-t border-[#052E1C]/10 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const played = playFrostAlertChime();
+                setFrostAlertPopup((prev) =>
+                  prev ? { ...prev, audioPlayed: played } : prev
+                );
+              }}
+              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {isAr ? 'تشغيل التنبيه الصوتي' : 'Play Sound Alert'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFrostAlertPopup(null)}
+              className="px-3 py-1.5 rounded-lg border border-[#052E1C]/15 bg-[#FBF9F5] hover:bg-[#052E1C]/5 text-[#052E1C] text-xs font-bold cursor-pointer transition-colors"
+            >
+              {isAr ? 'إغلاق' : 'Dismiss'}
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

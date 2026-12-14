@@ -103,3 +103,43 @@ export function playHourlyChime(): void {
     // Ignore autoplay restrictions
   }
 }
+
+export function playFrostAlertChime(): boolean {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return false;
+    if (!audioCtx) {
+      audioCtx = new AudioCtx();
+    }
+    if (audioCtx.state === 'suspended') {
+      void audioCtx.resume().catch(() => {});
+    }
+
+    const isRunning = audioCtx.state === 'running';
+    const now = audioCtx.currentTime;
+    const notes = [880.0, 698.46, 987.77]; // A5 -> F5 -> B5 urgent frost chime
+    notes.forEach((freq, idx) => {
+      if (!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+
+      gain.gain.setValueAtTime(0.0001, now + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.16, now + idx * 0.14 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.14 + 0.34);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now + idx * 0.14);
+      osc.stop(now + idx * 0.14 + 0.36);
+    });
+
+    return isRunning;
+  } catch {
+    return false;
+  }
+}
+

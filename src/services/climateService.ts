@@ -55,7 +55,7 @@ export async function fetchGovernorateForecast(gov: GovernorateInfo): Promise<{
       const rainMm = Number((daily.precipitation_sum?.[idx] ?? 0).toFixed(1));
       const et0Mm = Number((daily.et0_fao_evapotranspiration?.[idx] ?? 3.2).toFixed(2));
       const tempMax = Math.round(daily.temperature_2m_max?.[idx] ?? 22);
-      const tempMin = Math.round(daily.temperature_2m_min?.[idx] ?? 10);
+      const tempMin = Number(Number(daily.temperature_2m_min?.[idx] ?? 10).toFixed(1));
       const humidity = Math.round(daily.relative_humidity_2m_mean?.[idx] ?? gov.baseHumidity);
       const windKmh = Math.round(daily.wind_speed_10m_max?.[idx] ?? 14);
       return {

@@ -875,6 +875,7 @@ function MainPlatform() {
               onCopyShareSummary={() => void handleCopyShareSummary()}
               shareCopied={shareCopied}
               instagramProjectUrl={SOCIAL_LINKS.instagram}
+              soundEnabled={soundEnabled}
               onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
               summaryRefreshTrigger={summaryRefreshTrigger}
             />
@@ -1070,6 +1071,7 @@ function MainPlatform() {
               onCopyShareSummary={() => void handleCopyShareSummary()}
               shareCopied={shareCopied}
               instagramProjectUrl={SOCIAL_LINKS.instagram}
+              soundEnabled={soundEnabled}
               onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
               summaryRefreshTrigger={summaryRefreshTrigger}
             />
