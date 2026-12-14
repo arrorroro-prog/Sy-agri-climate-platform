@@ -6,6 +6,7 @@
 3. **Self-Assigned Role Prevention**: Users cannot create `approvedRoles/{uid}` or set `status: 'approved'` on `registrations/{regId}`. Only `isSuperAdmin()` can approve registrations, publish `mapMarkers`, or write `approvedRoles`.
 4. **Master Gate on Chat Messages**: Subcollection `chatThreads/{threadId}/messages/{messageId}` strictly validates parent thread ownership (`creatorUid`, `targetOwnerUid`, or `isSuperAdmin()`) via `get(...)`.
 5. **Temporal Integrity & Immutability**: `createdAt` and `ownerUid`/`creatorUid`/`senderUid` cannot be forged or mutated after creation.
+6. **Anonymous Visitor Radar Privacy**: `visitorSessions/{sessionId}` stores zero PII (only random `sessionId`, `governorateId`, `dayKey`, `visitedAt`, `lastSeenAt`); reads (`get`, `list`) and `delete` are strictly restricted to `isSuperAdmin()`.
 
 ## 2. Dirty Dozen Attack Payloads (Must Return PERMISSION_DENIED)
 1. **Unverified Admin Email Spoof**: Token with `email: 'a.r.r.orroro@gmail.com'`, `email_verified: false` attempts to update `registrations/{id}` to `status: 'approved'`.
@@ -20,3 +21,4 @@
 10. **Forged Timestamp / Future Injection**: User submits `registrations/{id}` with client-supplied past timestamp instead of `request.time`.
 11. **Oversized ID Poisoning**: User attempts to write `registrations/${'a'.repeat(300)}`.
 12. **DataHub Hijack**: Non-admin attempts to overwrite `appSettings/dataHub` with malicious `tableauUrl`.
+13. **Visitor Radar Scraping & Injection**: Unauthenticated or non-admin user attempts `get`/`list` on `visitorSessions`, writes an unknown `governorateId`, injects extra PII fields, or mutates `visitedAt`.

@@ -209,3 +209,12 @@ export interface DataHubConfigRecord {
   notesEn: string;
   updatedAt?: unknown;
 }
+
+export interface VisitorSessionRecord {
+  id: string;
+  sessionId: string;
+  governorateId: string;
+  dayKey: string;
+  visitedAt?: unknown;
+  lastSeenAt?: unknown;
+}

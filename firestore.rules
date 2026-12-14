@@ -234,6 +234,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidVisitorSession(data) {
+      return data.keys().hasAll([
+          'sessionId', 'governorateId', 'dayKey', 'visitedAt', 'lastSeenAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'governorateId', 'dayKey', 'visitedAt', 'lastSeenAt'
+        ])
+        && isValidId(data.sessionId)
+        && data.sessionId.size() >= 12
+        && data.governorateId is string
+        && data.governorateId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && data.dayKey is string
+        && data.dayKey.size() == 10
+        && data.dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.visitedAt is timestamp
+        && data.lastSeenAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Registrations (PII Protected: Owner or Super Admin only)
@@ -471,6 +492,28 @@ service cloud.firestore {
         && isValidId(docId)
         && isValidDataHubConfig(incoming())
         && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 9. Anonymous Live Visitor Radar Sessions (Zero-PII background telemetry; Super Admin read-only)
+    match /visitorSessions/{sessionId} {
+      allow get, list: if isSuperAdmin();
+
+      allow create: if isValidId(sessionId)
+        && sessionId.size() >= 12
+        && isValidVisitorSession(incoming())
+        && incoming().sessionId == sessionId
+        && incoming().visitedAt == request.time
+        && incoming().lastSeenAt == request.time;
+
+      allow update: if isValidId(sessionId)
+        && sessionId.size() >= 12
+        && isValidVisitorSession(incoming())
+        && incoming().sessionId == existing().sessionId
+        && incoming().visitedAt == existing().visitedAt
+        && incoming().lastSeenAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['governorateId', 'dayKey', 'lastSeenAt']);
 
       allow delete: if isSuperAdmin();
     }

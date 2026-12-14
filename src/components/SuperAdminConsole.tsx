@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   addDoc,
@@ -18,11 +18,14 @@ import {
   Copy,
   Database,
   Download,
+  MapPin,
   QrCode,
+  Radio,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Users,
   XCircle,
 } from 'lucide-react';
 import {
@@ -32,6 +35,7 @@ import {
   Language,
   MarketListingRecord,
   RegistrationRecord,
+  VisitorSessionRecord,
 } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import {
@@ -47,8 +51,22 @@ interface SuperAdminConsoleProps {
   marketListings: MarketListingRecord[];
   chatThreads: ChatThreadRecord[];
   dataHubConfig: DataHubConfigRecord;
+  visitorSessions?: VisitorSessionRecord[];
+  lastNewVisitorEvent?: { governorateId: string; arrivedAtMs: number } | null;
   onOpenChatDrawer: () => void;
   embedded?: boolean;
+}
+
+function getTimestampMs(val: unknown): number {
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toMillis' in val &&
+    typeof (val as { toMillis: () => number }).toMillis === 'function'
+  ) {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  return 0;
 }
 
 export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
@@ -57,6 +75,8 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   marketListings,
   chatThreads,
   dataHubConfig,
+  visitorSessions = [],
+  lastNewVisitorEvent = null,
   onOpenChatDrawer,
   embedded = false,
 }) => {
@@ -65,6 +85,66 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     'registrations'
   );
   const [statusMsg, setStatusMsg] = useState('');
+  const [radarAlertActive, setRadarAlertActive] = useState(false);
+
+  useEffect(() => {
+    if (!lastNewVisitorEvent) {
+      setRadarAlertActive(false);
+      return;
+    }
+    const elapsed = Date.now() - lastNewVisitorEvent.arrivedAtMs;
+    if (elapsed >= 18000) {
+      setRadarAlertActive(false);
+      return;
+    }
+    setRadarAlertActive(true);
+    const timer = window.setTimeout(() => setRadarAlertActive(false), 18000 - elapsed);
+    return () => window.clearTimeout(timer);
+  }, [lastNewVisitorEvent]);
+
+  const visitorRadarStats = useMemo(() => {
+    const nowMs = Date.now();
+    const activeCutoffMs = nowMs - 15 * 60 * 1000;
+    const activeNow = visitorSessions.filter(
+      (s) => Math.max(getTimestampMs(s.lastSeenAt), getTimestampMs(s.visitedAt)) >= activeCutoffMs
+    );
+    const pool = activeNow.length > 0 ? activeNow : visitorSessions;
+
+    const counts = new Map<string, { count: number; latestMs: number }>();
+    for (const s of pool) {
+      const ts = Math.max(getTimestampMs(s.lastSeenAt), getTimestampMs(s.visitedAt));
+      const prev = counts.get(s.governorateId);
+      if (!prev) {
+        counts.set(s.governorateId, { count: 1, latestMs: ts });
+      } else {
+        counts.set(s.governorateId, {
+          count: prev.count + 1,
+          latestMs: Math.max(prev.latestMs, ts),
+        });
+      }
+    }
+
+    let topGovId: string | null = null;
+    let topCount = 0;
+    let topLatestMs = -1;
+    for (const [govId, info] of counts.entries()) {
+      if (
+        info.count > topCount ||
+        (info.count === topCount && info.latestMs > topLatestMs)
+      ) {
+        topGovId = govId;
+        topCount = info.count;
+        topLatestMs = info.latestMs;
+      }
+    }
+
+    return {
+      todayTotal: visitorSessions.length,
+      activeNowCount: activeNow.length,
+      topGov: topGovId ? getGovernorateById(topGovId) : null,
+      topGovCount: topCount,
+    };
+  }, [visitorSessions]);
 
   // Broadcast Alert Form
   const [alertGov, setAlertGov] = useState('all');
@@ -525,6 +605,106 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             >
               {isAr ? `المحادثات (${chatThreads.length})` : `Chats (${chatThreads.length})`}
             </button>
+          </div>
+        </div>
+
+        {/* Live Visitor Radar Compact Card */}
+        <div
+          className={`mb-5 rounded-2xl border px-4 py-3.5 transition-all duration-300 ${
+            radarAlertActive
+              ? 'bg-emerald-500/15 border-emerald-400/75 ring-1 ring-emerald-400/50 shadow-md'
+              : 'bg-[#042316]/90 border-emerald-400/25'
+          }`}
+        >
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+            {/* Radar Title + Pulsing Green Indicator */}
+            <div className="md:col-span-5 flex items-center gap-3 min-w-0">
+              <div className="relative flex items-center justify-center w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/35 shrink-0">
+                <Radio className="w-4 h-4 text-emerald-300" />
+                <span
+                  className="absolute -top-1 -end-1 flex h-3 w-3"
+                  aria-label={isAr ? 'مؤشر البث المباشر' : 'Live indicator'}
+                >
+                  <span
+                    className={`animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 ${
+                      radarAlertActive ? 'opacity-90' : 'opacity-65'
+                    }`}
+                  />
+                  <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                </span>
+              </div>
+
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs sm:text-sm font-extrabold text-white">
+                    {isAr ? 'رادار الزوار المباشر' : 'Live Visitor Radar'}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                      radarAlertActive
+                        ? 'bg-emerald-400 text-[#052E1C] animate-pulse'
+                        : 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
+                    }`}
+                  >
+                    {radarAlertActive && lastNewVisitorEvent
+                      ? isAr
+                        ? `زائر جديد الآن · ${getGovernorateById(lastNewVisitorEvent.governorateId).nameAr}`
+                        : `New Visitor Now · ${getGovernorateById(lastNewVisitorEvent.governorateId).nameEn}`
+                      : isAr
+                        ? 'رصد مباشر نشط'
+                        : 'Live Monitoring'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-white/65 truncate mt-0.5">
+                  {isAr
+                    ? 'جلسات مجهولة الهوية في الخلفية بدون تسجيل دخول'
+                    : 'Anonymous background session telemetry · no login required'}
+                </p>
+              </div>
+            </div>
+
+            {/* Today's Total Visits */}
+            <div className="md:col-span-3 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10">
+              <Users className="w-4 h-4 text-emerald-300 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[10px] text-white/65">
+                  {isAr ? 'إجمالي زيارات اليوم' : "Today's Total Visits"}
+                </div>
+                <div className="text-sm sm:text-base font-extrabold text-white font-mono-tabular flex items-baseline gap-1.5">
+                  <span>{visitorRadarStats.todayTotal}</span>
+                  {visitorRadarStats.activeNowCount > 0 && (
+                    <span className="text-[10px] font-semibold text-emerald-300">
+                      ({visitorRadarStats.activeNowCount} {isAr ? 'الآن' : 'now'})
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Top Governorate Now */}
+            <div className="md:col-span-4 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10">
+              <MapPin className="w-4 h-4 text-emerald-300 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[10px] text-white/65">
+                  {isAr ? 'المحافظة الأكثر تصفحاً الآن' : 'Top Browsed Governorate Now'}
+                </div>
+                <div className="text-xs sm:text-sm font-extrabold text-emerald-200 truncate">
+                  {visitorRadarStats.topGov ? (
+                    <>
+                      {isAr ? visitorRadarStats.topGov.nameAr : visitorRadarStats.topGov.nameEn}{' '}
+                      <span className="font-mono-tabular text-[11px] text-white/75">
+                        ({visitorRadarStats.topGovCount}{' '}
+                        {isAr ? 'زيارة' : 'visits'})
+                      </span>
+                    </>
+                  ) : isAr ? (
+                    'بانتظار الزيارات...'
+                  ) : (
+                    'Waiting for visits...'
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 

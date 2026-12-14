@@ -6,10 +6,14 @@ import {
   limit,
   onSnapshot,
   query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import {
   OperationType,
+  SAFE_ID_REGEX,
   auth,
   db,
   handleFirestoreError,
@@ -33,6 +37,7 @@ import {
   NotificationRecord,
   PlatformRole,
   RegistrationRecord,
+  VisitorSessionRecord,
 } from './types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from './data/syriaData';
 import {
@@ -48,7 +53,6 @@ import {
   CloudRain,
   Database,
   Home,
-  Lock,
   LogOut,
   MapPin,
   MessageSquare,
@@ -88,6 +92,44 @@ const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   notesEn:
     'The Data Hub supports Google Colab predictive outputs, live Google Sheets CSV sync, and embedded Looker Studio & Tableau analytics.',
 };
+
+function getDamascusDayKey(date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Damascus',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const y = parts.find((p) => p.type === 'year')?.value || '2026';
+  const m = parts.find((p) => p.type === 'month')?.value || '01';
+  const d = parts.find((p) => p.type === 'day')?.value || '01';
+  return `${y}-${m}-${d}`;
+}
+
+function getOrCreateVisitorSessionId(): string | null {
+  try {
+    const storageKey = 'syria_agri_visitor_session_id';
+    const existingId = sessionStorage.getItem(storageKey);
+    if (
+      existingId &&
+      SAFE_ID_REGEX.test(existingId) &&
+      existingId.length >= 12 &&
+      existingId.length <= 128
+    ) {
+      return existingId;
+    }
+    const randomPart =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '')
+        : `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+    const freshId = `vs_${Date.now().toString(36)}_${randomPart.slice(0, 16)}`;
+    sessionStorage.setItem(storageKey, freshId);
+    sessionStorage.removeItem('syria_agri_visitor_created');
+    return freshId;
+  } catch {
+    return null;
+  }
+}
 
 function MainPlatform() {
   const [lang, setLang] = useState<Language>('ar');
@@ -145,6 +187,13 @@ function MainPlatform() {
   // Super Admin collections (strictly populated ONLY when isSuperAdmin is true)
   const [allRegistrations, setAllRegistrations] = useState<RegistrationRecord[]>([]);
   const [allMarketListings, setAllMarketListings] = useState<MarketListingRecord[]>([]);
+  const [visitorSessions, setVisitorSessions] = useState<VisitorSessionRecord[]>([]);
+  const [lastNewVisitorEvent, setLastNewVisitorEvent] = useState<{
+    governorateId: string;
+    arrivedAtMs: number;
+  } | null>(null);
+  const initialVisitorLoadRef = useRef(true);
+  const visitorRecordedGovRef = useRef<string | null>(null);
 
   // Notifications & Audio state
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
@@ -503,13 +552,112 @@ function MainPlatform() {
     };
   }, [authReady, user?.uid, isSuperAdmin, firestoreOnline]);
 
+  // Background Anonymous Visitor Radar Beacon (Zero-PII, no login required, non-intrusive)
+  useEffect(() => {
+    if (firestoreOnline !== true) return;
+    if (!ARCHIVE_GOVERNORATES.some((g) => g.id === selectedGovId)) return;
+
+    const sid = getOrCreateVisitorSessionId();
+    if (!sid) return;
+
+    let alreadyCreated = false;
+    try {
+      alreadyCreated = sessionStorage.getItem('syria_agri_visitor_created') === '1';
+    } catch {
+      alreadyCreated = false;
+    }
+
+    if (alreadyCreated && visitorRecordedGovRef.current === selectedGovId) {
+      return;
+    }
+
+    let cancelled = false;
+    const delayMs = alreadyCreated ? 700 : 0;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        if (cancelled) return;
+        const sessionRef = doc(db, 'visitorSessions', sid);
+        const dayKey = getDamascusDayKey();
+
+        if (!alreadyCreated) {
+          try {
+            await setDoc(sessionRef, {
+              sessionId: sid,
+              governorateId: selectedGovId,
+              dayKey,
+              visitedAt: serverTimestamp(),
+              lastSeenAt: serverTimestamp(),
+            });
+            visitorRecordedGovRef.current = selectedGovId;
+            try {
+              sessionStorage.setItem('syria_agri_visitor_created', '1');
+            } catch {
+              // Ignore storage errors
+            }
+          } catch (err) {
+            try {
+              handleFirestoreError(err, OperationType.CREATE, `visitorSessions/${sid}`);
+            } catch {
+              // Keep background visitor telemetry non-blocking
+            }
+          }
+        } else {
+          try {
+            await updateDoc(sessionRef, {
+              governorateId: selectedGovId,
+              dayKey,
+              lastSeenAt: serverTimestamp(),
+            });
+            visitorRecordedGovRef.current = selectedGovId;
+          } catch (err) {
+            const code =
+              err && typeof err === 'object' && 'code' in err
+                ? String((err as { code?: unknown }).code)
+                : '';
+            if (code === 'not-found') {
+              try {
+                await setDoc(sessionRef, {
+                  sessionId: sid,
+                  governorateId: selectedGovId,
+                  dayKey,
+                  visitedAt: serverTimestamp(),
+                  lastSeenAt: serverTimestamp(),
+                });
+                visitorRecordedGovRef.current = selectedGovId;
+              } catch {
+                // Keep background visitor telemetry non-blocking
+              }
+            } else {
+              try {
+                handleFirestoreError(err, OperationType.UPDATE, `visitorSessions/${sid}`);
+              } catch {
+                // Keep background visitor telemetry non-blocking
+              }
+            }
+          }
+        }
+      })();
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [firestoreOnline, selectedGovId]);
+
   // Super Admin global listeners (strictly gated on isSuperAdmin and Firestore reachability)
   useEffect(() => {
     if (!authReady || !isSuperAdmin || firestoreOnline !== true) {
       setAllRegistrations([]);
       setAllMarketListings([]);
+      setVisitorSessions([]);
+      setLastNewVisitorEvent(null);
+      initialVisitorLoadRef.current = true;
       return;
     }
+
+    initialVisitorLoadRef.current = true;
+    const todayDayKey = getDamascusDayKey();
 
     const unsubAllReg = onSnapshot(
       query(collection(db, 'registrations'), limit(100)),
@@ -537,9 +685,41 @@ function MainPlatform() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'marketListings(admin)')
     );
 
+    const unsubVisitors = onSnapshot(
+      query(
+        collection(db, 'visitorSessions'),
+        where('dayKey', '==', todayDayKey),
+        limit(250)
+      ),
+      (snap) => {
+        const items = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<VisitorSessionRecord, 'id'>),
+        }));
+        setVisitorSessions(items);
+
+        if (!initialVisitorLoadRef.current) {
+          const addedChanges = snap.docChanges().filter((c) => c.type === 'added');
+          if (addedChanges.length > 0) {
+            const latest = addedChanges[addedChanges.length - 1].doc.data() as Omit<
+              VisitorSessionRecord,
+              'id'
+            >;
+            setLastNewVisitorEvent({
+              governorateId: latest.governorateId,
+              arrivedAtMs: Date.now(),
+            });
+          }
+        }
+        initialVisitorLoadRef.current = false;
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'visitorSessions(admin)')
+    );
+
     return () => {
       unsubAllReg();
       unsubAllMarket();
+      unsubVisitors();
     };
   }, [authReady, isSuperAdmin, firestoreOnline]);
 
@@ -800,8 +980,13 @@ function MainPlatform() {
       labelEn: string;
       icon: React.ReactNode;
     }[]
-  >(
-    () => [
+  >(() => {
+    const allTabs: {
+      id: MainTabId;
+      labelAr: string;
+      labelEn: string;
+      icon: React.ReactNode;
+    }[] = [
       {
         id: 'overview',
         labelAr: 'الرئيسية والتوصيات',
@@ -838,9 +1023,17 @@ function MainPlatform() {
         labelEn: 'Data & Admin',
         icon: <Database className="w-4 h-4 shrink-0" />,
       },
-    ],
-    []
-  );
+    ];
+    return activeRole === 'farmer'
+      ? allTabs.filter((tab) => tab.id !== 'data_admin')
+      : allTabs;
+  }, [activeRole]);
+
+  useEffect(() => {
+    if (activeRole === 'farmer' && activeMainTab === 'data_admin') {
+      setActiveMainTab('overview');
+    }
+  }, [activeRole, activeMainTab]);
 
   const climateViewScope: 'overview' | 'climate' | 'none' =
     activeMainTab === 'overview'
@@ -865,7 +1058,6 @@ function MainPlatform() {
         onDismissRoleNotice={() => setRoleNotice('')}
         onSignIn={handleSignIn}
         onSignOut={() => void handleSignOutToFarmer()}
-        activeTab={activeMainTab}
         onSelectTab={(tab) => navigateToTab(tab)}
         notifications={notifications}
         unreadCount={unreadCount}
@@ -983,7 +1175,11 @@ function MainPlatform() {
             <aside
               className={`lg:col-span-5 xl:col-span-4 order-2 ${
                 lang === 'ar' ? 'lg:order-1' : 'lg:order-2'
-              } lg:sticky lg:top-[172px] lg:max-h-[calc(100vh-188px)] lg:overflow-y-auto`}
+              } lg:sticky ${
+                user && isSuperAdmin
+                  ? 'lg:top-[172px] lg:max-h-[calc(100vh-188px)]'
+                  : 'lg:top-[132px] lg:max-h-[calc(100vh-148px)]'
+              } lg:overflow-y-auto`}
             >
               <SyriaCropMap
                 lang={lang}
@@ -1174,14 +1370,16 @@ function MainPlatform() {
                     embedded={true}
                   />
 
-                  <RegionalProfileSection
-                    lang={lang}
-                    selectedGov={selectedGov}
-                    onSelectGov={setSelectedGovId}
-                    forecast={forecast}
-                    onTriggerElsoSizing={handleTriggerElsoFromRegion}
-                    embedded={true}
-                  />
+                  {activeRole !== 'farmer' && (
+                    <RegionalProfileSection
+                      lang={lang}
+                      selectedGov={selectedGov}
+                      onSelectGov={setSelectedGovId}
+                      forecast={forecast}
+                      onTriggerElsoSizing={handleTriggerElsoFromRegion}
+                      embedded={true}
+                    />
+                  )}
                 </div>
               )}
 
@@ -1316,8 +1514,8 @@ function MainPlatform() {
                 </div>
               )}
 
-              {/* TAB 6: DATA & ADMIN (البيانات والإدارة) */}
-              {activeMainTab === 'data_admin' && (
+              {/* TAB 6: DATA & ADMIN (البيانات والإدارة — Engineer & Super Admin only) */}
+              {activeMainTab === 'data_admin' && activeRole !== 'farmer' && (
                 <div className="space-y-5">
                   {activeRole === 'admin' && isSuperAdmin && (
                     <SuperAdminConsole
@@ -1326,6 +1524,8 @@ function MainPlatform() {
                       marketListings={allMarketListings}
                       chatThreads={chatThreads}
                       dataHubConfig={dataHubConfig}
+                      visitorSessions={visitorSessions}
+                      lastNewVisitorEvent={lastNewVisitorEvent}
                       onOpenChatDrawer={() => setChatOpen(true)}
                       embedded={true}
                     />
@@ -1345,43 +1545,6 @@ function MainPlatform() {
                       engineerDisplayName={user.displayName || user.email || 'Engineer'}
                       embedded={true}
                     />
-                  )}
-
-                  {activeRole === 'farmer' && (
-                    <div className="bg-white border border-[#052E1C]/12 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-                          <ShieldCheck className="w-4 h-4 shrink-0" />
-                          <span>
-                            {lang === 'ar'
-                              ? 'بوابة المهندس والإدارة العليا'
-                              : 'Engineer & Super Admin Gateway'}
-                          </span>
-                        </div>
-                        <h3 className="text-base font-extrabold text-[#052E1C]">
-                          {lang === 'ar'
-                            ? 'الأرشيف التاريخي ومصفوفة المحافظات متاحة للعرض والتصدير'
-                            : 'Historical Archive & 14-Governorate Matrix Open for Viewing'}
-                        </h3>
-                        <p className="text-xs text-[#052E1C]/70">
-                          {lang === 'ar'
-                            ? 'لإدارة طلبات المزارعين، اعتماد المواقع، أو مزامنة Supabase، يرجى تسجيل الدخول بحساب المهندس أو المشرفة.'
-                            : 'Sign in with an Engineer or Super Admin account to manage requests, approvals, or Supabase sync.'}
-                        </p>
-                      </div>
-                      {!user && (
-                        <button
-                          type="button"
-                          onClick={() => void handleSignIn()}
-                          className="h-10 px-4 rounded-xl gloss-emerald text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm whitespace-nowrap"
-                        >
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>
-                            {lang === 'ar' ? 'دخول المهندس / الإدارة' : 'Engineer / Admin Sign In'}
-                          </span>
-                        </button>
-                      )}
-                    </div>
                   )}
 
                   <DataHubSection
@@ -1450,13 +1613,15 @@ function MainPlatform() {
                     : 'حاسبة ELSO'
                   : 'ELSO Calculator'}
               </button>
-              <button
-                type="button"
-                onClick={() => navigateToTab('data_admin', 'datahub-section')}
-                className="hover:text-[#052E1C] cursor-pointer"
-              >
-                {lang === 'ar' ? 'البيانات والإدارة' : 'Data & Admin'}
-              </button>
+              {activeRole !== 'farmer' && (
+                <button
+                  type="button"
+                  onClick={() => navigateToTab('data_admin', 'datahub-section')}
+                  className="hover:text-[#052E1C] cursor-pointer"
+                >
+                  {lang === 'ar' ? 'البيانات والإدارة' : 'Data & Admin'}
+                </button>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-4">
               <a

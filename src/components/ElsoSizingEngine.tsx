@@ -131,20 +131,22 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
             </h2>
           </div>
 
-          <div className="flex items-center gap-3 text-xs text-[#052E1C]/70 font-mono-tabular">
-            <span>
-              {isAr ? 'ذروة الشمس:' : 'Peak Sun:'} {climate2125.avgPeakSunHours.toFixed(2)} h/d
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {isAr ? 'أسوأ حالة غائمة:' : 'Worst Cloudy:'}{' '}
-              {climate2125.worstCaseSunHours.toFixed(2)} h/d
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {isAr ? 'أقصى حرارة:' : 'Peak Temp:'} {climate2125.peakSummerTempC}°C
-            </span>
-          </div>
+          {!simplifiedMode && (
+            <div className="flex items-center gap-3 text-xs text-[#052E1C]/70 font-mono-tabular">
+              <span>
+                {isAr ? 'ذروة الشمس:' : 'Peak Sun:'} {climate2125.avgPeakSunHours.toFixed(2)} h/d
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {isAr ? 'أسوأ حالة غائمة:' : 'Worst Cloudy:'}{' '}
+                {climate2125.worstCaseSunHours.toFixed(2)} h/d
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {isAr ? 'أقصى حرارة:' : 'Peak Temp:'} {climate2125.peakSummerTempC}°C
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Main Split: Inputs (Left 5 cols) & Engineering Results + Charts (Right 7 cols) */}
@@ -218,13 +220,15 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                     >
                       <div className="flex items-center justify-between">
                         {appIcon(appKey)}
-                        <span
-                          className={`text-[10px] font-mono-tabular ${
-                            active ? 'text-emerald-100' : 'text-[#052E1C]/55'
-                          }`}
-                        >
-                          {Math.round(profile.nightShare * 100)}% {isAr ? 'ليلي' : 'night'}
-                        </span>
+                        {!simplifiedMode && (
+                          <span
+                            className={`text-[10px] font-mono-tabular ${
+                              active ? 'text-emerald-100' : 'text-[#052E1C]/55'
+                            }`}
+                          >
+                            {Math.round(profile.nightShare * 100)}% {isAr ? 'ليلي' : 'night'}
+                          </span>
+                        )}
                       </div>
                       <span className="text-xs font-bold leading-snug">
                         {isAr ? profile.labelAr : profile.labelEn}
@@ -233,11 +237,13 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                   );
                 })}
               </div>
-              <p className="mt-2 text-[11px] text-[#052E1C]/65">
-                {isAr
-                  ? ELSO_APPLICATIONS[application].criticalModeAr
-                  : ELSO_APPLICATIONS[application].criticalModeEn}
-              </p>
+              {!simplifiedMode && (
+                <p className="mt-2 text-[11px] text-[#052E1C]/65">
+                  {isAr
+                    ? ELSO_APPLICATIONS[application].criticalModeAr
+                    : ELSO_APPLICATIONS[application].criticalModeEn}
+                </p>
+              )}
             </div>
 
             {/* 3. Load kW & Operating Hours */}
@@ -313,33 +319,43 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
               </div>
             </div>
 
-            {/* 2021-2025 Regional Climatology Summary Strip */}
-            <div className="pt-3 border-t border-[#052E1C]/10 grid grid-cols-3 gap-3 text-center">
-              <div>
-                <div className="text-[11px] text-[#052E1C]/60">
-                  {isAr ? 'حرارة الخلية' : 'Cell Temp'}
+            {/* 2021-2025 Regional Climatology & Engineering Telemetry Strip (Engineer & Admin only) */}
+            {!simplifiedMode && (
+              <div className="pt-3 border-t border-[#052E1C]/10 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                <div>
+                  <div className="text-[11px] text-[#052E1C]/60">
+                    {isAr ? 'حرارة الخلية' : 'Cell Temp'}
+                  </div>
+                  <div className="text-sm font-extrabold text-[#052E1C] font-mono-tabular">
+                    {result.cellOperatingTempC}°C
+                  </div>
                 </div>
-                <div className="text-sm font-extrabold text-[#052E1C] font-mono-tabular">
-                  {result.cellOperatingTempC}°C
+                <div>
+                  <div className="text-[11px] text-[#052E1C]/60">
+                    {isAr ? `فقد الغبار (${gov.nameAr})` : `Soiling Loss`}
+                  </div>
+                  <div className="text-sm font-extrabold text-amber-800 font-mono-tabular">
+                    {climate2125.soilingLossPct}%
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#052E1C]/60">
+                    {isAr ? 'استقلالية الغيوم' : 'Cloudy Autonomy'}
+                  </div>
+                  <div className="text-sm font-extrabold text-[#052E1C] font-mono-tabular">
+                    {result.autonomyDaysUsed} {isAr ? 'يوم' : 'd'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-[#052E1C]/60">
+                    {isAr ? 'زاوية الميل المثلى' : 'Optimal Tilt'}
+                  </div>
+                  <div className="text-sm font-extrabold text-[#052E1C] font-mono-tabular">
+                    {result.optimalTiltDeg}°
+                  </div>
                 </div>
               </div>
-              <div>
-                <div className="text-[11px] text-[#052E1C]/60">
-                  {isAr ? 'زاوية الميل المثلى' : 'Optimal Tilt'}
-                </div>
-                <div className="text-sm font-extrabold text-[#052E1C] font-mono-tabular">
-                  {result.optimalTiltDeg}°
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[#052E1C]/60">
-                  {isAr ? 'استقلالية الغيوم' : 'Cloudy Autonomy'}
-                </div>
-                <div className="text-sm font-extrabold text-[#052E1C] font-mono-tabular">
-                  {result.autonomyDaysUsed} {isAr ? 'يوم' : 'd'}
-                </div>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* OUTPUT CARDS + COMPARATIVE CHART + RECOMMENDATION */}
@@ -350,20 +366,20 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                 simplifiedMode ? 'sm:grid-cols-3' : 'sm:grid-cols-2 xl:grid-cols-4'
               } gap-4`}
             >
-              {/* Card 1: Thermal Loss % (Full engineering mode only) */}
+              {/* Card 1: Thermal & Soiling Loss % (Full engineering mode only) */}
               {!simplifiedMode && (
                 <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-4">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-amber-700 mb-2">
                     <ThermometerSun className="w-4 h-4 shrink-0" />
-                    <span>{isAr ? 'الفقد والتدهور الحراري' : 'Thermal Derating'}</span>
+                    <span>{isAr ? 'الفقد الحراري والغبار' : 'Thermal & Soiling Loss'}</span>
                   </div>
                   <div className="text-2xl font-extrabold text-[#052E1C] font-mono-tabular">
                     {result.thermalLossPct}%
                   </div>
                   <p className="text-[11px] text-[#052E1C]/65 mt-1 font-mono-tabular">
                     {isAr
-                      ? `فقد كلي مع العاكس: ${result.totalDeratingPct}%`
-                      : `Total w/ BOS: ${result.totalDeratingPct}%`}
+                      ? `غبار ${climate2125.soilingLossPct}% · كلي مع BOS: ${result.totalDeratingPct}%`
+                      : `Dust ${climate2125.soilingLossPct}% · w/ BOS: ${result.totalDeratingPct}%`}
                   </p>
                 </div>
               )}
@@ -400,8 +416,8 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                 <p className="text-[11px] text-emerald-200/85 mt-1 font-mono-tabular">
                   {simplifiedMode
                     ? isAr
-                      ? `تكفي ${result.autonomyDaysUsed} يوم غائم`
-                      : `${result.autonomyDaysUsed}d cloudy reserve`
+                      ? 'سعة تخزين آمنة للتشغيل'
+                      : 'Safe operational storage'
                     : `+${result.safetyDeltaKwh} kWh ${isAr ? 'هامش أمان مناخي' : 'weather buffer'}`}
                 </p>
               </div>
