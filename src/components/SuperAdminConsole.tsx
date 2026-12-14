@@ -12,22 +12,33 @@ import {
 } from 'firebase/firestore';
 import {
   BellPlus,
+  CalendarClock,
+  Check,
   CheckCircle2,
+  Copy,
   Database,
   Download,
   QrCode,
+  RefreshCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import {
   ChatThreadRecord,
+  DailyClimatePoint,
   DataHubConfigRecord,
   Language,
   MarketListingRecord,
   RegistrationRecord,
 } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
+import {
+  buildPredictiveRecommendation,
+  fetchGovernorateForecast,
+  getFrostPreventiveGuidance,
+} from '../services/climateService';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 
 interface SuperAdminConsoleProps {
@@ -74,6 +85,190 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   // High-res 1024x1024 Presentation QR Code
   const PRESENTATION_URL = 'https://sy-agri-climate-platform.pages.dev';
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
+
+  // Smart Marketing Bulletin Scheduler State
+  const [bulletinAudience, setBulletinAudience] = useState<'all' | 'farmers' | 'engineers'>('all');
+  const [bulletinText, setBulletinText] = useState<string>('');
+  const [bulletinLoading, setBulletinLoading] = useState<boolean>(false);
+  const [bulletinCopied, setBulletinCopied] = useState<boolean>(false);
+  const [frostAlertCount, setFrostAlertCount] = useState<number>(0);
+  const [bulletinUpdatedAt, setBulletinUpdatedAt] = useState<string>('');
+  const [govForecastCache, setGovForecastCache] = useState<
+    Record<string, { days: DailyClimatePoint[]; source: 'live' | 'model' }>
+  >({});
+
+  const buildComprehensiveBulletin = (
+    cache: Record<string, { days: DailyClimatePoint[]; source: 'live' | 'model' }>,
+    audience: 'all' | 'farmers' | 'engineers'
+  ) => {
+    const entries = SYRIA_GOVERNORATES.map((gov) => {
+      const days = cache[gov.id]?.days ?? [];
+      const today = days[0];
+      const tomorrow = days[1];
+      const frost = getFrostPreventiveGuidance(days);
+      const minTemp =
+        frost.minTemp ??
+        Math.round(8 + (gov.baseSolarKwh - 4.5) * 2.1);
+      const rain7d =
+        days.length > 0
+          ? Number(days.reduce((acc, d) => acc + d.rainMm, 0).toFixed(1))
+          : Number((gov.baseRainMm * 2.2).toFixed(1));
+      const solarAvg =
+        days.length > 0
+          ? Number((days.reduce((acc, d) => acc + d.solarKwh, 0) / days.length).toFixed(2))
+          : gov.baseSolarKwh;
+      const rec = today
+        ? buildPredictiveRecommendation(today, tomorrow, gov)
+        : null;
+      return { gov, frost, minTemp, rain7d, solarAvg, rec };
+    });
+
+    const frostAlerts = entries.filter((e) => e.minTemp <= 4).sort((a, b) => a.minTemp - b.minTemp);
+    const directFrost = entries.filter((e) => e.minTemp <= 2);
+    const topRain = [...entries].sort((a, b) => b.rain7d - a.rain7d).slice(0, 3);
+    const topSolar = [...entries].sort((a, b) => b.solarAvg - a.solarAvg).slice(0, 3);
+    const coldest = [...entries].sort((a, b) => a.minTemp - b.minTemp).slice(0, 3);
+
+    setFrostAlertCount(frostAlerts.length);
+
+    const dateLabel = new Intl.DateTimeFormat(isAr ? 'ar-SY-u-nu-latn' : 'en-GB', {
+      timeZone: 'Asia/Damascus',
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+    }).format(new Date());
+
+    if (!isAr) {
+      const frostSummary =
+        directFrost.length > 0
+          ? `Urgent Frost Alert (${directFrost.map((e) => `${e.gov.nameEn} ${e.minTemp}°C`).join(', ')}): run light pre-sunset preventive irrigation and cover sensitive seedlings.`
+          : frostAlerts.length > 0
+            ? `Frost Precaution (${frostAlerts.map((e) => `${e.gov.nameEn} ${e.minTemp}°C`).join(', ')}): monitor low-lying fields tonight.`
+            : `Thermal Range Safe across Syria (coolest 7-day lows: ${coldest.map((e) => `${e.gov.nameEn} ${e.minTemp}°C`).join(', ')}).`;
+      const rainSummary = `Rainfall & Irrigation: highest 7-day precipitation in ${topRain.map((e) => `${e.gov.nameEn} (${e.rain7d} mm)`).join(', ')} — pause or adjust drip irrigation schedules accordingly.`;
+      const topSolarWindowEn =
+        topSolar[0]?.rec?.solarWindowEn ??
+        'Optimal Solar Pumping Window: 09:00 AM – 03:30 PM';
+      const solarSummary = `Solar & ELSO Sizing: peak irradiance in ${topSolar.map((e) => `${e.gov.nameEn} (${e.solarAvg} kWh/m²)`).join(', ')} — ${topSolarWindowEn} with 180° True South array alignment.`;
+      const audienceNote =
+        audience === 'engineers'
+          ? 'Engineering Brief: calibrated on Open-Meteo ET₀ water deficit, frost thresholds, and ELSO PV/battery sizing.'
+          : audience === 'farmers'
+            ? 'For Farmers: check your governorate live forecast for free in 2 minutes before watering or spraying.'
+            : 'For Syrian Farmers & Agronomists: live climate alerts + ELSO solar & irrigation guidance across 14 governorates.';
+
+      return [
+        `🌿 Syria Smart Agri-Climate & ELSO Bulletin (${dateLabel})`,
+        audienceNote,
+        '',
+        `❄️ Frost & Cold Status: ${frostSummary}`,
+        `💧 ${rainSummary}`,
+        `☀️ ${solarSummary}`,
+        '',
+        `🔗 Live Governorate Portal: ${PRESENTATION_URL}`,
+        '#المنصات_الزراعية #الزراعة_الذكية #سوريا #ELSO',
+      ].join('\n');
+    }
+
+    const frostSummaryAr =
+      directFrost.length > 0
+        ? `تحذير صقيع عاجل في (${directFrost.map((e) => `${e.gov.nameAr} ${e.minTemp}°C`).join('، ')}): يُنصح بالري الوقائي الخفيف قبل الغروب وتغطية الشتلات الحساسة وتأجيل التسميد الآزوتي.`
+        : frostAlerts.length > 0
+          ? `تنبيه صقيع احترازي في (${frostAlerts.map((e) => `${e.gov.nameAr} ${e.minTemp}°C`).join('، ')}): مراقبة المنخفضات الليلية وتجهيز أغطية الحماية.`
+          : `الوضع الحراري آمن نسبياً خلال 7 أيام (أدنى الصغرى في: ${coldest.map((e) => `${e.gov.nameAr} ${e.minTemp}°C`).join('، ')}) مع متابعة الرصد الليلي.`;
+
+    const rainSummaryAr = `الأمطار والري: أعلى تراكم مطري متوقع خلال 7 أيام في (${topRain.map((e) => `${e.gov.nameAr} ${e.rain7d} مم`).join('، ')}) — يُوصى بتنظيم الري التكميلي أو إيقافه مؤقتاً في المناطق الماطرة لتوفير المياه والطاقة.`;
+
+    const topSolarWindowAr =
+      topSolar[0]?.rec?.solarWindowAr ??
+      'نافذة الضخ المثالية 09:00 صباحاً – 03:30 عصراً';
+    const solarSummaryAr = `الطاقة الشمسية وحاسبة ELSO: أعلى إشعاع شمسي في (${topSolar.map((e) => `${e.gov.nameAr} ${e.solarAvg} kWh/m²`).join('، ')}) — ${topSolarWindowAr} مع توجيه الألواح 180° جنوباً.`;
+
+    const audienceHeaderAr =
+      audience === 'engineers'
+        ? '📊 نشرة هندسية وتحليلية للمهندسين الزراعيين وخبراء الطاقة (Open-Meteo + ELSO):'
+        : audience === 'farmers'
+          ? '🚜 النشرة الإرشادية السريعة لمزارعينا في 14 محافظة سورية:'
+          : '🌿 النشرة الزراعية والمناخية الشاملة لـ 14 محافظة سورية (منظومة ELSO):';
+
+    return [
+      `${audienceHeaderAr} (${dateLabel})`,
+      '',
+      `❄️ حالة الصقيع والحماية الحرارية:\n${frostSummaryAr}`,
+      '',
+      `💧 توصية الأمطار والعجز المائي:\n${rainSummaryAr}`,
+      '',
+      `☀️ توصية الطاقة الشمسية والضخ (ELSO):\n${solarSummaryAr}`,
+      '',
+      `🔗 تابع التوقعات الحية لمحافظتك واحسب منظومة مزرعتك مجاناً:\n${PRESENTATION_URL}`,
+      '#المنصات_الزراعية #الزراعة_الذكية #سوريا #ELSO',
+    ].join('\n');
+  };
+
+  const refreshBulletinFromLiveApis = async () => {
+    setBulletinLoading(true);
+    try {
+      const results = await Promise.all(
+        SYRIA_GOVERNORATES.map(async (gov) => {
+          const res = await fetchGovernorateForecast(gov);
+          return [gov.id, res] as const;
+        })
+      );
+      const nextCache: Record<string, { days: DailyClimatePoint[]; source: 'live' | 'model' }> = {};
+      for (const [id, res] of results) {
+        nextCache[id] = res;
+      }
+      setGovForecastCache(nextCache);
+      setBulletinText(buildComprehensiveBulletin(nextCache, bulletinAudience));
+      setBulletinUpdatedAt(
+        new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Damascus',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        }).format(new Date())
+      );
+    } finally {
+      setBulletinLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setBulletinText(buildComprehensiveBulletin(govForecastCache, bulletinAudience));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lang, bulletinAudience]);
+
+  useEffect(() => {
+    void refreshBulletinFromLiveApis();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleCopyComprehensiveBulletin = async () => {
+    if (!bulletinText) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(bulletinText);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = bulletinText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setBulletinCopied(true);
+      setStatusMsg(
+        isAr
+          ? 'تم نسخ النشرة الشاملة إلى الحافظة — جاهزة للصق الفوري على فيسبوك، لينكدإن، تيليغرام، وإنستغرام.'
+          : 'Comprehensive bulletin copied to clipboard — ready to paste on Facebook, LinkedIn, Telegram & Instagram.'
+      );
+      window.setTimeout(() => setBulletinCopied(false), 3800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -616,6 +811,245 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             )}
           </div>
         )}
+
+        {/* Smart Marketing Bulletin Scheduler (Admin Only) */}
+        <div className="mt-6 bg-white/5 border border-emerald-400/25 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300 mb-1">
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>
+                  {isAr
+                    ? 'إدارة التسويق والنشر التوعوي · 14 محافظة'
+                    : 'Agri-Climate Outreach & Campaign Ops · 14 Governorates'}
+                </span>
+              </div>
+              <h3 className="text-lg sm:text-xl font-extrabold text-white flex items-center gap-2">
+                <CalendarClock className="w-5 h-5 text-emerald-300 shrink-0" />
+                <span>
+                  {isAr ? 'مُجدوِل النشرات التسويقية الذكي' : 'Smart Marketing Bulletin Scheduler'}
+                </span>
+              </h3>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl bg-[#042316] p-1 border border-white/15">
+                {(
+                  [
+                    { id: 'all', ar: 'شاملة للجميع', en: 'All Audiences' },
+                    { id: 'farmers', ar: 'للمزارعين', en: 'Farmers' },
+                    { id: 'engineers', ar: 'للمهندسين', en: 'Engineers' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setBulletinAudience(opt.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                      bulletinAudience === opt.id
+                        ? 'gloss-emerald text-white'
+                        : 'text-white/75 hover:text-white'
+                    }`}
+                  >
+                    {isAr ? opt.ar : opt.en}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void refreshBulletinFromLiveApis()}
+                disabled={bulletinLoading}
+                className="px-3 py-1.5 rounded-xl border border-white/20 bg-white/10 hover:bg-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${bulletinLoading ? 'animate-spin' : ''}`} />
+                <span>
+                  {bulletinLoading
+                    ? isAr
+                      ? 'جاري التحديث...'
+                      : 'Updating...'
+                    : isAr
+                      ? 'تحديث النشرة الحية'
+                      : 'Refresh Live Data'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Suggested Peak Publishing Schedule */}
+          <div className="rounded-xl bg-[#042316]/90 border border-white/15 overflow-hidden">
+            <div className="px-4 py-2 border-b border-white/10 text-[11px] font-bold text-emerald-300 flex items-center justify-between">
+              <span>
+                {isAr
+                  ? 'الجدول الزمني لأوقات الذروة المقترحة للنشر (للمزارعين والمهندسين)'
+                  : 'Peak Publishing Schedule (Farmers & Agronomists)'}
+              </span>
+              <span className="font-mono-tabular text-white/60">Asia/Damascus</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x rtl:md:divide-x-reverse divide-white/10">
+              <div className="p-3.5">
+                <div className="text-[11px] font-bold text-emerald-300 mb-1">
+                  {isAr ? 'جدولة الري والتسميد' : 'Irrigation & Fertilization'}
+                </div>
+                <div className="text-xs sm:text-sm font-extrabold text-white">
+                  {isAr
+                    ? 'الإثنين والخميس · 7:30 صباحاً'
+                    : 'Monday & Thursday · 7:30 AM'}
+                </div>
+                <p className="text-[11px] text-white/70 mt-1">
+                  {isAr
+                    ? 'الوقت الأمثل لوصول المزارعين والمهندسين للتوصيات قبل جولة الحقل.'
+                    : 'Peak morning reach for farmers & engineers before field schedules.'}
+                </p>
+              </div>
+
+              <div className="p-3.5">
+                <div className="text-[11px] font-bold text-sky-300 mb-1">
+                  {isAr ? 'التقرير الأسبوعي الشامل' : 'Weekly Comprehensive Report'}
+                </div>
+                <div className="text-xs sm:text-sm font-extrabold text-white">
+                  {isAr
+                    ? 'صباح الجمعة · 9:00 صباحاً'
+                    : 'Friday Morning · 9:00 AM'}
+                </div>
+                <p className="text-[11px] text-white/70 mt-1">
+                  {isAr
+                    ? 'ملخص أسبوعي لمؤشرات الأمطار، العجز المائي ET₀، وأداء الطاقة الشمسية ELSO.'
+                    : 'Weekly recap of rainfall, ET₀ water deficit & ELSO solar performance.'}
+                </p>
+              </div>
+
+              <div
+                className={`p-3.5 ${
+                  frostAlertCount > 0 ? 'bg-amber-500/15' : ''
+                }`}
+              >
+                <div className="text-[11px] font-bold text-amber-300 mb-1">
+                  {isAr ? 'الأولوية القصوى · طوارئ' : 'Priority Urgent Trigger'}
+                </div>
+                <div className="text-xs sm:text-sm font-extrabold text-white">
+                  {frostAlertCount > 0
+                    ? isAr
+                      ? `تنبيه فوري الآن · (${frostAlertCount} محافظات تحت 4°C)`
+                      : `Immediate Alert Now · (${frostAlertCount} Govs <= 4°C)`
+                    : isAr
+                      ? 'التنبيه الفوري عند رصد خطر صقيع'
+                      : 'Instant Alert Whenever Frost Risk Detected'}
+                </div>
+                <p className="text-[11px] text-white/75 mt-1">
+                  {isAr
+                    ? 'نشر عاجل فور انخفاض الصغرى دون العتبة الحرجة لحماية المحاصيل.'
+                    : 'Published immediately when forecast lows drop below frost thresholds.'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Generated Comprehensive Bulletin Preview */}
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <label className="text-xs font-bold text-emerald-200">
+                {isAr
+                  ? 'معاينة النشرة الشاملة المولّدة تلقائياً (التوصيات + الصقيع + ELSO + الرابط والهاشتاغات)'
+                  : 'Auto-Generated Comprehensive Bulletin Preview (Advisory + Frost + ELSO + Link & Hashtags)'}
+              </label>
+              {bulletinUpdatedAt && (
+                <span className="text-[11px] font-mono-tabular text-white/65">
+                  {isAr
+                    ? `آخر تحديث حي: ${bulletinUpdatedAt} (دمشق)`
+                    : `Live sync: ${bulletinUpdatedAt} (Damascus)`}
+                </span>
+              )}
+            </div>
+            <textarea
+              rows={9}
+              value={bulletinText}
+              onChange={(e) => setBulletinText(e.target.value)}
+              className="w-full p-3.5 rounded-xl bg-[#042316] border border-white/20 text-xs sm:text-sm leading-relaxed text-white focus:outline-none focus:border-emerald-400"
+            />
+          </div>
+
+          {/* Inline Copy Confirmation Banner */}
+          {bulletinCopied && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-3 rounded-xl bg-emerald-500/20 border border-emerald-400/45 text-emerald-100 text-xs sm:text-sm font-bold flex items-center gap-2"
+            >
+              <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+              <span>
+                {isAr
+                  ? 'تم نسخ النشرة الشاملة إلى الحافظة بنجاح! يمكنك الآن لصقها ونشرها مباشرة.'
+                  : 'Comprehensive bulletin copied to clipboard! Ready to paste and publish.'}
+              </span>
+            </div>
+          )}
+
+          {/* One-Click Copy CTA & Quick Channels */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => void handleCopyComprehensiveBulletin()}
+              className="px-5 py-2.5 rounded-xl gloss-emerald text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-sm hover:opacity-95"
+            >
+              {bulletinCopied ? (
+                <Check className="w-4 h-4 shrink-0" />
+              ) : (
+                <Copy className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {bulletinCopied
+                  ? isAr
+                    ? 'تم نسخ النشرة الشاملة بنجاح!'
+                    : 'Comprehensive Bulletin Copied!'
+                  : isAr
+                    ? 'نسخ النشرة الشاملة للنشر الفوري'
+                    : 'Copy Comprehensive Bulletin for Instant Publishing'}
+              </span>
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+              <span className="text-white/65">
+                {isAr ? 'نشر فوري على:' : 'Publish on:'}
+              </span>
+              <a
+                href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(PRESENTATION_URL)}&quote=${encodeURIComponent(bulletinText)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => void handleCopyComprehensiveBulletin()}
+                className="px-2.5 py-1.5 rounded-lg bg-[#1877F2] hover:bg-[#1465d1] text-white transition-colors"
+              >
+                {isAr ? 'فيسبوك' : 'Facebook'}
+              </a>
+              <a
+                href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(PRESENTATION_URL)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => void handleCopyComprehensiveBulletin()}
+                className="px-2.5 py-1.5 rounded-lg bg-[#0A66C2] hover:bg-[#0855a3] text-white transition-colors"
+              >
+                {isAr ? 'لينكدإن' : 'LinkedIn'}
+              </a>
+              <a
+                href={`https://t.me/share/url?url=${encodeURIComponent(PRESENTATION_URL)}&text=${encodeURIComponent(bulletinText)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1.5 rounded-lg bg-[#229ED9] hover:bg-[#1b88bc] text-white transition-colors"
+              >
+                {isAr ? 'تيليغرام' : 'Telegram'}
+              </a>
+              <a
+                href="https://www.instagram.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => void handleCopyComprehensiveBulletin()}
+                className="px-2.5 py-1.5 rounded-lg bg-gradient-to-tr from-[#F58529] via-[#DD2A7B] to-[#8134AF] hover:opacity-95 text-white transition-opacity"
+              >
+                {isAr ? 'إنستغرام' : 'Instagram'}
+              </a>
+            </div>
+          </div>
+        </div>
 
         {/* Presentation QR Code Generator (Admin Only) */}
         <div className="mt-6 bg-white/5 border border-white/10 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
