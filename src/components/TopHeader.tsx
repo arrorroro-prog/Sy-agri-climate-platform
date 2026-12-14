@@ -16,8 +16,11 @@ import {
   MapPin,
   Lock,
   UserCheck,
+  Sun,
+  Sunrise,
+  Sunset,
 } from 'lucide-react';
-import { Language, MainTabId, NotificationRecord, PlatformRole } from '../types';
+import { GovernorateInfo, Language, MainTabId, NotificationRecord, PlatformRole } from '../types';
 import { getGovernorateById } from '../data/syriaData';
 import { ARCHIVE_GOVERNORATES } from '../services/climateService';
 import { playClockTick, playHourlyChime } from '../utils/audioAlert';
@@ -26,6 +29,7 @@ interface TopHeaderProps {
   lang: Language;
   onToggleLang: () => void;
   selectedGovId: string;
+  selectedGovernorate?: GovernorateInfo;
   onSelectGov: (govId: string) => void;
   user: User | null;
   isSuperAdmin: boolean;
@@ -46,10 +50,85 @@ interface TopHeaderProps {
   onOpenChat: () => void;
 }
 
+function computeGovernorateSolarTelemetry(date: Date, lat: number, lng: number) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Damascus',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const year = Number(parts.find((p) => p.type === 'year')?.value || date.getUTCFullYear());
+  const month = Number(parts.find((p) => p.type === 'month')?.value || date.getUTCMonth() + 1);
+  const day = Number(parts.find((p) => p.type === 'day')?.value || date.getUTCDate());
+
+  const utcDate = new Date(date.toLocaleString('en-US', { timeZone: 'UTC' }));
+  const damascusDate = new Date(date.toLocaleString('en-US', { timeZone: 'Asia/Damascus' }));
+  const tzOffsetMinutes = Math.round((damascusDate.getTime() - utcDate.getTime()) / 60000);
+
+  const startOfYear = Date.UTC(year, 0, 1);
+  const currentDay = Date.UTC(year, month - 1, day);
+  const dayOfYear = Math.floor((currentDay - startOfYear) / 86400000) + 1;
+
+  const DEG2RAD = Math.PI / 180;
+  const gamma = ((2 * Math.PI) / 365) * (dayOfYear - 1);
+
+  const eqTime =
+    229.18 *
+    (0.000075 +
+      0.001868 * Math.cos(gamma) -
+      0.032077 * Math.sin(gamma) -
+      0.014615 * Math.cos(2 * gamma) -
+      0.040849 * Math.sin(2 * gamma));
+
+  const decl =
+    0.006918 -
+    0.399912 * Math.cos(gamma) +
+    0.070257 * Math.sin(gamma) -
+    0.006758 * Math.cos(2 * gamma) +
+    0.000907 * Math.sin(2 * gamma) -
+    0.002697 * Math.cos(3 * gamma) +
+    0.00148 * Math.sin(3 * gamma);
+
+  const latRad = lat * DEG2RAD;
+  const solarNoonLocalMin = 720 - 4 * lng - eqTime + tzOffsetMinutes;
+
+  const hourAngleForZenith = (zenithDeg: number) => {
+    const cosHa =
+      Math.cos(zenithDeg * DEG2RAD) / (Math.cos(latRad) * Math.cos(decl)) -
+      Math.tan(latRad) * Math.tan(decl);
+    const clamped = Math.max(-1, Math.min(1, cosHa));
+    return Math.acos(clamped) / DEG2RAD;
+  };
+
+  const haSunDeg = hourAngleForZenith(90.833);
+  const sunriseMin = solarNoonLocalMin - 4 * haSunDeg;
+  const sunsetMin = solarNoonLocalMin + 4 * haSunDeg;
+
+  // Optimal solar pumping window where solar altitude >= 16° (zenith = 74°)
+  const haPumpDeg = hourAngleForZenith(74);
+  const pumpStartMin = haPumpDeg > 5 ? solarNoonLocalMin - 4 * haPumpDeg : sunriseMin + 120;
+  const pumpEndMin = haPumpDeg > 5 ? solarNoonLocalMin + 4 * haPumpDeg : sunsetMin - 120;
+
+  const fmtMin = (m: number) => {
+    const normalized = ((Math.round(m) % 1440) + 1440) % 1440;
+    const hh = String(Math.floor(normalized / 60)).padStart(2, '0');
+    const mm = String(normalized % 60).padStart(2, '0');
+    return `${hh}:${mm}`;
+  };
+
+  return {
+    damascusDayKey: `${year}-${month}-${day}`,
+    sunrise: fmtMin(sunriseMin),
+    sunset: fmtMin(sunsetMin),
+    pumpingWindow: `${fmtMin(pumpStartMin)} – ${fmtMin(pumpEndMin)}`,
+  };
+}
+
 export const TopHeader: React.FC<TopHeaderProps> = ({
   lang,
   onToggleLang,
   selectedGovId,
+  selectedGovernorate,
   onSelectGov,
   user,
   isSuperAdmin,
@@ -76,6 +155,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const [hourlyChimeOnly, setHourlyChimeOnly] = useState(false);
   const lastChimedHourRef = useRef<string>('');
   const isAr = lang === 'ar';
+  const activeGov = useMemo(
+    () => selectedGovernorate ?? getGovernorateById(selectedGovId),
+    [selectedGovernorate, selectedGovId]
+  );
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -152,6 +235,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     };
   }, [isAr]);
 
+  const damascusDayStr = clockFormatters.damascusDateCompact.format(now);
+  const solarTelemetry = useMemo(
+    () => computeGovernorateSolarTelemetry(now, activeGov.lat, activeGov.lng),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [damascusDayStr, activeGov.lat, activeGov.lng]
+  );
+
   const navItems = useMemo<
     { id: MainTabId; labelAr: string; labelEn: string }[]
   >(
@@ -183,7 +273,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <div className="flex items-center gap-1.5 min-w-0">
               <Clock className="w-3 h-3 text-emerald-400 shrink-0" />
               <span className="font-semibold text-emerald-300 whitespace-nowrap">
-                {isAr ? 'دمشق:' : 'Damascus:'}
+                {isAr ? `توقيت ${activeGov.nameAr}:` : `${activeGov.nameEn} Time:`}
               </span>
               <span dir="ltr" className="font-mono-tabular font-bold text-white whitespace-nowrap">
                 {clockFormatters.damascusTime.format(now)}
@@ -300,6 +390,45 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 ))}
               </select>
             </div>
+          </div>
+        </div>
+
+        {/* Live Coordinates-Driven Solar Telemetry Strip (Sunrise, Sunset & Pumping Window for Selected Governorate) */}
+        <div className="bg-[#042416] border-t border-white/10">
+          <div className="max-w-[1400px] mx-auto px-3 sm:px-6 lg:px-8 py-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[10px] sm:text-[11px] text-white/85">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              <span className="inline-flex items-center gap-1 text-amber-200 font-semibold whitespace-nowrap">
+                <Sunrise className="w-3 h-3 text-amber-300 shrink-0" />
+                <span>{isAr ? 'الشروق:' : 'Sunrise:'}</span>
+                <span dir="ltr" className="font-mono-tabular font-bold text-white">
+                  {solarTelemetry.sunrise}
+                </span>
+              </span>
+
+              <span className="text-white/25">·</span>
+
+              <span className="inline-flex items-center gap-1 text-orange-200 font-semibold whitespace-nowrap">
+                <Sunset className="w-3 h-3 text-orange-300 shrink-0" />
+                <span>{isAr ? 'الغروب:' : 'Sunset:'}</span>
+                <span dir="ltr" className="font-mono-tabular font-bold text-white">
+                  {solarTelemetry.sunset}
+                </span>
+              </span>
+
+              <span className="text-white/25">·</span>
+
+              <span className="inline-flex items-center gap-1 text-emerald-200 font-semibold whitespace-nowrap">
+                <Sun className="w-3 h-3 text-yellow-300 shrink-0" />
+                <span>{isAr ? 'نافذة الضخ الشمسي:' : 'Solar Pumping Window:'}</span>
+                <span dir="ltr" className="font-mono-tabular font-bold text-emerald-300">
+                  {solarTelemetry.pumpingWindow}
+                </span>
+              </span>
+            </div>
+
+            <span dir="ltr" className="hidden md:inline font-mono-tabular text-white/55 whitespace-nowrap">
+              {activeGov.nameEn} · {activeGov.lat.toFixed(2)}°N, {activeGov.lng.toFixed(2)}°E
+            </span>
           </div>
         </div>
       </div>
