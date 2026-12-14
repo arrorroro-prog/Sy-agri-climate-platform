@@ -37,6 +37,7 @@ interface SuperAdminConsoleProps {
   chatThreads: ChatThreadRecord[];
   dataHubConfig: DataHubConfigRecord;
   onOpenChatDrawer: () => void;
+  embedded?: boolean;
 }
 
 export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
@@ -46,6 +47,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   chatThreads,
   dataHubConfig,
   onOpenChatDrawer,
+  embedded = false,
 }) => {
   const isAr = lang === 'ar';
   const [tab, setTab] = useState<'registrations' | 'market' | 'alerts' | 'datahub' | 'chats'>(
@@ -252,9 +254,19 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   return (
     <section
       id="super-admin-section"
-      className="py-12 bg-[#052E1C] text-white border-t border-emerald-500/30"
+      className={
+        embedded
+          ? 'bg-[#052E1C] text-white rounded-2xl p-5 sm:p-6 border border-emerald-500/30 shadow-xs'
+          : 'py-12 bg-[#052E1C] text-white border-t border-emerald-500/30'
+      }
     >
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
+      <div
+        className={
+          embedded
+            ? 'space-y-5'
+            : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8'
+        }
+      >
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
           <div>
             <div className="flex items-center gap-2 text-xs font-bold text-emerald-300 mb-1">

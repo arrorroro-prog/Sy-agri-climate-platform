@@ -172,6 +172,7 @@ interface SyriaCropMapProps {
   markers: MapMarkerRecord[];
   onStartChatWithMarker: (marker: MapMarkerRecord) => void;
   onOpenFarmerPortal: (govId: string) => void;
+  compactSidebar?: boolean;
 }
 
 export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
@@ -181,6 +182,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
   markers,
   onStartChatWithMarker,
   onOpenFarmerPortal,
+  compactSidebar = false,
 }) => {
   const isAr = lang === 'ar';
   const [mapMode, setMapMode] = useState<'crops' | 'scenic'>('crops');
@@ -433,17 +435,42 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
   const pinScale = Math.max(0.38, viewBoxState.scale);
 
   return (
-    <section id="map-section" className="py-10 lg:py-14 bg-[#FBF9F5]">
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
+    <section
+      id="map-section"
+      className={
+        compactSidebar
+          ? 'bg-white border border-[#052E1C]/12 rounded-2xl p-4 sm:p-5 shadow-xs'
+          : 'py-10 lg:py-14 bg-[#FBF9F5]'
+      }
+    >
+      <div
+        className={
+          compactSidebar
+            ? 'space-y-4'
+            : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8'
+        }
+      >
         {/* Section Heading & Mode Switcher */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 mb-6">
+        <div
+          className={
+            compactSidebar
+              ? 'flex flex-col gap-3'
+              : 'flex flex-col lg:flex-row lg:items-end justify-between gap-5 mb-6'
+          }
+        >
           <div>
             <p className="text-xs font-bold text-emerald-700 mb-1">
               {isAr
                 ? 'الخريطة الجغرافية التفاعلية · 14 محافظة سورية'
                 : 'Interactive Geographic Atlas · 14 Syrian Governorates'}
             </p>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-[#052E1C] text-balance">
+            <h2
+              className={
+                compactSidebar
+                  ? 'text-lg sm:text-xl font-extrabold text-[#052E1C] text-balance'
+                  : 'text-2xl sm:text-3xl font-extrabold text-[#052E1C] text-balance'
+              }
+            >
               {mapMode === 'crops'
                 ? isAr
                   ? 'خريطة المحاصيل الموسمية والمواقع المعتمدة'
@@ -453,7 +480,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   : 'Scenic Syria · Natural Wonders & Tourism Landmarks'}
             </h2>
             {mapMode === 'scenic' && (
-              <p className="mt-1.5 text-sm text-teal-800 font-medium italic">
+              <p className="mt-1.5 text-xs sm:text-sm text-teal-800 font-medium italic">
                 {isAr
                   ? 'من غابات الساحل ومصاطب الجبال إلى واحات الفرات وبادية تدمر.. اكتشف جمال سوريا حيث يعانق المناخ الأرض والمحصول.'
                   : 'From coastal pine forests and terraced peaks to Euphrates oases and Palmyra’s sands.. discover Syria where climate embraces earth and harvest.'}
@@ -462,16 +489,22 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
           </div>
 
           {/* Right Controls: Top Mode Switcher + Mode-Specific Filters */}
-          <div className="flex flex-col items-start lg:items-end gap-3">
+          <div
+            className={
+              compactSidebar
+                ? 'flex flex-col items-stretch gap-2.5'
+                : 'flex flex-col items-start lg:items-end gap-3'
+            }
+          >
             {/* Two Clear Mode Toggle Buttons */}
-            <div className="flex items-center gap-1.5 p-1.5 bg-[#F3EFE6] rounded-xl border border-[#052E1C]/15 flex-wrap">
+            <div className="flex items-center gap-1.5 p-1 bg-[#F3EFE6] rounded-xl border border-[#052E1C]/15 flex-wrap">
               <button
                 type="button"
                 onClick={() => {
                   setMapMode('crops');
                   setZoomedGovId(null);
                 }}
-                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   mapMode === 'crops'
                     ? 'gloss-emerald text-white shadow-sm'
                     : 'text-[#052E1C]/80 hover:text-[#052E1C]'
@@ -487,7 +520,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   setMapMode('scenic');
                   setSelectedMarker(null);
                 }}
-                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   mapMode === 'scenic'
                     ? 'bg-gradient-to-r from-teal-700 to-amber-600 text-white shadow-sm'
                     : 'text-[#052E1C]/80 hover:text-[#052E1C]'
@@ -500,14 +533,14 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
 
             {/* Crop & Season Filters (Visible in Crops Mode) */}
             {mapMode === 'crops' ? (
-              <div className="flex flex-col sm:flex-row flex-wrap items-start sm:items-center gap-3">
+              <div className="flex flex-col flex-wrap items-start gap-2">
                 <div className="flex items-center gap-1 p-1 bg-[#F3EFE6] rounded-xl border border-[#052E1C]/10 flex-wrap">
                   {cropList.map((crop) => (
                     <button
                       key={crop}
                       type="button"
                       onClick={() => setCropFilter(crop)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                         cropFilter === crop
                           ? 'gloss-emerald text-white shadow-sm'
                           : 'text-[#052E1C]/75 hover:text-[#052E1C]'
@@ -530,7 +563,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                       key={s}
                       type="button"
                       onClick={() => setSeasonFilter(s)}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`px-2 py-1 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                         seasonFilter === s
                           ? 'bg-[#052E1C] text-white shadow-sm'
                           : 'text-[#052E1C]/75 hover:text-[#052E1C]'
@@ -543,7 +576,13 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
               </div>
             ) : (
               /* Scenic Mode 4-Category Filter Pills + Level Status & Zoom Out Control */
-              <div className="flex flex-col items-start lg:items-end gap-2.5">
+              <div
+                className={
+                  compactSidebar
+                    ? 'flex flex-col items-start gap-2'
+                    : 'flex flex-col items-start lg:items-end gap-2.5'
+                }
+              >
                 <div className="flex items-center gap-1.5 p-1 bg-[#F3EFE6] rounded-xl border border-[#052E1C]/10 flex-wrap">
                   {(
                     ['all', 'rivers', 'valleys', 'waterfalls_springs', 'scenic_spots'] as const
@@ -562,7 +601,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                           setScenicCategoryFilter(catKey);
                           setSelectedScenicSpot(null);
                         }}
-                        className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                           active
                             ? 'bg-gradient-to-r from-teal-700 to-emerald-700 text-white shadow-xs'
                             : 'text-[#052E1C]/80 hover:bg-white hover:text-[#052E1C]'
@@ -582,7 +621,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap text-xs">
-                  <span className="px-3 py-1.5 rounded-lg bg-teal-50 border border-teal-200 text-teal-900 font-bold">
+                  <span className="px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-900 font-bold text-[11px]">
                     {zoomedGovId
                       ? isAr
                         ? `المستوى 2: استكشاف ${selectedGov.nameAr} (${govScenicSpots.length} مواقع)`
@@ -598,7 +637,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                         setZoomedGovId(null);
                         setSelectedScenicSpot(null);
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-[#052E1C] text-white font-bold flex items-center gap-1.5 cursor-pointer hover:bg-[#052E1C]/90"
+                      className="px-2.5 py-1 rounded-lg bg-[#052E1C] text-white font-bold flex items-center gap-1.5 cursor-pointer hover:bg-[#052E1C]/90 text-[11px]"
                     >
                       <ZoomOut className="w-3.5 h-3.5" />
                       <span>{isAr ? 'عودة لخريطة سوريا الكاملة' : 'All Syria View'}</span>
@@ -611,9 +650,19 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
         </div>
 
         {/* Main Single Map + Inspector Split */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div
+          className={
+            compactSidebar
+              ? 'grid grid-cols-1 gap-4 items-stretch'
+              : 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch'
+          }
+        >
           {/* Interactive Single Syria SVG Map */}
-          <div className="lg:col-span-8 deep-forest-surface rounded-2xl border border-emerald-500/25 p-4 sm:p-6 relative overflow-hidden flex flex-col justify-between">
+          <div
+            className={`${
+              compactSidebar ? 'p-3.5 sm:p-4' : 'lg:col-span-8 p-4 sm:p-6'
+            } deep-forest-surface rounded-2xl border border-emerald-500/25 relative overflow-hidden flex flex-col justify-between`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-100/85 mb-3">
               {mapMode === 'crops' ? (
                 <div className="flex items-center gap-4 flex-wrap">
@@ -1032,7 +1081,13 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
           </div>
 
           {/* Right Inspector Panel (Crops Mode OR Scenic Mode) */}
-          <div className="lg:col-span-4 bg-white border border-[#052E1C]/10 rounded-2xl p-6 flex flex-col justify-between">
+          <div
+            className={`${
+              compactSidebar
+                ? 'bg-[#FBF9F5] border border-[#052E1C]/10 rounded-xl p-4'
+                : 'lg:col-span-4 bg-white border border-[#052E1C]/10 rounded-2xl p-6'
+            } flex flex-col justify-between`}
+          >
             {mapMode === 'crops' ? (
               <>
                 <div>
@@ -1392,7 +1447,11 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
         {mapMode === 'scenic' && (
           <form
             onSubmit={handleShareSpotSubmit}
-            className="mt-6 bg-white border border-teal-600/20 rounded-2xl p-5 sm:p-6 shadow-xs"
+            className={`${
+              compactSidebar
+                ? 'mt-4 bg-[#FBF9F5] border border-teal-600/20 rounded-xl p-4'
+                : 'mt-6 bg-white border border-teal-600/20 rounded-2xl p-5 sm:p-6 shadow-xs'
+            }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div className="flex items-center gap-2.5">
@@ -1419,8 +1478,14 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-              <div className="lg:col-span-3">
+            <div
+              className={
+                compactSidebar
+                  ? 'grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end'
+                  : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end'
+              }
+            >
+              <div className={compactSidebar ? 'sm:col-span-2' : 'lg:col-span-3'}>
                 <label
                   htmlFor="scenic-share-name"
                   className="block text-xs font-bold text-[#052E1C] mb-1"
@@ -1434,11 +1499,11 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   value={shareName}
                   onChange={(e) => setShareName(e.target.value)}
                   placeholder={isAr ? 'مثال: شلالات السن أو قمة النبي متى' : 'e.g. Nabi Matta Peak'}
-                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs sm:text-sm font-semibold text-[#052E1C]"
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs sm:text-sm font-semibold text-[#052E1C]"
                 />
               </div>
 
-              <div className="lg:col-span-2">
+              <div className={compactSidebar ? '' : 'lg:col-span-2'}>
                 <label
                   htmlFor="scenic-share-gov"
                   className="block text-xs font-bold text-[#052E1C] mb-1"
@@ -1454,7 +1519,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                     setShareLat(g.lat.toFixed(4));
                     setShareLng(g.lng.toFixed(4));
                   }}
-                  className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs sm:text-sm font-bold text-[#052E1C]"
+                  className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-white text-xs sm:text-sm font-bold text-[#052E1C]"
                 >
                   {SYRIA_GOVERNORATES.map((g) => (
                     <option key={g.id} value={g.id}>
@@ -1464,7 +1529,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                 </select>
               </div>
 
-              <div className="lg:col-span-2">
+              <div className={compactSidebar ? '' : 'lg:col-span-2'}>
                 <label
                   htmlFor="scenic-share-lat"
                   className="block text-xs font-bold text-[#052E1C] mb-1"
@@ -1477,11 +1542,11 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   step="0.0001"
                   value={shareLat}
                   onChange={(e) => setShareLat(e.target.value)}
-                  className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs font-mono-tabular text-[#052E1C]"
+                  className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-white text-xs font-mono-tabular text-[#052E1C]"
                 />
               </div>
 
-              <div className="lg:col-span-2">
+              <div className={compactSidebar ? '' : 'lg:col-span-2'}>
                 <label
                   htmlFor="scenic-share-lng"
                   className="block text-xs font-bold text-[#052E1C] mb-1"
@@ -1494,11 +1559,11 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   step="0.0001"
                   value={shareLng}
                   onChange={(e) => setShareLng(e.target.value)}
-                  className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs font-mono-tabular text-[#052E1C]"
+                  className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-white text-xs font-mono-tabular text-[#052E1C]"
                 />
               </div>
 
-              <div className="lg:col-span-3">
+              <div className={compactSidebar ? 'sm:col-span-2' : 'lg:col-span-3'}>
                 <button
                   type="submit"
                   className="w-full h-10 px-4 rounded-lg bg-gradient-to-r from-teal-700 to-amber-600 hover:opacity-95 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer"
@@ -1509,8 +1574,14 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
-              <div className="lg:col-span-2">
+            <div
+              className={
+                compactSidebar
+                  ? 'mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end'
+                  : 'mt-3 grid grid-cols-1 lg:grid-cols-12 gap-3 items-end'
+              }
+            >
+              <div className={compactSidebar ? '' : 'lg:col-span-2'}>
                 <label
                   htmlFor="scenic-share-cat"
                   className="block text-xs font-bold text-[#052E1C] mb-1"
@@ -1521,7 +1592,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   id="scenic-share-cat"
                   value={shareCategory}
                   onChange={(e) => setShareCategory(e.target.value as ScenicCategory)}
-                  className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs font-bold text-[#052E1C]"
+                  className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-white text-xs font-bold text-[#052E1C]"
                 >
                   {(['rivers', 'valleys', 'waterfalls_springs', 'scenic_spots'] as const).map(
                     (cKey) => (
@@ -1533,7 +1604,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                 </select>
               </div>
 
-              <div className="lg:col-span-4">
+              <div className={compactSidebar ? 'sm:col-span-2' : 'lg:col-span-4'}>
                 <label
                   htmlFor="scenic-share-desc"
                   className="block text-xs font-bold text-[#052E1C] mb-1"
@@ -1550,11 +1621,11 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                       ? 'مثال: إطلالة جبلية تعانق نسائم البحر وبساتين الزيتون...'
                       : 'e.g. A misty ridge overlooking coastal olive groves...'
                   }
-                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs sm:text-sm text-[#052E1C]"
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs sm:text-sm text-[#052E1C]"
                 />
               </div>
 
-              <div className="lg:col-span-4">
+              <div className={compactSidebar ? '' : 'lg:col-span-4'}>
                 <label
                   htmlFor="scenic-share-img-url"
                   className="block text-xs font-bold text-[#052E1C] mb-1"
@@ -1573,11 +1644,11 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                         : 'Local photo attached ✓'
                       : 'https://...'
                   }
-                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs font-mono-tabular text-[#052E1C]"
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs font-mono-tabular text-[#052E1C]"
                 />
               </div>
 
-              <div className="lg:col-span-2 flex items-center gap-2">
+              <div className={`${compactSidebar ? '' : 'lg:col-span-2'} flex items-center gap-2`}>
                 <label className="w-full h-10 px-3 rounded-lg border border-teal-600/35 bg-teal-50 hover:bg-teal-100 text-teal-900 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap">
                   <span>{isAr ? 'إرفاق صورة' : 'Upload Photo'}</span>
                   <input

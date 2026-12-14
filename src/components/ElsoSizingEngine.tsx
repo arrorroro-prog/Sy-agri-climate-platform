@@ -26,6 +26,7 @@ interface ElsoSizingEngineProps {
   onSendSpecsToChat: (summarySubject: string) => void;
   externalAppPreset?: { application: ElsoApplicationType; nonce: number } | null;
   simplifiedMode?: boolean;
+  embedded?: boolean;
 }
 
 export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
@@ -35,6 +36,7 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
   onSendSpecsToChat,
   externalAppPreset,
   simplifiedMode = false,
+  embedded = false,
 }) => {
   const isAr = lang === 'ar';
   const [application, setApplication] = useState<ElsoApplicationType>('greenhouse_heating');
@@ -84,11 +86,25 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
   return (
     <section
       id="elso-section"
-      className="py-10 lg:py-14 bg-[#FBF9F5] border-t border-[#052E1C]/10"
+      className={
+        embedded
+          ? 'bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6 shadow-xs'
+          : 'py-10 lg:py-14 bg-[#FBF9F5] border-t border-[#052E1C]/10'
+      }
     >
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
+      <div
+        className={
+          embedded
+            ? 'space-y-5'
+            : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8'
+        }
+      >
         {/* Section Heading */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-8">
+        <div
+          className={`flex flex-col lg:flex-row lg:items-end justify-between gap-4 ${
+            embedded ? '' : 'mb-8'
+          }`}
+        >
           <div>
             <p className="text-xs font-bold text-emerald-700 mb-1">
               {simplifiedMode
@@ -132,9 +148,17 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
         </div>
 
         {/* Main Split: Inputs (Left 5 cols) & Engineering Results + Charts (Right 7 cols) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div
+          className={`grid grid-cols-1 ${
+            embedded ? 'xl:grid-cols-12 gap-5' : 'lg:grid-cols-12 gap-6'
+          } items-start`}
+        >
           {/* INPUT PANEL */}
-          <div className="lg:col-span-5 bg-white border border-[#052E1C]/10 rounded-2xl p-6 space-y-5">
+          <div
+            className={`${
+              embedded ? 'xl:col-span-5 bg-[#FBF9F5] p-5' : 'lg:col-span-5 bg-white p-6'
+            } border border-[#052E1C]/10 rounded-2xl space-y-5`}
+          >
             <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#052E1C]/10">
               <div className="flex items-center gap-2 text-sm font-extrabold text-[#052E1C]">
                 <Calculator className="w-4 h-4 text-emerald-700" />

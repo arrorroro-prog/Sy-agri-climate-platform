@@ -25,6 +25,7 @@ interface EngineerRequestsSectionProps {
   onToggleLocalConsultationStatus: (id: string) => void;
   onOpenChatThread: (threadId: string) => void;
   engineerDisplayName: string;
+  embedded?: boolean;
 }
 
 function inferGovernorateId(subject: string, fallbackGovId: string): string {
@@ -50,6 +51,7 @@ export const EngineerRequestsSection: React.FC<EngineerRequestsSectionProps> = (
   onToggleLocalConsultationStatus,
   onOpenChatThread,
   engineerDisplayName,
+  embedded = false,
 }) => {
   const isAr = lang === 'ar';
   const [filterGovId, setFilterGovId] = useState<string>('all');
@@ -112,9 +114,19 @@ export const EngineerRequestsSection: React.FC<EngineerRequestsSectionProps> = (
   return (
     <section
       id="engineer-requests-section"
-      className="py-8 lg:py-10 bg-gradient-to-b from-[#F3EFE6]/65 to-[#FBF9F5] border-b border-[#052E1C]/10"
+      className={
+        embedded
+          ? 'bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6 shadow-xs'
+          : 'py-8 lg:py-10 bg-gradient-to-b from-[#F3EFE6]/65 to-[#FBF9F5] border-b border-[#052E1C]/10'
+      }
     >
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+      <div
+        className={
+          embedded
+            ? 'space-y-5'
+            : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 space-y-6'
+        }
+      >
         {/* Header Row */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>

@@ -14,6 +14,7 @@ interface DirectMarketSectionProps {
   listings: MarketListingRecord[];
   onRequireSignIn: () => void;
   onStartMarketChat: (listing: MarketListingRecord) => void;
+  embedded?: boolean;
 }
 
 export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
@@ -24,6 +25,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   listings,
   onRequireSignIn,
   onStartMarketChat,
+  embedded = false,
 }) => {
   const isAr = lang === 'ar';
   const [filterType, setFilterType] = useState<'all' | 'supply_harvest' | 'factory_demand'>('all');
@@ -92,8 +94,21 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   };
 
   return (
-    <section id="market-section" className="py-10 lg:py-14 bg-[#FBF9F5]">
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
+    <section
+      id="market-section"
+      className={
+        embedded
+          ? 'bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6 shadow-xs'
+          : 'py-10 lg:py-14 bg-[#FBF9F5]'
+      }
+    >
+      <div
+        className={
+          embedded
+            ? 'space-y-5'
+            : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8'
+        }
+      >
         {/* Market Header Banner */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch mb-8">
           <div className="lg:col-span-7 bg-white border border-[#052E1C]/10 rounded-2xl p-6 sm:p-7 flex flex-col justify-between">

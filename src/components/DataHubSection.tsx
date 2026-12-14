@@ -38,6 +38,8 @@ interface DataHubSectionProps {
   onSelectGov: (govId: string) => void;
   summaryRefreshTrigger?: number;
   onSupabaseSynced?: () => void;
+  embedded?: boolean;
+  isAdmin?: boolean;
 }
 
 function isSafeEmbedUrl(raw: string): boolean {
@@ -75,6 +77,8 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
   onSelectGov,
   summaryRefreshTrigger = 0,
   onSupabaseSynced,
+  embedded = false,
+  isAdmin = true,
 }) => {
   const isAr = lang === 'ar';
   const [activeEmbed, setActiveEmbed] = useState<
@@ -764,10 +768,27 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
     hoveredCompIdx !== null ? comparisonData.points[hoveredCompIdx] : null;
 
   return (
-    <section id="datahub-section" className="py-10 lg:py-14 bg-[#F3EFE6]/60 border-t border-[#052E1C]/10">
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
+    <section
+      id="datahub-section"
+      className={
+        embedded
+          ? 'bg-[#F3EFE6]/60 border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6 shadow-xs'
+          : 'py-10 lg:py-14 bg-[#F3EFE6]/60 border-t border-[#052E1C]/10'
+      }
+    >
+      <div
+        className={
+          embedded
+            ? 'space-y-5'
+            : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8'
+        }
+      >
         {/* Heading */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+        <div
+          className={`flex flex-col md:flex-row md:items-end justify-between gap-4 ${
+            embedded ? '' : 'mb-8'
+          }`}
+        >
           <div>
             <p className="text-xs font-bold text-emerald-700 mb-1">
               {isAr
@@ -793,9 +814,17 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div
+          className={`grid grid-cols-1 ${
+            embedded ? 'xl:grid-cols-12 gap-5' : 'lg:grid-cols-12 gap-6'
+          } items-start`}
+        >
           {/* Left 8 cols: Interactive BI & Historical Archive Viewport */}
-          <div className="lg:col-span-8 bg-white border border-[#052E1C]/10 rounded-2xl p-6">
+          <div
+            className={`${
+              embedded ? 'xl:col-span-8 p-5' : 'lg:col-span-8 p-6'
+            } bg-white border border-[#052E1C]/10 rounded-2xl`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
               <div className="flex items-center gap-1 p-1 bg-[#FBF9F5] rounded-xl border border-[#052E1C]/10 flex-wrap">
                 <button
@@ -1449,46 +1478,50 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                       : `Historical Daily Records — ${selectedArchiveGov.nameEn}`}
                   </span>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => void handleSaveToSupabase()}
-                      disabled={archiveDays.length === 0 || savingSupabase || syncingDecBaseline}
-                      className="px-3 py-1.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <Database className="w-3.5 h-3.5" />
-                      <span>
-                        {savingSupabase
-                          ? isAr
-                            ? 'جاري الحفظ...'
-                            : 'Saving...'
-                          : isAr
-                            ? 'حفظ في Supabase'
-                            : 'Save to Supabase'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleSyncDecemberBaseline()}
-                      disabled={syncingDecBaseline || savingSupabase}
-                      className="px-3 py-1.5 rounded-lg bg-[#052E1C] hover:bg-[#052E1C]/90 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 text-emerald-300 ${syncingDecBaseline ? 'animate-spin' : ''}`}
-                      />
-                      <span>
-                        {syncingDecBaseline
-                          ? isAr
-                            ? syncingDecYear
-                              ? `جاري المزامنة (${syncingDecYear})...`
-                              : 'جاري المزامنة (2021–2025)...'
-                            : syncingDecYear
-                              ? `Syncing (${syncingDecYear})...`
-                              : 'Sync Dec Baseline (5Y)'
-                          : isAr
-                            ? 'مزامنة مرجع ديسمبر (5 سنوات)'
-                            : 'Sync Dec Baseline (5Y)'}
-                      </span>
-                    </button>
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveToSupabase()}
+                          disabled={archiveDays.length === 0 || savingSupabase || syncingDecBaseline}
+                          className="px-3 py-1.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Database className="w-3.5 h-3.5" />
+                          <span>
+                            {savingSupabase
+                              ? isAr
+                                ? 'جاري الحفظ...'
+                                : 'Saving...'
+                              : isAr
+                                ? 'حفظ في Supabase'
+                                : 'Save to Supabase'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleSyncDecemberBaseline()}
+                          disabled={syncingDecBaseline || savingSupabase}
+                          className="px-3 py-1.5 rounded-lg bg-[#052E1C] hover:bg-[#052E1C]/90 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 text-emerald-300 ${syncingDecBaseline ? 'animate-spin' : ''}`}
+                          />
+                          <span>
+                            {syncingDecBaseline
+                              ? isAr
+                                ? syncingDecYear
+                                  ? `جاري المزامنة (${syncingDecYear})...`
+                                  : 'جاري المزامنة (2021–2025)...'
+                                : syncingDecYear
+                                  ? `Syncing (${syncingDecYear})...`
+                                  : 'Sync Dec Baseline (5Y)'
+                              : isAr
+                                ? 'مزامنة مرجع ديسمبر (5 سنوات)'
+                                : 'Sync Dec Baseline (5Y)'}
+                          </span>
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={handleExportArchiveCsv}
@@ -1672,7 +1705,7 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
           </div>
 
           {/* Right 4 cols: Google Colab & Google Sheets Live Data Pipeline */}
-          <div className="lg:col-span-4 space-y-5">
+          <div className={`${embedded ? 'xl:col-span-4' : 'lg:col-span-4'} space-y-5`}>
             <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-6 space-y-4">
               <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
                 <FileSpreadsheet className="w-4 h-4" />

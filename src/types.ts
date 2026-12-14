@@ -1,5 +1,12 @@
 export type Language = 'ar' | 'en';
 export type PlatformRole = 'farmer' | 'engineer' | 'admin';
+export type MainTabId =
+  | 'overview'
+  | 'climate'
+  | 'agronomy'
+  | 'solar'
+  | 'market'
+  | 'data_admin';
 
 export type CropType = 'citrus' | 'olives' | 'wheat' | 'cotton' | 'vegetables';
 export type SeasonType = 'spring' | 'summer' | 'autumn' | 'winter' | 'all';

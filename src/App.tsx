@@ -27,6 +27,7 @@ import {
   DataHubConfigRecord,
   Language,
   LocalConsultationRequest,
+  MainTabId,
   MapMarkerRecord,
   MarketListingRecord,
   NotificationRecord,
@@ -41,7 +42,25 @@ import {
   getFrostPreventiveGuidance,
 } from './services/climateService';
 import { playNotificationChime } from './utils/audioAlert';
-import { ArrowDown, Check, Copy, LogOut, Send, Share2, ShieldCheck, UserCheck } from 'lucide-react';
+import {
+  ArrowDown,
+  Check,
+  CloudRain,
+  Copy,
+  Database,
+  Home,
+  Lock,
+  LogOut,
+  MapPin,
+  MessageSquare,
+  Send,
+  Share2,
+  ShieldCheck,
+  Sprout,
+  Store,
+  Sun,
+  UserCheck,
+} from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopHeader } from './components/TopHeader';
 import { ClimateForecastHeader } from './components/ClimateForecastHeader';
@@ -55,6 +74,9 @@ import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
 import { GuidedChatDrawer } from './components/GuidedChatDrawer';
 import { EngineerRequestsSection } from './components/EngineerRequestsSection';
+import { SmartFertilizationCard } from './components/SmartFertilizationCard';
+import { SeasonalYieldCard } from './components/SeasonalYieldCard';
+import { SolarCompassCard } from './components/SolarCompassCard';
 
 const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   isPublic: true,
@@ -79,6 +101,7 @@ function MainPlatform() {
   const [lang, setLang] = useState<Language>('ar');
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [activeMainTab, setActiveMainTab] = useState<MainTabId>('overview');
 
   const [selectedGovId, setSelectedGovId] = useState<string>(() => {
     try {
@@ -630,6 +653,17 @@ function MainPlatform() {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const navigateToTab = (tab: MainTabId, sectionId?: string) => {
+    setActiveMainTab(tab);
+    if (sectionId) {
+      window.setTimeout(() => {
+        scrollToSection(sectionId);
+      }, 60);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const handleSignIn = async () => {
     try {
       await signInWithGoogle();
@@ -710,6 +744,15 @@ function MainPlatform() {
   };
 
   const [summaryRefreshTrigger, setSummaryRefreshTrigger] = useState(0);
+  const [riskMetrics, setRiskMetrics] = useState<{
+    rainDeviationPct: number | null;
+    avg7DayDeficit: number;
+    frostDaysCount: number;
+  }>({
+    rainDeviationPct: null,
+    avg7DayDeficit: 0,
+    frostDaysCount: 0,
+  });
   const [elsoPreset, setElsoPreset] = useState<{
     application: ElsoApplicationType;
     nonce: number;
@@ -718,8 +761,64 @@ function MainPlatform() {
   const handleTriggerElsoFromRegion = (govId: string, application: ElsoApplicationType) => {
     setSelectedGovId(govId);
     setElsoPreset({ application, nonce: Date.now() });
-    scrollToSection('elso-section');
+    navigateToTab('solar', 'elso-section');
   };
+
+  const mainTabs = useMemo<
+    {
+      id: MainTabId;
+      labelAr: string;
+      labelEn: string;
+      icon: React.ReactNode;
+    }[]
+  >(
+    () => [
+      {
+        id: 'overview',
+        labelAr: 'الرئيسية والتوصيات',
+        labelEn: 'Home & Advice',
+        icon: <Home className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: 'climate',
+        labelAr: 'التحليل المناخي والأمطار',
+        labelEn: 'Climate & Rain',
+        icon: <CloudRain className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: 'agronomy',
+        labelAr: 'الزراعة والتسميد',
+        labelEn: 'Agronomy & Fertilizer',
+        icon: <Sprout className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: 'solar',
+        labelAr: 'الطاقة الشمسية ELSO',
+        labelEn: 'Solar ELSO',
+        icon: <Sun className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: 'market',
+        labelAr: 'الصيدلية والسوق',
+        labelEn: 'Pharmacy & Market',
+        icon: <Store className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: 'data_admin',
+        labelAr: 'البيانات والإدارة',
+        labelEn: 'Data & Admin',
+        icon: <Database className="w-4 h-4 shrink-0" />,
+      },
+    ],
+    []
+  );
+
+  const climateViewScope: 'overview' | 'climate' | 'none' =
+    activeMainTab === 'overview'
+      ? 'overview'
+      : activeMainTab === 'climate'
+        ? 'climate'
+        : 'none';
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#052E1C]">
@@ -736,7 +835,8 @@ function MainPlatform() {
         onDismissRoleNotice={() => setRoleNotice('')}
         onSignIn={handleSignIn}
         onSignOut={() => void handleSignOutToFarmer()}
-        onNavigateSection={scrollToSection}
+        activeTab={activeMainTab}
+        onSelectTab={(tab) => navigateToTab(tab)}
         notifications={notifications}
         unreadCount={unreadCount}
         soundEnabled={soundEnabled}
@@ -753,349 +853,560 @@ function MainPlatform() {
         }
       />
 
-      <main className="flex-1">
-        {/* ROLE 1: FARMER (Default, open without login) */}
-        {activeRole === 'farmer' && (
-          <>
-            <section
-              aria-label={
-                lang === 'ar'
-                  ? 'استقبال المزارع السريع'
-                  : 'Farmer Quick Welcome'
-              }
-              className="bg-white border-b border-[#052E1C]/10"
+      <main className="flex-1 bg-gradient-to-b from-[#F3EFE6]/45 to-[#FBF9F5]">
+        {/* Role Context Strip (Engineer / Super Admin) */}
+        {activeRole === 'engineer' && user && (
+          <div className="bg-white border-b border-[#052E1C]/10">
+            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
+                <UserCheck className="w-4 h-4 shrink-0" />
+                <span>
+                  {lang === 'ar'
+                    ? `وضع المهندس (engineer) — ${user.displayName || user.email}`
+                    : `Engineer Mode — ${user.displayName || user.email}`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSignOutToFarmer()}
+                className="px-3 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'ar' ? 'تسجيل الخروج والعودة لدور المزارع' : 'Sign Out to Farmer'}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeRole === 'admin' && isSuperAdmin && (
+          <div className="deep-forest-surface text-white border-b border-emerald-500/30">
+            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-emerald-200">
+                <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span>
+                  {lang === 'ar'
+                    ? `وضع المشرفة العليا (admin) — ${user?.email}`
+                    : `Super Admin Mode — ${user?.email}`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleSignOutToFarmer()}
+                className="px-3 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'ar' ? 'تسجيل الخروج (العودة لدور farmer)' : 'Sign Out (Return to Farmer)'}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Top 6-Tab Workspace Bar */}
+        <div className="bg-white/95 border-b border-[#052E1C]/10">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-3">
+            <div
+              role="tablist"
+              aria-label={lang === 'ar' ? 'أقسام المنصة الرئيسية' : 'Main Platform Tabs'}
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1"
             >
-              <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
-                <div className="max-w-3xl space-y-4">
-                  <h2 className="text-2xl sm:text-3xl font-extrabold text-[#052E1C] leading-tight text-balance">
-                    {lang === 'ar'
-                      ? 'أخبرنا عن مزرعتك، ونحن نحسب لك'
-                      : 'Tell us about your farm, and we calculate for you'}
-                  </h2>
-
-                  <p className="text-sm sm:text-base text-[#052E1C]/80 leading-relaxed max-w-2xl">
-                    {lang === 'ar'
-                      ? 'حدّد محافظتك ونوع زراعتك، وسنجهّز لك رابطاً مباشراً لتنبيهات الصقيع وموعد الري وحجم الطاقة الشمسية والبطاريات لمزرعتك.'
-                      : 'Select your governorate and farming type, and we will prepare a direct link for frost alerts, irrigation timing, and solar & battery sizing for your farm.'}
-                  </p>
-
-                  <p className="text-xs sm:text-sm font-semibold text-emerald-800 leading-relaxed">
-                    {lang === 'ar'
-                      ? 'الاستخدام مجاني بالكامل | بدون أجهزة أو حساسات في البداية | دقيقتان فقط وتبدأ فوراً.'
-                      : 'Completely free to use | No devices or sensors required at first | Just 2 minutes to start immediately.'}
-                  </p>
-
-                  <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-[#052E1C]/10 bg-[#FBF9F5]">
-                    <img
-                      src="/farmer-welcome.png"
-                      alt={
-                        lang === 'ar'
-                          ? 'مزرعة سورية مروية بالطاقة الشمسية والتنقيط الذكي'
-                          : 'Syrian farm with solar-powered precision drip irrigation'
-                      }
-                      onError={(e) => {
-                        const img = e.currentTarget;
-                        if (img.dataset.fallbackApplied) return;
-                        img.dataset.fallbackApplied = '1';
-                        img.src = '/src/assets/images/farmer_welcome_1797167418610.jpg';
-                      }}
-                      className="w-full h-auto aspect-video object-cover block"
-                    />
-                  </div>
-
-                  {/* Single-Line 3-Step Flow Strip */}
-                  <div
-                    aria-label={
-                      lang === 'ar'
-                        ? 'خطوات استخدام المنصة'
-                        : 'Platform 3-step workflow'
-                    }
-                    className="w-full max-w-xl rounded-xl border border-[#052E1C]/10 bg-[#FBF9F5] px-3 sm:px-4 py-2.5 overflow-x-auto"
+              {mainTabs.map((tab) => {
+                const isActive = activeMainTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setActiveMainTab(tab.id)}
+                    className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs sm:text-[13px] font-bold flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      isActive
+                        ? 'gloss-emerald text-white shadow-sm'
+                        : 'bg-[#F3EFE6]/70 text-[#052E1C]/80 hover:bg-[#F3EFE6] hover:text-[#052E1C] border border-[#052E1C]/10'
+                    }`}
                   >
-                    <div className="flex items-center justify-between gap-2 sm:gap-3 whitespace-nowrap text-[11px] sm:text-xs font-bold text-[#052E1C]">
-                      <span className="shrink-0">
-                        {lang === 'ar' ? '1. اختر محافظتك' : '1. Choose Governorate'}
-                      </span>
-                      <span className="text-emerald-700 font-extrabold shrink-0" aria-hidden="true">
-                        {lang === 'ar' ? '←' : '→'}
-                      </span>
-                      <span className="shrink-0">
-                        {lang === 'ar'
-                          ? '2. شاهد تنبيه الصقيع والري'
-                          : '2. View Frost & Irrigation Alert'}
-                      </span>
-                      <span className="text-emerald-700 font-extrabold shrink-0" aria-hidden="true">
-                        {lang === 'ar' ? '←' : '→'}
-                      </span>
-                      <span className="shrink-0 font-mono-tabular">
-                        {lang === 'ar' ? '3. احسب الطاقة (ELSO)' : '3. Size Solar (ELSO)'}
-                      </span>
+                    {tab.icon}
+                    <span>{lang === 'ar' ? tab.labelAr : tab.labelEn}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => scrollToSection('map-section')}
+              className="lg:hidden min-h-[40px] px-3 py-2 rounded-xl border border-emerald-700/30 bg-emerald-50 text-emerald-900 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+              <span>{lang === 'ar' ? 'الخريطة' : 'Map'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Desktop Split Workspace: Sticky Right Interactive Map + Left Bento Grid for Selected Tab */}
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
+            {/* RIGHT SIDE (Pinned / Sticky on lg+): Interactive Syria Crop & Scenic Map */}
+            <aside
+              className={`lg:col-span-5 xl:col-span-4 order-2 ${
+                lang === 'ar' ? 'lg:order-1' : 'lg:order-2'
+              } lg:sticky lg:top-[144px] lg:max-h-[calc(100vh-160px)] lg:overflow-y-auto`}
+            >
+              <SyriaCropMap
+                lang={lang}
+                selectedGov={selectedGov}
+                onSelectGov={setSelectedGovId}
+                markers={mapMarkers}
+                onStartChatWithMarker={(marker) =>
+                  openGuidedChat(
+                    marker.entityType === 'pharmacy' ? 'agronomy' : 'market',
+                    `${marker.displayName} · ${marker.crop}`,
+                    marker.ownerUid
+                  )
+                }
+                onOpenFarmerPortal={(govId) => {
+                  setPortalGovId(govId);
+                  navigateToTab('market', 'ecosystem-section');
+                }}
+                compactSidebar={true}
+              />
+            </aside>
+
+            {/* LEFT SIDE (Organized Bento Grid for Active Tab) */}
+            <div
+              className={`lg:col-span-7 xl:col-span-8 order-1 ${
+                lang === 'ar' ? 'lg:order-2' : 'lg:order-1'
+              } min-w-0 space-y-5`}
+            >
+              {/* TAB 1 (OVERVIEW): Farmer Quick Welcome Bento Card (Farmer role only) */}
+              {activeMainTab === 'overview' && activeRole === 'farmer' && (
+                <section
+                  aria-label={
+                    lang === 'ar' ? 'استقبال المزارع السريع' : 'Farmer Quick Welcome'
+                  }
+                  className="bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6 shadow-xs"
+                >
+                  <div className="space-y-4">
+                    <h2 className="text-xl sm:text-2xl font-extrabold text-[#052E1C] leading-tight text-balance">
+                      {lang === 'ar'
+                        ? 'أخبرنا عن مزرعتك، ونحن نحسب لك'
+                        : 'Tell us about your farm, and we calculate for you'}
+                    </h2>
+
+                    <p className="text-sm text-[#052E1C]/80 leading-relaxed max-w-2xl">
+                      {lang === 'ar'
+                        ? 'حدّد محافظتك ونوع زراعتك، وسنجهّز لك رابطاً مباشراً لتنبيهات الصقيع وموعد الري وحجم الطاقة الشمسية والبطاريات لمزرعتك.'
+                        : 'Select your governorate and farming type, and we will prepare a direct link for frost alerts, irrigation timing, and solar & battery sizing for your farm.'}
+                    </p>
+
+                    <p className="text-xs sm:text-sm font-semibold text-emerald-800 leading-relaxed">
+                      {lang === 'ar'
+                        ? 'الاستخدام مجاني بالكامل | بدون أجهزة أو حساسات في البداية | دقيقتان فقط وتبدأ فوراً.'
+                        : 'Completely free to use | No devices or sensors required at first | Just 2 minutes to start immediately.'}
+                    </p>
+
+                    <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-[#052E1C]/10 bg-[#FBF9F5]">
+                      <img
+                        src="/farmer-welcome.png"
+                        alt={
+                          lang === 'ar'
+                            ? 'مزرعة سورية مروية بالطاقة الشمسية والتنقيط الذكي'
+                            : 'Syrian farm with solar-powered precision drip irrigation'
+                        }
+                        onError={(e) => {
+                          const img = e.currentTarget;
+                          if (img.dataset.fallbackApplied) return;
+                          img.dataset.fallbackApplied = '1';
+                          img.src = '/src/assets/images/farmer_welcome_1797167418610.jpg';
+                        }}
+                        className="w-full h-auto aspect-video object-cover block"
+                      />
+                    </div>
+
+                    {/* Single-Line 3-Step Flow Strip */}
+                    <div
+                      aria-label={
+                        lang === 'ar'
+                          ? 'خطوات استخدام المنصة'
+                          : 'Platform 3-step workflow'
+                      }
+                      className="w-full max-w-xl rounded-xl border border-[#052E1C]/10 bg-[#FBF9F5] px-3 sm:px-4 py-2.5 overflow-x-auto"
+                    >
+                      <div className="flex items-center justify-between gap-2 sm:gap-3 whitespace-nowrap text-[11px] sm:text-xs font-bold text-[#052E1C]">
+                        <span className="shrink-0">
+                          {lang === 'ar' ? '1. اختر محافظتك' : '1. Choose Governorate'}
+                        </span>
+                        <span className="text-emerald-700 font-extrabold shrink-0" aria-hidden="true">
+                          {lang === 'ar' ? '←' : '→'}
+                        </span>
+                        <span className="shrink-0">
+                          {lang === 'ar'
+                            ? '2. شاهد تنبيه الصقيع والري'
+                            : '2. View Frost & Irrigation Alert'}
+                        </span>
+                        <span className="text-emerald-700 font-extrabold shrink-0" aria-hidden="true">
+                          {lang === 'ar' ? '←' : '→'}
+                        </span>
+                        <span className="shrink-0 font-mono-tabular">
+                          {lang === 'ar' ? '3. احسب الطاقة (ELSO)' : '3. Size Solar (ELSO)'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab('solar', 'elso-section')}
+                        className="min-h-[44px] w-full sm:w-auto py-2.5 px-6 rounded-xl gloss-emerald text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-sm hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
+                      >
+                        <span>
+                          {lang === 'ar'
+                            ? 'ابدأ حساب مزرعتك مجاناً'
+                            : 'Start calculating your farm for free'}
+                        </span>
+                        <ArrowDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      </button>
                     </div>
                   </div>
+                </section>
+              )}
 
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={() => scrollToSection('elso-section')}
-                      className="min-h-[44px] w-full sm:w-auto py-2.5 px-6 rounded-xl gloss-emerald text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-sm hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
-                    >
-                      <span>
-                        {lang === 'ar'
-                          ? 'ابدأ حساب مزرعتك مجاناً'
-                          : 'Start calculating your farm for free'}
-                      </span>
-                      <ArrowDown className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    </button>
+              {/* Persistent ClimateForecastHeader: renders Bento Grid for 'overview' and 'climate', and stays mounted ('none') for live < 2°C instant audio/popup alerts + risk metrics */}
+              <ClimateForecastHeader
+                lang={lang}
+                userRole={activeRole}
+                selectedGov={selectedGov}
+                onSelectGov={setSelectedGovId}
+                forecast={forecast}
+                forecastSource={forecastSource}
+                recommendation={recommendation}
+                loading={forecastLoading}
+                viewScope={climateViewScope}
+                onJumpToTab={(tab) => navigateToTab(tab)}
+                onRiskMetricsChange={setRiskMetrics}
+                onOpenAdvisorySection={() =>
+                  navigateToTab(
+                    activeRole === 'admin' ? 'data_admin' : 'market',
+                    activeRole === 'admin' ? 'super-admin-section' : 'ecosystem-section'
+                  )
+                }
+                onOpenFarmerPortal={() =>
+                  navigateToTab(
+                    activeRole === 'admin' ? 'data_admin' : 'market',
+                    activeRole === 'admin' ? 'super-admin-section' : 'ecosystem-section'
+                  )
+                }
+                onRequestEngineerConsult={() =>
+                  openGuidedChat(
+                    activeRole === 'admin' ? 'support' : 'agronomy',
+                    activeRole === 'admin'
+                      ? lang === 'ar'
+                        ? 'مراجعة الإدارة'
+                        : 'Admin Review'
+                      : lang === 'ar'
+                        ? `استشارة زراعية للمهندس (${selectedGov.nameAr})`
+                        : `Engineer Consultation (${selectedGov.nameEn})`
+                  )
+                }
+                whatsappShareUrl={whatsappShareUrl}
+                telegramShareUrl={telegramShareUrl}
+                onCopyShareSummary={() => void handleCopyShareSummary()}
+                shareCopied={shareCopied}
+                instagramProjectUrl={SOCIAL_LINKS.instagram}
+                soundEnabled={soundEnabled}
+                onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
+                summaryRefreshTrigger={summaryRefreshTrigger}
+              />
+
+              {/* TAB 3: AGRONOMY & FERTILIZATION (الزراعة والتسميد) */}
+              {activeMainTab === 'agronomy' && (
+                <div className="space-y-5">
+                  <SmartFertilizationCard
+                    lang={lang}
+                    selectedGov={selectedGov}
+                    forecast={forecast}
+                    activeDay={todayClimate}
+                    loading={forecastLoading}
+                    onOpenAdvisorySection={() => navigateToTab('market', 'ecosystem-section')}
+                    embedded={true}
+                  />
+
+                  <SeasonalYieldCard
+                    lang={lang}
+                    selectedGov={selectedGov}
+                    onSelectGov={setSelectedGovId}
+                    forecast={forecast}
+                    rainDeviationPct={riskMetrics.rainDeviationPct}
+                    avg7DayDeficit={riskMetrics.avg7DayDeficit}
+                    frostDaysCount={riskMetrics.frostDaysCount}
+                    loading={forecastLoading}
+                    embedded={true}
+                  />
+
+                  <RegionalProfileSection
+                    lang={lang}
+                    selectedGov={selectedGov}
+                    onSelectGov={setSelectedGovId}
+                    forecast={forecast}
+                    onTriggerElsoSizing={handleTriggerElsoFromRegion}
+                    embedded={true}
+                  />
+                </div>
+              )}
+
+              {/* TAB 4: SOLAR ELSO (الطاقة الشمسية ELSO) */}
+              {activeMainTab === 'solar' && (
+                <div className="space-y-5">
+                  <ElsoSizingEngine
+                    lang={lang}
+                    selectedGov={selectedGov}
+                    onSelectGov={setSelectedGovId}
+                    onSendSpecsToChat={(summarySubject) =>
+                      openGuidedChat('agronomy', summarySubject, 'support_admin')
+                    }
+                    externalAppPreset={elsoPreset}
+                    simplifiedMode={activeRole === 'farmer'}
+                    embedded={true}
+                  />
+
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+                    <div className="xl:col-span-7">
+                      <SolarCompassCard lang={lang} selectedGov={selectedGov} />
+                    </div>
+
+                    <div className="xl:col-span-5 deep-forest-surface text-white rounded-2xl p-5 flex flex-col justify-between gap-4">
+                      <div className="space-y-2">
+                        <div className="text-xs font-bold text-emerald-300">
+                          {lang === 'ar'
+                            ? `التواصل السريع ومشاركة المواصفات — ${selectedGov.nameAr}`
+                            : `Quick Consultation & Solar Spec Share — ${selectedGov.nameEn}`}
+                        </div>
+                        <h3 className="text-base font-extrabold text-white">
+                          {lang === 'ar'
+                            ? 'استشر المهندس أو شارك توصية محافظتك'
+                            : 'Consult an Agronomist or Share Governorate Summary'}
+                        </h3>
+                        <p className="text-xs text-white/80 leading-relaxed">
+                          {lang === 'ar'
+                            ? 'أرسل مواصفات ELSO للمهندس الزراعي أو شارك ملخص الصقيع والري مع رابط المحافظة.'
+                            : 'Send ELSO specifications to an agronomist or share a direct governorate link.'}
+                        </p>
+                      </div>
+
+                      <div className="space-y-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openGuidedChat(
+                              'agronomy',
+                              lang === 'ar'
+                                ? `استشارة طاقة شمسية ELSO (${selectedGov.nameAr})`
+                                : `ELSO Solar Consultation (${selectedGov.nameEn})`
+                            )
+                          }
+                          className="w-full py-2.5 px-4 rounded-xl gloss-emerald text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm hover:opacity-95"
+                        >
+                          <MessageSquare className="w-4 h-4 shrink-0" />
+                          <span>
+                            {lang === 'ar'
+                              ? 'إرسال طلب استشارة للمهندس'
+                              : 'Send Consultation Request'}
+                          </span>
+                        </button>
+
+                        <div className="pt-2 border-t border-white/15 flex flex-wrap items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-200">
+                            <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>{lang === 'ar' ? 'مشاركة ملخص التوصية' : 'Share Summary'}</span>
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <a
+                              href={whatsappShareUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={lang === 'ar' ? 'مشاركة عبر واتساب' : 'Share via WhatsApp'}
+                              className="w-9 h-9 rounded-lg bg-[#25D366] hover:bg-[#1ebe5d] text-white flex items-center justify-center transition-colors shadow-sm"
+                            >
+                              <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91S17.5 2 12.04 2m5.52 14.12c-.23.65-1.35 1.24-1.88 1.31-.49.07-1.12.1-1.8-.11-.42-.13-.95-.31-1.63-.6-2.86-1.24-4.73-4.13-4.87-4.32-.14-.19-1.16-1.54-1.16-2.94 0-1.4.73-2.09.99-2.38.26-.29.57-.36.76-.36.19 0 .38 0 .54.01.18.01.41-.07.64.49.23.57.79 1.94.86 2.08.07.14.12.31.02.5-.09.19-.14.31-.28.48-.14.17-.3.37-.42.5-.14.14-.29.29-.12.58.16.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.45.12.62-.07.17-.19.72-.84.91-1.13.19-.29.38-.24.64-.14.26.1 1.66.78 1.94.92.29.14.48.21.55.33.07.12.07.69-.16 1.34Z" />
+                              </svg>
+                            </a>
+                            <a
+                              href={telegramShareUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={lang === 'ar' ? 'مشاركة عبر تلغرام' : 'Share via Telegram'}
+                              className="w-9 h-9 rounded-lg bg-[#229ED9] hover:bg-[#1b88bc] text-white flex items-center justify-center transition-colors shadow-sm"
+                            >
+                              <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyShareSummary()}
+                              aria-label={lang === 'ar' ? 'نسخ الرابط' : 'Copy Link'}
+                              className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                                shareCopied
+                                  ? 'bg-emerald-400 border-emerald-300 text-[#052E1C]'
+                                  : 'bg-white/15 hover:bg-white/25 border-white/25 text-white'
+                              }`}
+                            >
+                              {shareCopied ? (
+                                <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </section>
+              )}
 
-            <ClimateForecastHeader
-              lang={lang}
-              userRole="farmer"
-              selectedGov={selectedGov}
-              onSelectGov={setSelectedGovId}
-              forecast={forecast}
-              forecastSource={forecastSource}
-              recommendation={recommendation}
-              loading={forecastLoading}
-              onOpenAdvisorySection={() => scrollToSection('ecosystem-section')}
-              onOpenFarmerPortal={() => scrollToSection('ecosystem-section')}
-              onRequestEngineerConsult={() =>
-                openGuidedChat(
-                  'agronomy',
-                  lang === 'ar'
-                    ? `استشارة زراعية للمهندس (${selectedGov.nameAr})`
-                    : `Engineer Consultation (${selectedGov.nameEn})`
-                )
-              }
-              whatsappShareUrl={whatsappShareUrl}
-              telegramShareUrl={telegramShareUrl}
-              onCopyShareSummary={() => void handleCopyShareSummary()}
-              shareCopied={shareCopied}
-              instagramProjectUrl={SOCIAL_LINKS.instagram}
-              soundEnabled={soundEnabled}
-              onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
-              summaryRefreshTrigger={summaryRefreshTrigger}
-            />
+              {/* TAB 5: PHARMACY & MARKET (الصيدلية والسوق) */}
+              {activeMainTab === 'market' && (
+                <div className="space-y-5">
+                  {activeRole === 'engineer' && user && (
+                    <EngineerRequestsSection
+                      lang={lang}
+                      selectedGov={selectedGov}
+                      onSelectGov={setSelectedGovId}
+                      chatThreads={chatThreads}
+                      localConsultations={localConsultations}
+                      onToggleLocalConsultationStatus={handleToggleLocalConsultationStatus}
+                      onOpenChatThread={(threadId) =>
+                        openGuidedChat('agronomy', '', 'support_admin', threadId)
+                      }
+                      engineerDisplayName={user.displayName || user.email || 'Engineer'}
+                      embedded={true}
+                    />
+                  )}
 
-            <ElsoSizingEngine
-              lang={lang}
-              selectedGov={selectedGov}
-              onSelectGov={setSelectedGovId}
-              onSendSpecsToChat={(summarySubject) =>
-                openGuidedChat('agronomy', summarySubject, 'support_admin')
-              }
-              externalAppPreset={elsoPreset}
-              simplifiedMode={true}
-            />
+                  <EcosystemSection
+                    lang={lang}
+                    user={user}
+                    isSuperAdmin={isSuperAdmin}
+                    approvedRole={approvedRole}
+                    selectedGov={selectedGov}
+                    todayClimate={todayClimate}
+                    recommendation={recommendation}
+                    myRegistrations={myRegistrations}
+                    advisories={advisories}
+                    initialPortalGovId={portalGovId}
+                    onRequireSignIn={handleSignIn}
+                    onOpenChatTopic={(topic, subject, targetUid) =>
+                      openGuidedChat(topic, subject, targetUid || 'support_admin')
+                    }
+                    embedded={true}
+                  />
 
-            <SyriaCropMap
-              lang={lang}
-              selectedGov={selectedGov}
-              onSelectGov={setSelectedGovId}
-              markers={mapMarkers}
-              onStartChatWithMarker={(marker) =>
-                openGuidedChat(
-                  marker.entityType === 'pharmacy' ? 'agronomy' : 'market',
-                  `${marker.displayName} · ${marker.crop}`,
-                  marker.ownerUid
-                )
-              }
-              onOpenFarmerPortal={(govId) => {
-                setPortalGovId(govId);
-                scrollToSection('ecosystem-section');
-              }}
-            />
-
-            <EcosystemSection
-              lang={lang}
-              user={user}
-              isSuperAdmin={isSuperAdmin}
-              approvedRole={approvedRole}
-              selectedGov={selectedGov}
-              todayClimate={todayClimate}
-              recommendation={recommendation}
-              myRegistrations={myRegistrations}
-              advisories={advisories}
-              initialPortalGovId={portalGovId}
-              onRequireSignIn={handleSignIn}
-              onOpenChatTopic={(topic, subject, targetUid) =>
-                openGuidedChat(topic, subject, targetUid || 'support_admin')
-              }
-            />
-
-            <DirectMarketSection
-              lang={lang}
-              user={user}
-              isSuperAdmin={isSuperAdmin}
-              approvedRole={approvedRole}
-              listings={marketListings}
-              onRequireSignIn={handleSignIn}
-              onStartMarketChat={(listing) =>
-                openGuidedChat(
-                  'market',
-                  `${listing.sellerName} · ${listing.crop} (${listing.quantityTons}T)`,
-                  listing.ownerUid
-                )
-              }
-            />
-          </>
-        )}
-
-        {/* ROLE 2: ENGINEER (Firebase Auth required — Incoming Requests by Governorate + Regional Summary + ELSO ONLY) */}
-        {activeRole === 'engineer' && user && (
-          <>
-            <div className="bg-white border-b border-[#052E1C]/10">
-              <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
-                  <UserCheck className="w-4 h-4" />
-                  <span>
-                    {lang === 'ar'
-                      ? `وضع المهندس (engineer) — ${user.displayName || user.email} · عرض طلبات المزارعين وملخص الإقليم وحاسبة ELSO فقط`
-                      : `Engineer Mode — ${user.displayName || user.email} · Requests, Regional Summary & ELSO Only`}
-                  </span>
+                  <DirectMarketSection
+                    lang={lang}
+                    user={user}
+                    isSuperAdmin={isSuperAdmin}
+                    approvedRole={approvedRole}
+                    listings={marketListings}
+                    onRequireSignIn={handleSignIn}
+                    onStartMarketChat={(listing) =>
+                      openGuidedChat(
+                        'market',
+                        `${listing.sellerName} · ${listing.crop} (${listing.quantityTons}T)`,
+                        listing.ownerUid
+                      )
+                    }
+                    embedded={true}
+                  />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOutToFarmer()}
-                  className="px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>
-                    {lang === 'ar' ? 'تسجيل الخروج والعودة لدور المزارع' : 'Sign Out to Farmer'}
-                  </span>
-                </button>
-              </div>
-            </div>
+              )}
 
-            <EngineerRequestsSection
-              lang={lang}
-              selectedGov={selectedGov}
-              onSelectGov={setSelectedGovId}
-              chatThreads={chatThreads}
-              localConsultations={localConsultations}
-              onToggleLocalConsultationStatus={handleToggleLocalConsultationStatus}
-              onOpenChatThread={(threadId) =>
-                openGuidedChat('agronomy', '', 'support_admin', threadId)
-              }
-              engineerDisplayName={user.displayName || user.email || 'Engineer'}
-            />
+              {/* TAB 6: DATA & ADMIN (البيانات والإدارة) */}
+              {activeMainTab === 'data_admin' && (
+                <div className="space-y-5">
+                  {activeRole === 'admin' && isSuperAdmin && (
+                    <SuperAdminConsole
+                      lang={lang}
+                      registrations={allRegistrations}
+                      marketListings={allMarketListings}
+                      chatThreads={chatThreads}
+                      dataHubConfig={dataHubConfig}
+                      onOpenChatDrawer={() => setChatOpen(true)}
+                      embedded={true}
+                    />
+                  )}
 
-            <RegionalProfileSection
-              lang={lang}
-              selectedGov={selectedGov}
-              onSelectGov={setSelectedGovId}
-              forecast={forecast}
-              onTriggerElsoSizing={handleTriggerElsoFromRegion}
-            />
+                  {activeRole === 'engineer' && user && (
+                    <EngineerRequestsSection
+                      lang={lang}
+                      selectedGov={selectedGov}
+                      onSelectGov={setSelectedGovId}
+                      chatThreads={chatThreads}
+                      localConsultations={localConsultations}
+                      onToggleLocalConsultationStatus={handleToggleLocalConsultationStatus}
+                      onOpenChatThread={(threadId) =>
+                        openGuidedChat('agronomy', '', 'support_admin', threadId)
+                      }
+                      engineerDisplayName={user.displayName || user.email || 'Engineer'}
+                      embedded={true}
+                    />
+                  )}
 
-            <ElsoSizingEngine
-              lang={lang}
-              selectedGov={selectedGov}
-              onSelectGov={setSelectedGovId}
-              onSendSpecsToChat={(summarySubject) =>
-                openGuidedChat('agronomy', summarySubject, 'support_admin')
-              }
-              externalAppPreset={elsoPreset}
-              simplifiedMode={false}
-            />
-          </>
-        )}
+                  {activeRole === 'farmer' && (
+                    <div className="bg-white border border-[#052E1C]/12 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700">
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                          <span>
+                            {lang === 'ar'
+                              ? 'بوابة المهندس والإدارة العليا'
+                              : 'Engineer & Super Admin Gateway'}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-extrabold text-[#052E1C]">
+                          {lang === 'ar'
+                            ? 'الأرشيف التاريخي ومصفوفة المحافظات متاحة للعرض والتصدير'
+                            : 'Historical Archive & 14-Governorate Matrix Open for Viewing'}
+                        </h3>
+                        <p className="text-xs text-[#052E1C]/70">
+                          {lang === 'ar'
+                            ? 'لإدارة طلبات المزارعين، اعتماد المواقع، أو مزامنة Supabase، يرجى تسجيل الدخول بحساب المهندس أو المشرفة.'
+                            : 'Sign in with an Engineer or Super Admin account to manage requests, approvals, or Supabase sync.'}
+                        </p>
+                      </div>
+                      {!user && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSignIn()}
+                          className="h-10 px-4 rounded-xl gloss-emerald text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm whitespace-nowrap"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>
+                            {lang === 'ar' ? 'دخول المهندس / الإدارة' : 'Engineer / Admin Sign In'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
 
-        {/* ROLE 3: ADMIN (Restricted exclusively to verified Super Admin email a.r.r.orroro@gmail.com) */}
-        {activeRole === 'admin' && isSuperAdmin && (
-          <>
-            <div className="deep-forest-surface text-white border-b border-emerald-500/30">
-              <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-emerald-200">
-                  <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
-                  <span>
-                    {lang === 'ar'
-                      ? `وضع المشرفة العليا (admin) — ${user?.email} · الجداول الخام، جلب البيانات، Looker Studio / Tableau / Google Sheets، وإدارة الصلاحيات`
-                      : `Super Admin Mode — ${user?.email} · Raw Tables, Fetch Data, Looker Studio / Tableau / Google Sheets & Permissions`}
-                  </span>
+                  <DataHubSection
+                    lang={lang}
+                    config={dataHubConfig}
+                    markers={mapMarkers}
+                    selectedGovId={selectedGovId}
+                    onSelectGov={setSelectedGovId}
+                    summaryRefreshTrigger={summaryRefreshTrigger}
+                    onSupabaseSynced={() => setSummaryRefreshTrigger((n) => n + 1)}
+                    embedded={true}
+                    isAdmin={activeRole === 'admin' && isSuperAdmin}
+                  />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOutToFarmer()}
-                  className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>
-                    {lang === 'ar' ? 'تسجيل الخروج (العودة لدور farmer)' : 'Sign Out (Return to Farmer)'}
-                  </span>
-                </button>
-              </div>
+              )}
             </div>
-
-            <SuperAdminConsole
-              lang={lang}
-              registrations={allRegistrations}
-              marketListings={allMarketListings}
-              chatThreads={chatThreads}
-              dataHubConfig={dataHubConfig}
-              onOpenChatDrawer={() => setChatOpen(true)}
-            />
-
-            <DataHubSection
-              lang={lang}
-              config={dataHubConfig}
-              markers={mapMarkers}
-              selectedGovId={selectedGovId}
-              onSelectGov={setSelectedGovId}
-              summaryRefreshTrigger={summaryRefreshTrigger}
-              onSupabaseSynced={() => setSummaryRefreshTrigger((n) => n + 1)}
-            />
-
-            <ClimateForecastHeader
-              lang={lang}
-              userRole="admin"
-              selectedGov={selectedGov}
-              onSelectGov={setSelectedGovId}
-              forecast={forecast}
-              forecastSource={forecastSource}
-              recommendation={recommendation}
-              loading={forecastLoading}
-              onOpenAdvisorySection={() => scrollToSection('super-admin-section')}
-              onOpenFarmerPortal={() => scrollToSection('super-admin-section')}
-              onRequestEngineerConsult={() =>
-                openGuidedChat(
-                  'support',
-                  lang === 'ar' ? 'مراجعة الإدارة' : 'Admin Review'
-                )
-              }
-              whatsappShareUrl={whatsappShareUrl}
-              telegramShareUrl={telegramShareUrl}
-              onCopyShareSummary={() => void handleCopyShareSummary()}
-              shareCopied={shareCopied}
-              instagramProjectUrl={SOCIAL_LINKS.instagram}
-              soundEnabled={soundEnabled}
-              onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
-              summaryRefreshTrigger={summaryRefreshTrigger}
-            />
-
-            <RegionalProfileSection
-              lang={lang}
-              selectedGov={selectedGov}
-              onSelectGov={setSelectedGovId}
-              forecast={forecast}
-              onTriggerElsoSizing={handleTriggerElsoFromRegion}
-            />
-
-            <ElsoSizingEngine
-              lang={lang}
-              selectedGov={selectedGov}
-              onSelectGov={setSelectedGovId}
-              onSendSpecsToChat={(summarySubject) =>
-                openGuidedChat('agronomy', summarySubject, 'support_admin')
-              }
-              externalAppPreset={elsoPreset}
-              simplifiedMode={false}
-            />
-          </>
-        )}
+          </div>
+        </div>
       </main>
 
       {/* Elegant Footer with Social Links & WhatsApp / Telegram Alert Share */}
@@ -1109,7 +1420,7 @@ function MainPlatform() {
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-4">
-              {/* Share Bar: Single Title + Single Share Icon + WhatsApp, Telegram, Copy Link icons only */}
+              {/* Share Bar: Single Title + Single Share Icon + WhatsApp, Telegram */}
               <div className="flex items-center gap-2.5">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#052E1C]/80">
                   <Share2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
@@ -1141,40 +1452,6 @@ function MainPlatform() {
                 >
                   <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
                 </a>
-
-                <button
-                  type="button"
-                  onClick={() => void handleCopyShareSummary()}
-                  aria-label={
-                    shareCopied
-                      ? lang === 'ar'
-                        ? 'تم نسخ الرابط والملخص'
-                        : 'Link & Summary Copied'
-                      : lang === 'ar'
-                        ? 'نسخ رابط المحافظة وملخص التوصية'
-                        : 'Copy Link & Summary'
-                  }
-                  title={
-                    shareCopied
-                      ? lang === 'ar'
-                        ? 'تم النسخ'
-                        : 'Copied'
-                      : lang === 'ar'
-                        ? 'نسخ الرابط'
-                        : 'Copy Link'
-                  }
-                  className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-                    shareCopied
-                      ? 'bg-emerald-600 border-emerald-600 text-white'
-                      : 'border-[#052E1C]/15 bg-[#FBF9F5] hover:border-emerald-600 hover:text-emerald-700 text-[#052E1C]/85'
-                  }`}
-                >
-                  {shareCopied ? (
-                    <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  )}
-                </button>
               </div>
 
               <span className="hidden sm:inline-block h-5 w-px bg-[#052E1C]/15" aria-hidden="true" />
@@ -1235,74 +1512,38 @@ function MainPlatform() {
 
           <div className="pt-4 border-t border-[#052E1C]/10 flex flex-wrap items-center justify-between gap-4 text-xs text-[#052E1C]/65">
             <div className="flex items-center gap-5 flex-wrap">
-              {activeRole === 'farmer' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('map-section')}
-                    className="hover:text-[#052E1C] cursor-pointer"
-                  >
-                    {lang === 'ar' ? 'خريطة المحاصيل' : 'Crop Map'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('ecosystem-section')}
-                    className="hover:text-[#052E1C] cursor-pointer"
-                  >
-                    {lang === 'ar' ? 'بوابة المزارعين' : 'Farmers Portal'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('elso-section')}
-                    className="hover:text-[#052E1C] cursor-pointer"
-                  >
-                    {lang === 'ar' ? 'حاسبة ELSO المبسطة' : 'Simple ELSO'}
-                  </button>
-                </>
-              )}
-              {activeRole === 'engineer' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('engineer-requests-section')}
-                    className="hover:text-[#052E1C] cursor-pointer"
-                  >
-                    {lang === 'ar' ? 'طلبات المزارعين' : 'Farmer Requests'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('regional-profile-section')}
-                    className="hover:text-[#052E1C] cursor-pointer"
-                  >
-                    {lang === 'ar' ? 'ملخص الإقليم' : 'Regional Profile'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('elso-section')}
-                    className="hover:text-[#052E1C] cursor-pointer"
-                  >
-                    {lang === 'ar' ? 'حاسبة ELSO' : 'ELSO Calculator'}
-                  </button>
-                </>
-              )}
-              {activeRole === 'admin' && isSuperAdmin && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('super-admin-section')}
-                    className="hover:text-[#052E1C] cursor-pointer"
-                  >
-                    {lang === 'ar' ? 'إدارة الصلاحيات' : 'Permissions'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => scrollToSection('datahub-section')}
-                    className="hover:text-[#052E1C] cursor-pointer"
-                  >
-                    {lang === 'ar' ? 'الجداول والربط' : 'Data Hub'}
-                  </button>
-                </>
-              )}
+              <button
+                type="button"
+                onClick={() => scrollToSection('map-section')}
+                className="hover:text-[#052E1C] cursor-pointer"
+              >
+                {lang === 'ar' ? 'خريطة المحاصيل' : 'Crop Map'}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToTab('market', 'ecosystem-section')}
+                className="hover:text-[#052E1C] cursor-pointer"
+              >
+                {lang === 'ar' ? 'بوابة المزارعين' : 'Farmers Portal'}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToTab('solar', 'elso-section')}
+                className="hover:text-[#052E1C] cursor-pointer"
+              >
+                {lang === 'ar'
+                  ? activeRole === 'farmer'
+                    ? 'حاسبة ELSO المبسطة'
+                    : 'حاسبة ELSO'
+                  : 'ELSO Calculator'}
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToTab('data_admin', 'datahub-section')}
+                className="hover:text-[#052E1C] cursor-pointer"
+              >
+                {lang === 'ar' ? 'البيانات والإدارة' : 'Data & Admin'}
+              </button>
             </div>
             <div className="flex flex-wrap items-center gap-4">
               <a

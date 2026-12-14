@@ -59,6 +59,7 @@ interface EcosystemSectionProps {
   initialPortalGovId?: string;
   onRequireSignIn: () => void;
   onOpenChatTopic: (topic: 'agronomy' | 'support', subject: string, targetUid?: string) => void;
+  embedded?: boolean;
 }
 
 export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
@@ -74,6 +75,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   initialPortalGovId,
   onRequireSignIn,
   onOpenChatTopic,
+  embedded = false,
 }) => {
   const isAr = lang === 'ar';
   const [activeTab, setActiveTab] = useState<'farmer' | 'pharmacy'>('farmer');
@@ -234,8 +236,21 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   const pinPos = latLngToSvg(lat, lng);
 
   return (
-    <section id="ecosystem-section" className="py-10 lg:py-14 bg-[#F3EFE6]/55 border-y border-[#052E1C]/10">
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
+    <section
+      id="ecosystem-section"
+      className={
+        embedded
+          ? 'bg-[#F3EFE6]/55 border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6 shadow-xs'
+          : 'py-10 lg:py-14 bg-[#F3EFE6]/55 border-y border-[#052E1C]/10'
+      }
+    >
+      <div
+        className={
+          embedded
+            ? 'space-y-5'
+            : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8'
+        }
+      >
         {/* Header & Role Segmented Switch */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
           <div>

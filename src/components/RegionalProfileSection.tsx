@@ -192,6 +192,7 @@ interface RegionalProfileSectionProps {
   onSelectGov: (govId: string) => void;
   forecast: DailyClimatePoint[];
   onTriggerElsoSizing: (govId: string, application: ElsoApplicationType) => void;
+  embedded?: boolean;
 }
 
 export const RegionalProfileSection: React.FC<RegionalProfileSectionProps> = ({
@@ -200,6 +201,7 @@ export const RegionalProfileSection: React.FC<RegionalProfileSectionProps> = ({
   onSelectGov,
   forecast,
   onTriggerElsoSizing,
+  embedded = false,
 }) => {
   const isAr = lang === 'ar';
   const activeRegion = useMemo(
@@ -622,9 +624,19 @@ export const RegionalProfileSection: React.FC<RegionalProfileSectionProps> = ({
   return (
     <section
       id="regional-profile-section"
-      className="py-10 lg:py-14 bg-white border-t border-[#052E1C]/10"
+      className={
+        embedded
+          ? 'bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6 shadow-xs'
+          : 'py-10 lg:py-14 bg-white border-t border-[#052E1C]/10'
+      }
     >
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8">
+      <div
+        className={
+          embedded
+            ? 'space-y-5'
+            : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8'
+        }
+      >
         {/* Unified Section Header */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6">
           <div>

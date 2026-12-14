@@ -17,7 +17,7 @@ import {
   Lock,
   UserCheck,
 } from 'lucide-react';
-import { Language, NotificationRecord, PlatformRole } from '../types';
+import { Language, MainTabId, NotificationRecord, PlatformRole } from '../types';
 import { getGovernorateById } from '../data/syriaData';
 import { ARCHIVE_GOVERNORATES } from '../services/climateService';
 import { playClockTick, playHourlyChime } from '../utils/audioAlert';
@@ -35,7 +35,8 @@ interface TopHeaderProps {
   onDismissRoleNotice: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
-  onNavigateSection: (sectionId: string) => void;
+  activeTab: MainTabId;
+  onSelectTab: (tab: MainTabId) => void;
   notifications: NotificationRecord[];
   unreadCount: number;
   soundEnabled: boolean;
@@ -58,7 +59,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onDismissRoleNotice,
   onSignIn,
   onSignOut,
-  onNavigateSection,
+  activeTab,
+  onSelectTab,
   notifications,
   unreadCount,
   soundEnabled,
@@ -150,32 +152,19 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     };
   }, [isAr]);
 
-  const navItems = useMemo(() => {
-    if (activeRole === 'engineer') {
-      return [
-        { id: 'engineer-requests-section', labelAr: 'طلبات المزارعين', labelEn: 'Farmer Requests' },
-        { id: 'regional-profile-section', labelAr: 'ملخص الإقليم', labelEn: 'Regional Profile' },
-        { id: 'elso-section', labelAr: 'حاسبة ELSO', labelEn: 'ELSO Calculator' },
-      ];
-    }
-    if (activeRole === 'admin') {
-      return [
-        { id: 'super-admin-section', labelAr: 'إدارة الصلاحيات', labelEn: 'Permissions' },
-        { id: 'datahub-section', labelAr: 'الجداول والروابط', labelEn: 'Raw Data & BI' },
-        { id: 'top', labelAr: 'التوقعات المناخية', labelEn: 'Forecast' },
-        { id: 'regional-profile-section', labelAr: 'ملخص الإقليم', labelEn: 'Regional Profile' },
-        { id: 'elso-section', labelAr: 'حاسبة ELSO', labelEn: 'ELSO Calculator' },
-      ];
-    }
-    return [
-      { id: 'top', labelAr: 'القرار اليومي والصقيع', labelEn: 'Daily Decision' },
-      { id: 'solar-compass-card', labelAr: 'بوصلة 180°', labelEn: '180° Compass' },
-      { id: 'elso-section', labelAr: 'ELSO المبسطة', labelEn: 'Simple ELSO' },
-      { id: 'map-section', labelAr: 'خريطة سوريا', labelEn: 'Syria Map' },
-      { id: 'ecosystem-section', labelAr: 'البوابات الزراعية', labelEn: 'Ecosystem' },
-      { id: 'market-section', labelAr: 'سوق الربط', labelEn: 'Direct Market' },
-    ];
-  }, [activeRole]);
+  const navItems = useMemo<
+    { id: MainTabId; labelAr: string; labelEn: string }[]
+  >(
+    () => [
+      { id: 'overview', labelAr: 'الرئيسية والتوصيات', labelEn: 'Home & Advice' },
+      { id: 'climate', labelAr: 'التحليل المناخي والأمطار', labelEn: 'Climate & Rain' },
+      { id: 'agronomy', labelAr: 'الزراعة والتسميد', labelEn: 'Agronomy & Fertilizer' },
+      { id: 'solar', labelAr: 'الطاقة الشمسية ELSO', labelEn: 'Solar ELSO' },
+      { id: 'market', labelAr: 'الصيدلية والسوق', labelEn: 'Pharmacy & Market' },
+      { id: 'data_admin', labelAr: 'البيانات والإدارة', labelEn: 'Data & Admin' },
+    ],
+    []
+  );
 
   const severityLabel = (sev: NotificationRecord['severity']) => {
     if (sev === 'alert') return isAr ? 'تحذير مناخي' : 'Alert';
@@ -319,24 +308,34 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
-          onClick={() => onNavigateSection('top')}
+          onClick={() => {
+            onSelectTab('overview');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
           className="text-start font-extrabold text-base sm:text-lg tracking-tight text-[#052E1C] whitespace-nowrap shrink-0 cursor-pointer hover:text-emerald-700 transition-colors"
         >
           {isAr ? 'الزراعة الذكية · سوريا' : 'Syria Smart AgriClimate'}
         </button>
 
-        {/* Zone 2: Role-Scoped Navigation Links */}
-        <nav className="hidden lg:flex items-center gap-5 text-sm font-medium text-[#052E1C]/80">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onNavigateSection(item.id)}
-              className="hover:text-emerald-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer py-1 border-b-2 border-transparent hover:border-emerald-600"
-            >
-              {isAr ? item.labelAr : item.labelEn}
-            </button>
-          ))}
+        {/* Zone 2: Compact Navigation Links Synced to Main 6 Tabs */}
+        <nav className="hidden xl:flex items-center gap-4 text-xs font-semibold text-[#052E1C]/80">
+          {navItems.map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer py-1 border-b-2 ${
+                  isActive
+                    ? 'text-emerald-800 font-bold border-emerald-600'
+                    : 'border-transparent hover:text-emerald-700 hover:border-emerald-600/50'
+                }`}
+              >
+                {isAr ? item.labelAr : item.labelEn}
+              </button>
+            );
+          })}
         </nav>
 
         {/* Zone 3: Real-time Tools & Primary Action */}
@@ -583,20 +582,27 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
       {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-[#052E1C]/10 bg-[#FBF9F5] px-4 py-3 flex flex-col gap-2">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                onNavigateSection(item.id);
-                setMobileMenuOpen(false);
-              }}
-              className="text-start py-2 px-3 rounded-lg text-sm font-semibold text-[#052E1C] hover:bg-emerald-50 cursor-pointer"
-            >
-              {isAr ? item.labelAr : item.labelEn}
-            </button>
-          ))}
+        <div className="xl:hidden border-t border-[#052E1C]/10 bg-[#FBF9F5] px-4 py-3 flex flex-col gap-1.5">
+          {navItems.map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onSelectTab(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`text-start py-2 px-3 rounded-lg text-sm font-semibold cursor-pointer ${
+                  isActive
+                    ? 'bg-emerald-50 text-emerald-800 font-bold border border-emerald-600/25'
+                    : 'text-[#052E1C] hover:bg-emerald-50'
+                }`}
+              >
+                {isAr ? item.labelAr : item.labelEn}
+              </button>
+            );
+          })}
         </div>
       )}
     </header>

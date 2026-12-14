@@ -267,6 +267,7 @@ interface SmartFertilizationCardProps {
   activeDay?: DailyClimatePoint;
   loading: boolean;
   onOpenAdvisorySection: () => void;
+  embedded?: boolean;
 }
 
 export const SmartFertilizationCard: React.FC<SmartFertilizationCardProps> = ({
@@ -276,6 +277,7 @@ export const SmartFertilizationCard: React.FC<SmartFertilizationCardProps> = ({
   activeDay,
   loading,
   onOpenAdvisorySection,
+  embedded = false,
 }) => {
   const isAr = lang === 'ar';
   const [selectedCropId, setSelectedCropId] = useState<CropKey>('wheat_barley');
@@ -366,7 +368,7 @@ export const SmartFertilizationCard: React.FC<SmartFertilizationCardProps> = ({
         : 'bg-emerald-50 border-emerald-300 text-emerald-950';
 
   return (
-    <div className="mt-5 bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6">
+    <div className={`${embedded ? '' : 'mt-5 '}bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6`}>
       {/* Header + Crop Selector */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
         <div className="flex items-start gap-2.5">

@@ -215,6 +215,7 @@ interface SeasonalYieldCardProps {
   avg7DayDeficit: number;
   frostDaysCount: number;
   loading: boolean;
+  embedded?: boolean;
 }
 
 export const SeasonalYieldCard: React.FC<SeasonalYieldCardProps> = ({
@@ -226,6 +227,7 @@ export const SeasonalYieldCard: React.FC<SeasonalYieldCardProps> = ({
   avg7DayDeficit,
   frostDaysCount,
   loading,
+  embedded = false,
 }) => {
   const isAr = lang === 'ar';
   const [inputs, setInputs] = useState<PersistedYieldInputs>(loadSavedInputs);
@@ -371,7 +373,7 @@ export const SeasonalYieldCard: React.FC<SeasonalYieldCardProps> = ({
   };
 
   return (
-    <div className="mt-5 bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6">
+    <div className={`${embedded ? '' : 'mt-5 '}bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6`}>
       {/* Unified Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
         <div className="flex items-start gap-2.5">
