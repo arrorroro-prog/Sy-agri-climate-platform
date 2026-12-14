@@ -569,45 +569,57 @@ function MainPlatform() {
   const shareToastTimerRef = useRef<number | null>(null);
 
   const frostGuidance = useMemo(() => getFrostPreventiveGuidance(forecast), [forecast]);
-  const { shareLinks, shareFullText } = useMemo<{
+  const { shareLinks, linkedinCopyText, instagramCopyText } = useMemo<{
     shareLinks: ShareLinksBundle;
-    shareFullText: string;
+    linkedinCopyText: string;
+    instagramCopyText: string;
   }>(() => {
-    const govName = lang === 'ar' ? selectedGov.nameAr : selectedGov.nameEn;
     const platformShareUrl = `https://sy-agri-climate-platform.pages.dev/?gov=${encodeURIComponent(selectedGov.id)}`;
 
-    const line1 =
-      lang === 'ar'
-        ? `توصية ${govName} وتحذير الصقيع — ${frostGuidance.titleAr}`
-        : `${govName} Recommendation & Frost Alert — ${frostGuidance.titleEn}`;
-    const line2 =
-      lang === 'ar'
-        ? `${frostGuidance.adviceAr} (${recommendation.solarWindowAr})`
-        : `${frostGuidance.adviceEn} (${recommendation.solarWindowEn})`;
+    const operationalSummaryAr = `${frostGuidance.titleAr}: ${frostGuidance.adviceAr} · ${recommendation.irrigationActionAr} · ${recommendation.solarWindowAr}`;
+    const operationalSummaryEn = `${frostGuidance.titleEn}: ${frostGuidance.adviceEn} · ${recommendation.irrigationActionEn} · ${recommendation.solarWindowEn}`;
 
-    const summaryBody = `${line1}\n${line2}`;
-    const fullTextWithUrl = `${summaryBody}\n${platformShareUrl}`;
+    const xCompactSummaryAr = `${frostGuidance.titleAr} — ${recommendation.solarWindowAr}`;
+    const xCompactSummaryEn = `${frostGuidance.titleEn} — ${recommendation.solarWindowEn}`;
+
+    const whatsappTelegramText =
+      lang === 'ar'
+        ? `🌿 النشرة الزراعية والمناخية الحية لمحافظة ${selectedGov.nameAr} من منظومة ELSO:\n${operationalSummaryAr}\n🔗 تابع التوقعات الحية لمحافظتك مجاناً: ${platformShareUrl}\n#المنصات_الزراعية #الزراعة_الذكية #سوريا`
+        : `🌿 Live Agri-Climate Bulletin for ${selectedGov.nameEn} from ELSO:\n${operationalSummaryEn}\n🔗 Track free live forecasts for your governorate: ${platformShareUrl}\n#AgriTech #SmartFarming #Syria`;
+
+    const facebookQuoteText =
+      lang === 'ar'
+        ? `🌱 قرارات زراعية أدق وحماية لمحاصيلك في محافظة ${selectedGov.nameAr}!\n${operationalSummaryAr}\nاكتشف منظومة الزراعة الذكية والتنبؤ المناخي (ELSO) لـ 14 محافظة سورية مجاناً:\n${platformShareUrl}\n#المنصات_الزراعية #الزراعة_الذكية #مزارعي_سوريا #التنبؤ_المناخي #الطاقة_الشمسية`
+        : `🌱 Smarter farming decisions & crop protection in ${selectedGov.nameEn}!\n${operationalSummaryEn}\nExplore the Smart Agriculture & Climate Forecasting Platform (ELSO) across 14 Syrian governorates for free:\n${platformShareUrl}\n#AgriTech #SmartFarming #SyrianFarmers #ClimateForecast #SolarEnergy`;
+
+    const linkedInText =
+      lang === 'ar'
+        ? `📊 قراءة تحليلية ومناخية حية لمحافظة ${selectedGov.nameAr} عبر منظومة ELSO:\n${operationalSummaryAr}\nنموذج يجمع بين النمذجة الفيزيائية للفقد الحراري (ELSO)، علم البيانات، وبيانات الأرصاد الجوية الحية لدعم القطاع الزراعي والطاقي في سوريا.\n🔗 استكشف المنصة: ${platformShareUrl}\n#المنصات_الزراعية #علم_البيانات #الزراعة_الذكية #الطاقة_المتجددة #AgriTech #DataScience #ELSO`
+        : `📊 Live Climate & Agronomic Analysis for ${selectedGov.nameEn} via ELSO:\n${operationalSummaryEn}\nCombining physical thermal-loss modeling (ELSO), data science, and live weather data to empower agriculture and clean energy in Syria.\n🔗 Explore the platform: ${platformShareUrl}\n#AgriTech #DataScience #SmartFarming #RenewableEnergy #ELSO`;
+
+    const instagramText =
+      lang === 'ar'
+        ? `🌿 حالة الطقس والتوصية الزراعية اليوم في ${selectedGov.nameAr} من منظومة ELSO ☀️💧\n${operationalSummaryAr}\nرابط المنصة في البايو أو عبر: ${platformShareUrl}\n#المنصات_الزراعية #الزراعة_الذكية #زراعة #سوريا #اللاذقية #دمشق #حمص #حلب #طاقة_شمسية`
+        : `🌿 Today's Weather & Agri Advisory in ${selectedGov.nameEn} from ELSO ☀️💧\n${operationalSummaryEn}\nPlatform link in bio or at: ${platformShareUrl}\n#AgriTech #SmartFarming #Agriculture #Syria #SolarEnergy`;
+
+    const xTweetText =
+      lang === 'ar'
+        ? `🌦️ التوصية الزراعية الحية لـ ${selectedGov.nameAr} عبر منظومة ELSO: ${xCompactSummaryAr} 🔗 ${platformShareUrl} #المنصات_الزراعية #الزراعة_الذكية #سوريا`
+        : `🌦️ Live Agri Advisory for ${selectedGov.nameEn} via ELSO: ${xCompactSummaryEn} 🔗 ${platformShareUrl} #AgriTech #SmartFarming #Syria`;
 
     return {
-      shareFullText: fullTextWithUrl,
+      linkedinCopyText: linkedInText,
+      instagramCopyText: instagramText,
       shareLinks: {
-        whatsappShareUrl: `https://wa.me/?text=${encodeURIComponent(fullTextWithUrl)}`,
-        telegramShareUrl: `https://t.me/share/url?url=${encodeURIComponent(platformShareUrl)}&text=${encodeURIComponent(summaryBody)}`,
-        facebookShareUrl: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(platformShareUrl)}&quote=${encodeURIComponent(summaryBody)}`,
+        whatsappShareUrl: `https://wa.me/?text=${encodeURIComponent(whatsappTelegramText)}`,
+        telegramShareUrl: `https://t.me/share/url?url=${encodeURIComponent(platformShareUrl)}&text=${encodeURIComponent(whatsappTelegramText)}`,
+        facebookShareUrl: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(platformShareUrl)}&quote=${encodeURIComponent(facebookQuoteText)}`,
         linkedinShareUrl: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(platformShareUrl)}`,
-        xShareUrl: `https://twitter.com/intent/tweet?text=${encodeURIComponent(summaryBody)}&url=${encodeURIComponent(platformShareUrl)}`,
+        xShareUrl: `https://twitter.com/intent/tweet?text=${encodeURIComponent(xTweetText)}`,
         instagramShareUrl: 'https://www.instagram.com/',
       },
     };
-  }, [
-    lang,
-    selectedGov.id,
-    selectedGov.nameAr,
-    selectedGov.nameEn,
-    frostGuidance,
-    recommendation.solarWindowAr,
-    recommendation.solarWindowEn,
-  ]);
+  }, [lang, selectedGov.id, selectedGov.nameAr, selectedGov.nameEn, frostGuidance, recommendation]);
 
   const copyShareTextToClipboard = async (text: string) => {
     try {
@@ -635,17 +647,17 @@ function MainPlatform() {
   };
 
   const handleShareLinkedIn = () => {
-    void copyShareTextToClipboard(shareFullText);
+    void copyShareTextToClipboard(linkedinCopyText);
     triggerShareToast(
       'linkedin',
       lang === 'ar'
-        ? 'تم نسخ نص التوصية والرابط للحافظة، جاري فتح لينكدإن لتسهيل لصقها في منشورك.'
-        : 'Recommendation summary & link copied to clipboard. Opening LinkedIn for your post.'
+        ? 'تم نسخ نص القراءة التحليلية والرابط للحافظة، جاري فتح لينكدإن لتسهيل لصقه في منشورك.'
+        : 'Analytical post & link copied to clipboard. Opening LinkedIn for your post.'
     );
   };
 
   const handleShareInstagram = () => {
-    void copyShareTextToClipboard(shareFullText);
+    void copyShareTextToClipboard(instagramCopyText);
     triggerShareToast(
       'instagram',
       lang === 'ar'
