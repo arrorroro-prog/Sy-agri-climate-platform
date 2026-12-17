@@ -236,10 +236,14 @@ service cloud.firestore {
 
     function isValidVisitorSession(data) {
       return data.keys().hasAll([
-          'sessionId', 'governorateId', 'dayKey', 'visitedAt', 'lastSeenAt'
+          'sessionId', 'governorateId', 'dayKey', 'trafficSource', 'referrerHost',
+          'calculatedSolar', 'calculatedIrrigation', 'submittedFeedback', 'submittedRegistration',
+          'lastAction', 'visitedAt', 'lastSeenAt'
         ])
         && data.keys().hasOnly([
-          'sessionId', 'governorateId', 'dayKey', 'visitedAt', 'lastSeenAt'
+          'sessionId', 'governorateId', 'dayKey', 'trafficSource', 'referrerHost',
+          'calculatedSolar', 'calculatedIrrigation', 'submittedFeedback', 'submittedRegistration',
+          'lastAction', 'visitedAt', 'lastSeenAt'
         ])
         && isValidId(data.sessionId)
         && data.sessionId.size() >= 12
@@ -251,6 +255,18 @@ service cloud.firestore {
         && data.dayKey is string
         && data.dayKey.size() == 10
         && data.dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.trafficSource is string
+        && data.trafficSource in [
+          'facebook', 'whatsapp', 'telegram', 'instagram', 'linkedin', 'x', 'google', 'direct', 'other'
+        ]
+        && data.referrerHost is string
+        && data.referrerHost.size() <= 100
+        && data.calculatedSolar is bool
+        && data.calculatedIrrigation is bool
+        && data.submittedFeedback is bool
+        && data.submittedRegistration is bool
+        && data.lastAction is string
+        && data.lastAction in ['browsing', 'solar_calc', 'irrigation_calc', 'feedback', 'registration']
         && data.visitedAt is timestamp
         && data.lastSeenAt is timestamp;
     }
@@ -518,7 +534,7 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 9. Anonymous Live Visitor Radar Sessions (Zero-PII background telemetry; Super Admin read-only)
+    // 9. Anonymous Live Visitor Radar Sessions (Zero-PII external visitor telemetry; Super Admin read/delete only)
     match /visitorSessions/{sessionId} {
       allow get, list: if isSuperAdmin();
 
@@ -534,8 +550,17 @@ service cloud.firestore {
         && isValidVisitorSession(incoming())
         && incoming().sessionId == existing().sessionId
         && incoming().visitedAt == existing().visitedAt
+        && incoming().trafficSource == existing().trafficSource
+        && incoming().referrerHost == existing().referrerHost
+        && (existing().calculatedSolar == false || incoming().calculatedSolar == true)
+        && (existing().calculatedIrrigation == false || incoming().calculatedIrrigation == true)
+        && (existing().submittedFeedback == false || incoming().submittedFeedback == true)
+        && (existing().submittedRegistration == false || incoming().submittedRegistration == true)
         && incoming().lastSeenAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['governorateId', 'dayKey', 'lastSeenAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'governorateId', 'dayKey', 'calculatedSolar', 'calculatedIrrigation',
+          'submittedFeedback', 'submittedRegistration', 'lastAction', 'lastSeenAt'
+        ]);
 
       allow delete: if isSuperAdmin();
     }

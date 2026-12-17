@@ -5,6 +5,9 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
+  limit,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -15,17 +18,23 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  Compass,
   Copy,
   Database,
   Download,
+  Droplets,
+  Globe,
   MapPin,
   MessageSquareText,
   QrCode,
   Radio,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
+  Sprout,
   Star,
+  Sun,
   Trash2,
   Users,
   XCircle,
@@ -39,6 +48,7 @@ import {
   RegistrationRecord,
   VisitorFeedbackRecord,
   VisitorSessionRecord,
+  VisitorTrafficSource,
 } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import {
@@ -47,6 +57,10 @@ import {
   getFrostPreventiveGuidance,
 } from '../services/climateService';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import {
+  TRAFFIC_SOURCE_LABELS,
+  VISITOR_ACTION_LABELS,
+} from '../utils/visitorAnalytics';
 
 interface SuperAdminConsoleProps {
   lang: Language;
@@ -57,6 +71,7 @@ interface SuperAdminConsoleProps {
   visitorSessions?: VisitorSessionRecord[];
   visitorFeedback?: VisitorFeedbackRecord[];
   lastNewVisitorEvent?: { governorateId: string; arrivedAtMs: number } | null;
+  onVisitorRadarCleared?: () => void;
   onOpenChatDrawer: () => void;
   embedded?: boolean;
 }
@@ -108,6 +123,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   visitorSessions = [],
   visitorFeedback = [],
   lastNewVisitorEvent = null,
+  onVisitorRadarCleared,
   onOpenChatDrawer,
   embedded = false,
 }) => {
@@ -117,6 +133,8 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   );
   const [statusMsg, setStatusMsg] = useState('');
   const [radarAlertActive, setRadarAlertActive] = useState(false);
+  const [confirmResetVisits, setConfirmResetVisits] = useState(false);
+  const [resettingVisits, setResettingVisits] = useState(false);
 
   useEffect(() => {
     if (!lastNewVisitorEvent) {
@@ -181,6 +199,33 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       }
     }
 
+    const sourceCounts = new Map<VisitorTrafficSource, number>();
+    let solarCalcCount = 0;
+    let irrigationCalcCount = 0;
+    let registrationCount = 0;
+    let feedbackEngagementCount = 0;
+
+    for (const s of visitorSessions) {
+      const src: VisitorTrafficSource = s.trafficSource || 'direct';
+      sourceCounts.set(src, (sourceCounts.get(src) || 0) + 1);
+      if (s.calculatedSolar) solarCalcCount += 1;
+      if (s.calculatedIrrigation) irrigationCalcCount += 1;
+      if (s.submittedRegistration) registrationCount += 1;
+      if (s.submittedFeedback) feedbackEngagementCount += 1;
+    }
+
+    const sourceBreakdown = Array.from(sourceCounts.entries())
+      .map(([source, count]) => ({ source, count }))
+      .sort((a, b) => b.count - a.count);
+
+    const recentSessions = [...visitorSessions]
+      .sort(
+        (a, b) =>
+          Math.max(getTimestampMs(b.lastSeenAt), getTimestampMs(b.visitedAt)) -
+          Math.max(getTimestampMs(a.lastSeenAt), getTimestampMs(a.visitedAt))
+      )
+      .slice(0, 15);
+
     return {
       todayTotal: todaySessions.length,
       weekTotal,
@@ -188,8 +233,44 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       activeNowCount: activeNow.length,
       topGov: topGovId ? getGovernorateById(topGovId) : null,
       topGovCount: topCount,
+      sourceBreakdown,
+      engagementTotals: {
+        solarCalcCount,
+        irrigationCalcCount,
+        registrationCount,
+        feedbackEngagementCount,
+      },
+      recentSessions,
     };
   }, [visitorSessions]);
+
+  const handleResetTestVisits = async () => {
+    setResettingVisits(true);
+    try {
+      let deletedTotal = 0;
+      while (true) {
+        const snap = await getDocs(query(collection(db, 'visitorSessions'), limit(400)));
+        if (snap.empty) break;
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+        deletedTotal += snap.size;
+        if (snap.size < 400) break;
+      }
+      setConfirmResetVisits(false);
+      setRadarAlertActive(false);
+      onVisitorRadarCleared?.();
+      setStatusMsg(
+        isAr
+          ? `تم تصفير الزيارات التجريبية بنجاح (${deletedTotal} جلسة) — بدأ العد من الصفر للزوار الحقيقيين فقط.`
+          : `Reset complete (${deletedTotal} test sessions cleared) — counting live external visitors from zero.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, 'visitorSessions');
+    } finally {
+      setResettingVisits(false);
+    }
+  };
 
   const feedbackStats = useMemo(() => {
     const valid = visitorFeedback.filter(
@@ -233,7 +314,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
 
   // Smart Marketing Bulletin Scheduler State
-  const [bulletinAudience, setBulletinAudience] = useState<'all' | 'farmers' | 'engineers'>('all');
+  const [bulletinAudience, setBulletinAudience] = useState<
+    'all' | 'farmers' | 'engineers' | 'promo'
+  >('all');
   const [bulletinText, setBulletinText] = useState<string>('');
   const [bulletinLoading, setBulletinLoading] = useState<boolean>(false);
   const [bulletinCopied, setBulletinCopied] = useState<boolean>(false);
@@ -245,7 +328,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 
   const buildComprehensiveBulletin = (
     cache: Record<string, { days: DailyClimatePoint[]; source: 'live' | 'model' }>,
-    audience: 'all' | 'farmers' | 'engineers'
+    audience: 'all' | 'farmers' | 'engineers' | 'promo'
   ) => {
     const entries = SYRIA_GOVERNORATES.map((gov) => {
       const days = cache[gov.id]?.days ?? [];
@@ -277,11 +360,44 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 
     setFrostAlertCount(frostAlerts.length);
 
+    if (audience === 'promo') {
+      if (!isAr) {
+        return [
+          `🌱 Empower Your Farm with Smart Precision — Free for Every Syrian Farmer & Agronomist!`,
+          '',
+          `Discover the Syria Smart Agriculture & Climate Forecasting Platform (ELSO) — your integrated digital companion across all 14 Syrian governorates:`,
+          `☀️ Accurate Solar Panel & Area Sizing (ELSO): calculate your daily kWh energy, exact 550W solar panel count, and required mounting area (m²) tailored to your crop, well depth, and governorate sunlight.`,
+          `❄️ Early Frost Warnings: live 7-day temperature tracking and early alerts before frost nights to protect sensitive crops.`,
+          `💧 Smart Drip Irrigation & Fertilization: daily water need calculations (m³/day) synced with ET₀ and rainfall deficit to reduce waste.`,
+          `📡 Live Data for All 14 Syrian Governorates: real-time weather and agronomy guidance — 100% free with no sensors or devices required.`,
+          '',
+          `🔗 Calculate your farm's exact water & solar needs for free in 2 minutes:`,
+          PRESENTATION_URL,
+          '#المنصات_الزراعية #الزراعة_الذكية #سوريا #ELSO #الطاقة_الشمسية #مزارعي_سوريا',
+        ].join('\n');
+      }
+
+      return [
+        `🌱 مزرعتك أذكى، ومياهك وطاقتك بأمان — مجاناً بالكامل لكل مزارع ومهندس زراعي في سوريا!`,
+        '',
+        `تعرّف على منظومة الزراعة الذكية والتنبؤ المناخي (ELSO) المصممة خصيصاً لدعم القطاع الزراعي في المحافظات السورية الـ 14:`,
+        `☀️ حساب دقيق للألواح الشمسية ومساحة التركيب: احسب احتياجك اليومي من الطاقة الكهربائية (kWh)، عدد ألواح الطاقة الشمسية (550W) المطلوبة بدقة، ومساحة التركيب اللازمة (م²) وفق عمق البئر وسطوع محافظتك.`,
+        `❄️ تحذيرات مبكرة من الصقيع: رصد لحظي لدرجات الحرارة الصغرى وتنبيهات استباقية فورية قبل موجات الصقيع لحماية محاصيلك وشتلاتك.`,
+        `💧 توصيات ذكية للري بالتنقيط والتسميد: تقدير الاحتياج المائي اليومي (م³/يوم) وتحديد نافذة الضخ والري المثلى وفق التبخر النتحي (ET₀) وعجز الأمطار لتقليل الهدر وزيادة الإنتاج.`,
+        `📡 بيانات مناخية حية لجميع المحافظات السورية الـ 14: توقعات جوية وزراعية محدثة مباشرة ومجانية دون الحاجة لأي حساسات أو أجهزة مسبقة.`,
+        '',
+        `🔗 سجّل بيانات أرضك واحسب احتياج مزرعتك المائي والشمسي مجاناً خلال دقيقتين:`,
+        PRESENTATION_URL,
+        '#المنصات_الزراعية #الزراعة_الذكية #سوريا #ELSO #الطاقة_الشمسية #الري_الذكي #مزارعي_سوريا',
+      ].join('\n');
+    }
+
     const dateLabel = new Intl.DateTimeFormat(isAr ? 'ar-SY-u-nu-latn' : 'en-GB', {
       timeZone: 'Asia/Damascus',
+      weekday: 'long',
       year: 'numeric',
-      month: 'short',
-      day: '2-digit',
+      month: isAr ? 'long' : 'short',
+      day: 'numeric',
     }).format(new Date());
 
     if (!isAr) {
@@ -682,10 +798,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               : 'bg-[#042316]/90 border-emerald-400/25'
           }`}
         >
-          {/* Row 1: Radar Header + Today / Week / Month / Top Governorate */}
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-center">
-            {/* Radar Title + Pulsing Green Indicator */}
-            <div className="xl:col-span-4 flex items-center gap-3 min-w-0">
+          {/* Row 1: Radar Header + Reset Control + Today / Week / Month / Top Governorate */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+            <div className="flex items-center gap-3 min-w-0">
               <div className="relative flex items-center justify-center w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/35 shrink-0">
                 <Radio className="w-4 h-4 text-emerald-300" />
                 <span
@@ -718,20 +833,64 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                         ? `زائر جديد الآن · ${getGovernorateById(lastNewVisitorEvent.governorateId).nameAr}`
                         : `New Visitor Now · ${getGovernorateById(lastNewVisitorEvent.governorateId).nameEn}`
                       : isAr
-                        ? 'رصد مباشر نشط'
-                        : 'Live Monitoring'}
+                        ? 'رصد الزوار الحقيقيين فقط'
+                        : 'Live External Visitors Only'}
                   </span>
                 </div>
                 <p className="text-[11px] text-white/65 truncate mt-0.5">
                   {isAr
-                    ? 'جلسات مجهولة الهوية في الخلفية بدون تسجيل دخول'
-                    : 'Anonymous background session telemetry · no login required'}
+                    ? 'يرصد النطاق الرسمي (pages.dev) فقط — يستثني حساب المشرفة ومعاينة AI Studio'
+                    : 'Tracks live sy-agri-climate-platform.pages.dev only · excludes Admin & AI Studio preview'}
                 </p>
               </div>
             </div>
 
+            <div className="flex items-center gap-2 shrink-0">
+              {!confirmResetVisits ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetVisits(true)}
+                  disabled={resettingVisits}
+                  className="px-2.5 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-400/30 text-red-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isAr ? 'تصفير الزيارات التجريبية' : 'Reset Test Visits'}</span>
+                </button>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 bg-red-950/80 border border-red-400/40 rounded-lg px-2 py-1">
+                  <span className="text-[10px] font-bold text-red-200">
+                    {isAr ? 'حذف الكل؟' : 'Clear all?'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleResetTestVisits()}
+                    disabled={resettingVisits}
+                    className="px-2 py-0.5 rounded bg-red-600 hover:bg-red-500 text-white text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {resettingVisits
+                      ? isAr
+                        ? 'جاري...'
+                        : '...'
+                      : isAr
+                        ? 'تأكيد'
+                        : 'Confirm'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetVisits(false)}
+                    disabled={resettingVisits}
+                    className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white/80 text-[10px] font-bold cursor-pointer"
+                  >
+                    {isAr ? 'إلغاء' : 'Cancel'}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-center">
             {/* Today / Week / Month Visit Counters */}
-            <div className="xl:col-span-5 grid grid-cols-3 gap-2">
+            <div className="xl:col-span-8 grid grid-cols-3 gap-2">
               <div className="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-white/5 border border-white/10 min-w-0">
                 <Users className="w-4 h-4 text-emerald-300 shrink-0 hidden sm:block" />
                 <div className="min-w-0">
@@ -769,7 +928,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             </div>
 
             {/* Top Governorate Now */}
-            <div className="xl:col-span-3 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10 min-w-0">
+            <div className="xl:col-span-4 flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white/5 border border-white/10 min-w-0">
               <MapPin className="w-4 h-4 text-emerald-300 shrink-0" />
               <div className="min-w-0">
                 <div className="text-[10px] text-white/65">
@@ -791,6 +950,206 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                   )}
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* Row 1.5: Traffic Source (المصدر) + Action/Interest (الاهتمام) & Live External Sessions */}
+          <div className="pt-3 border-t border-white/10 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+            {/* Traffic Sources & Interest Summary */}
+            <div className="lg:col-span-5 rounded-xl bg-white/5 border border-white/10 p-3.5 space-y-3 flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-xs font-bold text-emerald-200 flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>{isAr ? 'مصادر الزيارات (المصدر)' : 'Traffic Sources'}</span>
+                  </span>
+                  <span className="text-[10px] font-mono-tabular text-white/60">
+                    {visitorSessions.length} {isAr ? 'جلسة' : 'sessions'}
+                  </span>
+                </div>
+
+                {visitorRadarStats.sourceBreakdown.length === 0 ? (
+                  <p className="text-[11px] text-white/55">
+                    {isAr
+                      ? 'ستظهر مصادر الزوار (فيسبوك، واتساب، رابط مباشر...) عند دخول أول زائر خارجي.'
+                      : 'Traffic sources (Facebook, WhatsApp, Direct...) appear when external visitors arrive.'}
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {visitorRadarStats.sourceBreakdown.map(({ source, count }) => (
+                      <span
+                        key={source}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#052E1C]/85 border border-emerald-400/25 text-[11px] font-bold text-white"
+                      >
+                        <span>
+                          {isAr
+                            ? TRAFFIC_SOURCE_LABELS[source].ar
+                            : TRAFFIC_SOURCE_LABELS[source].en}
+                        </span>
+                        <span className="font-mono-tabular text-emerald-300">{count}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-2.5 border-t border-white/10">
+                <div className="text-[11px] font-bold text-amber-200 flex items-center gap-1.5 mb-2">
+                  <Compass className="w-3.5 h-3.5 text-amber-300" />
+                  <span>{isAr ? 'مؤشرات الاهتمام والتفاعل' : 'Visitor Interests & Actions'}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <div className="px-2.5 py-1.5 rounded-lg bg-[#052E1C]/75 border border-white/10 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1 text-white/80 truncate">
+                      <Sun className="w-3 h-3 text-amber-300 shrink-0" />
+                      <span className="truncate">{isAr ? 'حساب الطاقة' : 'Solar Calc'}</span>
+                    </span>
+                    <span className="font-mono-tabular font-extrabold text-amber-200">
+                      {visitorRadarStats.engagementTotals.solarCalcCount}
+                    </span>
+                  </div>
+                  <div className="px-2.5 py-1.5 rounded-lg bg-[#052E1C]/75 border border-white/10 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1 text-white/80 truncate">
+                      <Droplets className="w-3 h-3 text-sky-300 shrink-0" />
+                      <span className="truncate">{isAr ? 'تقدير الري' : 'Irrigation'}</span>
+                    </span>
+                    <span className="font-mono-tabular font-extrabold text-sky-200">
+                      {visitorRadarStats.engagementTotals.irrigationCalcCount}
+                    </span>
+                  </div>
+                  <div className="px-2.5 py-1.5 rounded-lg bg-[#052E1C]/75 border border-white/10 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1 text-white/80 truncate">
+                      <Sprout className="w-3 h-3 text-emerald-300 shrink-0" />
+                      <span className="truncate">{isAr ? 'تسجيل مزرعة' : 'Farm Reg.'}</span>
+                    </span>
+                    <span className="font-mono-tabular font-extrabold text-emerald-200">
+                      {visitorRadarStats.engagementTotals.registrationCount}
+                    </span>
+                  </div>
+                  <div className="px-2.5 py-1.5 rounded-lg bg-[#052E1C]/75 border border-white/10 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1 text-white/80 truncate">
+                      <Star className="w-3 h-3 text-amber-300 shrink-0" />
+                      <span className="truncate">{isAr ? 'تقييم المنصة' : 'Feedback'}</span>
+                    </span>
+                    <span className="font-mono-tabular font-extrabold text-amber-200">
+                      {visitorRadarStats.engagementTotals.feedbackEngagementCount}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Latest External Visitor Sessions Feed (Source + Governorate + Interest) */}
+            <div className="lg:col-span-7 rounded-xl bg-white/5 border border-white/10 p-3.5 flex flex-col">
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <span className="text-xs font-bold text-emerald-200 flex items-center gap-1.5">
+                  <Radio className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>
+                    {isAr
+                      ? 'سجل الزوار الحقيقيين (المصدر · المحافظة · الاهتمام)'
+                      : 'External Visitor Activity (Source · Governorate · Interest)'}
+                  </span>
+                </span>
+                <span className="text-[10px] font-mono-tabular text-white/60">
+                  {visitorRadarStats.recentSessions.length}
+                </span>
+              </div>
+
+              {visitorRadarStats.recentSessions.length === 0 ? (
+                <div className="flex-1 flex items-center justify-center py-5 text-xs text-white/60 text-center">
+                  {isAr
+                    ? 'بانتظار دخول زوار حقيقيين عبر sy-agri-climate-platform.pages.dev...'
+                    : 'Waiting for genuine external visitors on sy-agri-climate-platform.pages.dev...'}
+                </div>
+              ) : (
+                <div className="max-h-48 overflow-y-auto space-y-2 pe-1">
+                  {visitorRadarStats.recentSessions.map((sess) => {
+                    const gov = getGovernorateById(sess.governorateId);
+                    const src: VisitorTrafficSource = sess.trafficSource || 'direct';
+                    const srcLabel = isAr
+                      ? TRAFFIC_SOURCE_LABELS[src].ar
+                      : TRAFFIC_SOURCE_LABELS[src].en;
+                    const interests: { key: string; label: string; style: string }[] = [];
+                    if (sess.calculatedSolar) {
+                      interests.push({
+                        key: 'solar',
+                        label: isAr ? 'طاقة شمسية ELSO' : 'Solar ELSO',
+                        style: 'bg-amber-500/20 text-amber-200 border-amber-400/30',
+                      });
+                    }
+                    if (sess.calculatedIrrigation) {
+                      interests.push({
+                        key: 'irrig',
+                        label: isAr ? 'تقدير الري' : 'Irrigation',
+                        style: 'bg-sky-500/20 text-sky-200 border-sky-400/30',
+                      });
+                    }
+                    if (sess.submittedRegistration) {
+                      interests.push({
+                        key: 'reg',
+                        label: isAr ? 'سجّل مزرعة' : 'Registered Farm',
+                        style: 'bg-emerald-500/25 text-emerald-200 border-emerald-400/35',
+                      });
+                    }
+                    if (sess.submittedFeedback) {
+                      interests.push({
+                        key: 'fb',
+                        label: isAr ? 'أرسل تقييم' : 'Rated Platform',
+                        style: 'bg-purple-500/20 text-purple-200 border-purple-400/30',
+                      });
+                    }
+                    if (interests.length === 0) {
+                      interests.push({
+                        key: 'browse',
+                        label: isAr
+                          ? VISITOR_ACTION_LABELS.browsing.ar
+                          : VISITOR_ACTION_LABELS.browsing.en,
+                        style: 'bg-white/10 text-white/75 border-white/15',
+                      });
+                    }
+
+                    return (
+                      <div
+                        key={sess.id}
+                        className="rounded-lg bg-[#052E1C]/80 border border-white/10 px-3 py-2 flex flex-col gap-1.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+                              {isAr ? gov.nameAr : gov.nameEn}
+                            </span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-white/10 text-white border border-white/15">
+                              {isAr ? 'المصدر:' : 'Source:'} {srcLabel}
+                              {sess.referrerHost &&
+                              sess.referrerHost !== '' &&
+                              !sess.referrerHost.startsWith('utm:')
+                                ? ` (${sess.referrerHost})`
+                                : ''}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-white/55 font-mono-tabular">
+                            {formatDamascusDateTime(sess.lastSeenAt || sess.visitedAt, isAr)}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] text-white/55">
+                            {isAr ? 'الاهتمام:' : 'Interest:'}
+                          </span>
+                          {interests.map((item) => (
+                            <span
+                              key={item.key}
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded border ${item.style}`}
+                            >
+                              {item.label}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1229,12 +1588,13 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-xl bg-[#042316] p-1 border border-white/15">
+              <div className="inline-flex flex-wrap rounded-xl bg-[#042316] p-1 border border-white/15 gap-0.5">
                 {(
                   [
                     { id: 'all', ar: 'شاملة للجميع', en: 'All Audiences' },
                     { id: 'farmers', ar: 'للمزارعين', en: 'Farmers' },
                     { id: 'engineers', ar: 'للمهندسين', en: 'Engineers' },
+                    { id: 'promo', ar: 'ترويج المنصة', en: 'Platform Promotion' },
                   ] as const
                 ).map((opt) => (
                   <button
@@ -1408,6 +1768,17 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               <span className="text-white/65">
                 {isAr ? 'نشر فوري على:' : 'Publish on:'}
               </span>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(bulletinText)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1ebe5d] text-white font-bold inline-flex items-center gap-1 transition-colors"
+              >
+                <svg className="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91S17.5 2 12.04 2m5.52 14.12c-.23.65-1.35 1.24-1.88 1.31-.49.07-1.12.1-1.8-.11-.42-.13-.95-.31-1.63-.6-2.86-1.24-4.73-4.13-4.87-4.32-.14-.19-1.16-1.54-1.16-2.94 0-1.4.73-2.09.99-2.38.26-.29.57-.36.76-.36.19 0 .38 0 .54.01.18.01.41-.07.64.49.23.57.79 1.94.86 2.08.07.14.12.31.02.5-.09.19-.14.31-.28.48-.14.17-.3.37-.42.5-.14.14-.29.29-.12.58.16.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.45.12.62-.07.17-.19.72-.84.91-1.13.19-.29.38-.24.64-.14.26.1 1.66.78 1.94.92.29.14.48.21.55.33.07.12.07.69-.16 1.34Z" />
+                </svg>
+                <span>{isAr ? 'واتساب' : 'WhatsApp'}</span>
+              </a>
               <a
                 href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(PRESENTATION_URL)}&quote=${encodeURIComponent(bulletinText)}`}
                 target="_blank"

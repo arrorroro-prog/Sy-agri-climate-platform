@@ -189,9 +189,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     return {
       damascusDate: new Intl.DateTimeFormat(dateLocale, {
         timeZone: 'Asia/Damascus',
+        weekday: 'long',
         year: 'numeric',
-        month: 'short',
-        day: '2-digit',
+        month: isAr ? 'long' : 'short',
+        day: 'numeric',
+      }),
+      damascusWeekday: new Intl.DateTimeFormat(dateLocale, {
+        timeZone: 'Asia/Damascus',
+        weekday: 'long',
       }),
       damascusDateCompact: new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Asia/Damascus',
@@ -209,6 +214,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       }),
       utcDate: new Intl.DateTimeFormat(dateLocale, {
         timeZone: 'UTC',
+        weekday: 'short',
         year: 'numeric',
         month: 'short',
         day: '2-digit',
@@ -263,8 +269,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <span className="hidden sm:inline text-white/80 whitespace-nowrap">
                 {clockFormatters.damascusDate.format(now)}
               </span>
-              <span dir="ltr" className="sm:hidden font-mono-tabular text-white/80 whitespace-nowrap">
-                {clockFormatters.damascusDateCompact.format(now)}
+              <span className="sm:hidden text-white/80 whitespace-nowrap">
+                {clockFormatters.damascusWeekday.format(now)} ·{' '}
+                <span dir="ltr" className="font-mono-tabular">
+                  {clockFormatters.damascusDateCompact.format(now)}
+                </span>
               </span>
             </div>
 

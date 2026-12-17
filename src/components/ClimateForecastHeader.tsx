@@ -63,6 +63,7 @@ interface ClimateForecastHeaderProps {
     avg7DayDeficit: number;
     frostDaysCount: number;
   }) => void;
+  alertsUnlocked?: boolean;
 }
 
 export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
@@ -86,6 +87,7 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
   viewScope = 'all',
   onJumpToTab,
   onRiskMetricsChange,
+  alertsUnlocked = true,
 }) => {
   const isAr = lang === 'ar';
   const [hoveredIdx, setHoveredIdx] = useState<number>(0);
@@ -436,8 +438,16 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
     agriRiskIndicators.frostDays.length,
   ]);
 
+  const isAlertsGated = userRole === 'farmer' && !alertsUnlocked;
+
   // Automatic Instant Audio + Popup Alert when live Open-Meteo API forecast drops below 2°C
   useEffect(() => {
+    if (isAlertsGated) {
+      lastFrostAlertKeyRef.current = '';
+      setFrostAlertPopup(null);
+      return;
+    }
+
     if (loading || forecastSource !== 'live' || forecast.length === 0) {
       if (!loading && forecastSource !== 'live') {
         lastFrostAlertKeyRef.current = '';
@@ -511,6 +521,7 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
       };
     }
   }, [
+    isAlertsGated,
     loading,
     forecastSource,
     forecast,
@@ -961,129 +972,159 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
 
         {/* Overview Bento Row 2: Predictive Solar & Irrigation Recommendation + Frost Thermometer + Share */}
         {viewScope === 'overview' && (
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 items-stretch">
-            <div className="xl:col-span-7 flex flex-col gap-4 sm:gap-5">
-              {/* Predictive Solar & Irrigation Operation Card */}
-              <div className="deep-forest-surface text-white rounded-2xl p-5 sm:p-6 flex flex-col justify-between flex-1">
+          isAlertsGated ? (
+            <div className="bg-white border border-emerald-700/20 rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-600/20 flex items-center justify-center shrink-0">
+                  <Compass className="w-5 h-5 text-emerald-700" aria-hidden="true" />
+                </div>
                 <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-                      <Compass className="w-4 h-4" />
-                      <span>
-                        {isAr
-                          ? 'توصية التشغيل التنبؤي للطاقة والري'
-                          : 'Predictive Solar & Irrigation Guidance'}
+                  <div className="text-xs font-bold text-emerald-800 mb-0.5">
+                    {isAr
+                      ? 'بوابة التوصيات المخصصة والتقدير الذكي (ELSO)'
+                      : 'Personalized Guidance & ELSO Smart Estimator'}
+                  </div>
+                  <p className="text-sm font-bold text-[#052E1C] leading-relaxed">
+                    {isAr
+                      ? 'سجّل بيانات أرضك ومحصولك أعلاه لحساب احتياجك المائي والشمسي بدقة وتفعيل التنبيهات الذكية'
+                      : 'Register your farm details above to calculate your exact water & solar needs and unlock smart alerts'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenFarmerPortal}
+                className="min-h-[42px] px-5 py-2 rounded-xl gloss-emerald text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer shadow-xs hover:opacity-95 whitespace-nowrap shrink-0"
+              >
+                <span>{isAr ? 'تسجيل وتفعيل التقدير الذكي' : 'Register & Calculate'}</span>
+                <ArrowUpRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+              <div className="xl:col-span-7 flex flex-col gap-4 sm:gap-5">
+                {/* Predictive Solar & Irrigation Operation Card */}
+                <div className="deep-forest-surface text-white rounded-2xl p-5 sm:p-6 flex flex-col justify-between flex-1">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                        <Compass className="w-4 h-4" />
+                        <span>
+                          {isAr
+                            ? 'توصية التشغيل التنبؤي للطاقة والري'
+                            : 'Predictive Solar & Irrigation Guidance'}
+                        </span>
+                      </div>
+                      <span className="text-xs font-mono-tabular text-emerald-200">
+                        {recommendation.solarEfficiencyPct}% {isAr ? 'كفاءة شمسية' : 'Solar Eff.'}
                       </span>
                     </div>
-                    <span className="text-xs font-mono-tabular text-emerald-200">
-                      {recommendation.solarEfficiencyPct}% {isAr ? 'كفاءة شمسية' : 'Solar Eff.'}
-                    </span>
-                  </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                    <div className="bg-white/10 rounded-xl p-3.5">
-                      <div className="text-xs text-amber-300 font-semibold mb-1">
-                        {isAr ? 'نافذة الضخ الشمسي' : 'Solar Pumping Window'}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                      <div className="bg-white/10 rounded-xl p-3.5">
+                        <div className="text-xs text-amber-300 font-semibold mb-1">
+                          {isAr ? 'نافذة الضخ الشمسي' : 'Solar Pumping Window'}
+                        </div>
+                        <p className="text-xs sm:text-[13px] text-white/95 leading-relaxed">
+                          {isAr ? recommendation.solarWindowAr : recommendation.solarWindowEn}
+                        </p>
                       </div>
-                      <p className="text-xs sm:text-[13px] text-white/95 leading-relaxed">
-                        {isAr ? recommendation.solarWindowAr : recommendation.solarWindowEn}
-                      </p>
-                    </div>
 
-                    <div className="bg-white/10 rounded-xl p-3.5">
-                      <div className="flex items-center justify-between gap-2 text-xs text-emerald-300 font-semibold mb-1">
-                        <span className="flex items-center gap-1">
-                          <Droplets className="w-3.5 h-3.5" />
-                          {isAr ? 'برنامج الري المقترح' : 'Irrigation Schedule'}
-                        </span>
-                        <span className="font-mono-tabular">
-                          {isAr
-                            ? `وفر مياه ${recommendation.waterSavingPct}%`
-                            : `${recommendation.waterSavingPct}% water saved`}
-                        </span>
+                      <div className="bg-white/10 rounded-xl p-3.5">
+                        <div className="flex items-center justify-between gap-2 text-xs text-emerald-300 font-semibold mb-1">
+                          <span className="flex items-center gap-1">
+                            <Droplets className="w-3.5 h-3.5" />
+                            {isAr ? 'برنامج الري المقترح' : 'Irrigation Schedule'}
+                          </span>
+                          <span className="font-mono-tabular">
+                            {isAr
+                              ? `وفر مياه ${recommendation.waterSavingPct}%`
+                              : `${recommendation.waterSavingPct}% water saved`}
+                          </span>
+                        </div>
+                        <p className="text-xs sm:text-[13px] text-white/95 leading-relaxed">
+                          {isAr ? recommendation.irrigationActionAr : recommendation.irrigationActionEn}
+                        </p>
                       </div>
-                      <p className="text-xs sm:text-[13px] text-white/95 leading-relaxed">
-                        {isAr ? recommendation.irrigationActionAr : recommendation.irrigationActionEn}
-                      </p>
                     </div>
                   </div>
-                </div>
 
-                <div className="mt-4 pt-3 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-1.5 text-white/90 min-w-0">
-                    <AlertTriangle
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        recommendation.humidityAlertLevel === 'high'
-                          ? 'text-amber-300'
-                          : 'text-emerald-300'
-                      }`}
-                    />
-                    <span className="truncate">
-                      {isAr ? recommendation.humidityAdviceAr : recommendation.humidityAdviceEn}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    {onJumpToTab && (
+                  <div className="mt-4 pt-3 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-1.5 text-white/90 min-w-0">
+                      <AlertTriangle
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          recommendation.humidityAlertLevel === 'high'
+                            ? 'text-amber-300'
+                            : 'text-emerald-300'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {isAr ? recommendation.humidityAdviceAr : recommendation.humidityAdviceEn}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      {onJumpToTab && (
+                        <button
+                          type="button"
+                          onClick={() => onJumpToTab('climate')}
+                          className="text-amber-300 hover:text-white font-semibold whitespace-nowrap cursor-pointer underline underline-offset-2"
+                        >
+                          {isAr ? 'التفاصيل المناخية' : 'Climate Details'}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => onJumpToTab('climate')}
-                        className="text-amber-300 hover:text-white font-semibold whitespace-nowrap cursor-pointer underline underline-offset-2"
+                        onClick={onOpenAdvisorySection}
+                        className="text-emerald-300 hover:text-white font-semibold whitespace-nowrap cursor-pointer underline underline-offset-2"
                       >
-                        {isAr ? 'التفاصيل المناخية' : 'Climate Details'}
+                        {isAr ? 'الوقاية' : 'Advisories'}
                       </button>
-                    )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Share & Consultation Bento Card */}
+                <div className="deep-forest-surface text-white rounded-2xl p-5 flex flex-col justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-emerald-300">
+                        {isAr
+                          ? `التواصل السريع ومشاركة تحذير الصقيع — ${selectedGov.nameAr}`
+                          : `Quick Consultation & Frost Alert Sharing — ${selectedGov.nameEn}`}
+                      </div>
+                      <h3 className="text-sm sm:text-base font-extrabold text-white mt-0.5">
+                        {isAr
+                          ? 'استشر المهندس الزراعي أو شارك تحذير الصقيع'
+                          : 'Consult an Agronomist or Share Frost Warning'}
+                      </h3>
+                    </div>
                     <button
                       type="button"
-                      onClick={onOpenAdvisorySection}
-                      className="text-emerald-300 hover:text-white font-semibold whitespace-nowrap cursor-pointer underline underline-offset-2"
+                      onClick={onRequestEngineerConsult}
+                      className="py-2 px-3.5 rounded-xl gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm hover:opacity-95 whitespace-nowrap"
                     >
-                      {isAr ? 'الوقاية' : 'Advisories'}
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'استشارة مهندس' : 'Ask Engineer'}</span>
                     </button>
                   </div>
-                </div>
-              </div>
 
-              {/* Share & Consultation Bento Card */}
-              <div className="deep-forest-surface text-white rounded-2xl p-5 flex flex-col justify-between gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-bold text-emerald-300">
-                      {isAr
-                        ? `التواصل السريع ومشاركة تحذير الصقيع — ${selectedGov.nameAr}`
-                        : `Quick Consultation & Frost Alert Sharing — ${selectedGov.nameEn}`}
-                    </div>
-                    <h3 className="text-sm sm:text-base font-extrabold text-white mt-0.5">
-                      {isAr
-                        ? 'استشر المهندس الزراعي أو شارك تحذير الصقيع'
-                        : 'Consult an Agronomist or Share Frost Warning'}
-                    </h3>
+                  <div className="pt-2.5 border-t border-white/15">
+                    <ShareSummaryBar
+                      lang={lang}
+                      shareLinks={shareLinks}
+                      onShareLinkedIn={onShareLinkedIn}
+                      onShareInstagram={onShareInstagram}
+                      variant="dark"
+                    />
                   </div>
-                  <button
-                    type="button"
-                    onClick={onRequestEngineerConsult}
-                    className="py-2 px-3.5 rounded-xl gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm hover:opacity-95 whitespace-nowrap"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'استشارة مهندس' : 'Ask Engineer'}</span>
-                  </button>
-                </div>
-
-                <div className="pt-2.5 border-t border-white/15">
-                  <ShareSummaryBar
-                    lang={lang}
-                    shareLinks={shareLinks}
-                    onShareLinkedIn={onShareLinkedIn}
-                    onShareInstagram={onShareInstagram}
-                    variant="dark"
-                  />
                 </div>
               </div>
-            </div>
 
-            <div className="xl:col-span-5 flex flex-col">
-              {frostThermometerCard}
+              <div className="xl:col-span-5 flex flex-col">
+                {frostThermometerCard}
+              </div>
             </div>
-          </div>
+          )
         )}
 
         {/* Interactive Dual Climate Forecast Charts + Predictive Operation Bar */}

@@ -210,11 +210,36 @@ export interface DataHubConfigRecord {
   updatedAt?: unknown;
 }
 
+export type VisitorTrafficSource =
+  | 'facebook'
+  | 'whatsapp'
+  | 'telegram'
+  | 'instagram'
+  | 'linkedin'
+  | 'x'
+  | 'google'
+  | 'direct'
+  | 'other';
+
+export type VisitorActionType =
+  | 'browsing'
+  | 'solar_calc'
+  | 'irrigation_calc'
+  | 'feedback'
+  | 'registration';
+
 export interface VisitorSessionRecord {
   id: string;
   sessionId: string;
   governorateId: string;
   dayKey: string;
+  trafficSource?: VisitorTrafficSource;
+  referrerHost?: string;
+  calculatedSolar?: boolean;
+  calculatedIrrigation?: boolean;
+  submittedFeedback?: boolean;
+  submittedRegistration?: boolean;
+  lastAction?: VisitorActionType;
   visitedAt?: unknown;
   lastSeenAt?: unknown;
 }
@@ -226,4 +251,18 @@ export interface VisitorFeedbackRecord {
   note: string;
   governorateId: string;
   createdAt?: unknown;
+}
+
+export interface UnlockedFarmProfile {
+  fullName: string;
+  phone: string;
+  governorateId: string;
+  localityAddress: string;
+  cropOrSpecialty: string;
+  season: SeasonType;
+  areaDunams: number;
+  irrigationSystem: IrrigationSystem;
+  wellDepth: number;
+  savedToCloud: boolean;
+  submittedAtIso: string;
 }

@@ -2,46 +2,25 @@ import React, { useEffect, useState } from 'react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { CheckCircle2, MessageSquareHeart, Send, Star } from 'lucide-react';
 import { GovernorateInfo, Language } from '../types';
-import { OperationType, SAFE_ID_REGEX, db, handleFirestoreError, sanitizeText } from '../firebase';
+import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import { getOrCreateVisitorSessionId } from '../utils/visitorAnalytics';
 
 interface FarmerFeedbackCardProps {
   lang: Language;
   selectedGov: GovernorateInfo;
   firestoreOnline: boolean | null;
+  onFeedbackSubmitted?: () => void;
 }
 
 const FEEDBACK_SUBMITTED_KEY = 'syria_agri_feedback_submitted';
 const FEEDBACK_RATING_KEY = 'syria_agri_feedback_rating';
 const FEEDBACK_NOTE_KEY = 'syria_agri_feedback_note';
-const VISITOR_SESSION_KEY = 'syria_agri_visitor_session_id';
-
-function getSessionIdForFeedback(): string | null {
-  try {
-    const existingId = sessionStorage.getItem(VISITOR_SESSION_KEY);
-    if (
-      existingId &&
-      SAFE_ID_REGEX.test(existingId) &&
-      existingId.length >= 12 &&
-      existingId.length <= 128
-    ) {
-      return existingId;
-    }
-    const randomPart =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID().replace(/-/g, '')
-        : `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
-    const freshId = `vs_${Date.now().toString(36)}_${randomPart.slice(0, 16)}`;
-    sessionStorage.setItem(VISITOR_SESSION_KEY, freshId);
-    return freshId;
-  } catch {
-    return null;
-  }
-}
 
 export const FarmerFeedbackCard: React.FC<FarmerFeedbackCardProps> = ({
   lang,
   selectedGov,
   firestoreOnline,
+  onFeedbackSubmitted,
 }) => {
   const isAr = lang === 'ar';
 
@@ -112,7 +91,7 @@ export const FarmerFeedbackCard: React.FC<FarmerFeedbackCardProps> = ({
       return;
     }
 
-    const sid = getSessionIdForFeedback();
+    const sid = getOrCreateVisitorSessionId();
     if (!sid) {
       setErrorMsg(
         isAr ? 'تعذّر تهيئة معرف الجلسة.' : 'Unable to initialize visitor session.'
@@ -143,6 +122,7 @@ export const FarmerFeedbackCard: React.FC<FarmerFeedbackCardProps> = ({
       }
       setNote(cleanNote);
       setSubmitted(true);
+      onFeedbackSubmitted?.();
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.CREATE, `visitorFeedback/${sid}`);

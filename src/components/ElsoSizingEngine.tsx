@@ -24,6 +24,7 @@ interface ElsoSizingEngineProps {
   selectedGov: GovernorateInfo;
   onSelectGov: (govId: string) => void;
   onSendSpecsToChat: (summarySubject: string) => void;
+  onSolarCalculated?: (application: ElsoApplicationType) => void;
   externalAppPreset?: { application: ElsoApplicationType; nonce: number } | null;
   simplifiedMode?: boolean;
   embedded?: boolean;
@@ -34,6 +35,7 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
   selectedGov,
   onSelectGov,
   onSendSpecsToChat,
+  onSolarCalculated,
   externalAppPreset,
   simplifiedMode = false,
   embedded = false,
@@ -49,11 +51,13 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
     setApplication(nextApp);
     setLoadKw(ELSO_APPLICATIONS[nextApp].defaultLoadKw);
     setOperatingHours(ELSO_APPLICATIONS[nextApp].defaultHours);
+    onSolarCalculated?.(nextApp);
   };
 
   useEffect(() => {
     if (!externalAppPreset) return;
     handleApplicationChange(externalAppPreset.application);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalAppPreset]);
 
   const gov = useMemo(() => getGovernorateById(selectedGov.id), [selectedGov.id]);
@@ -182,7 +186,10 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
               <select
                 id="elso-gov-select"
                 value={gov.id}
-                onChange={(e) => onSelectGov(e.target.value)}
+                onChange={(e) => {
+                  onSelectGov(e.target.value);
+                  onSolarCalculated?.(application);
+                }}
                 className="w-full h-11 px-3 rounded-xl border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-bold text-[#052E1C] focus:outline-none focus:border-emerald-600 cursor-pointer"
               >
                 {SYRIA_GOVERNORATES.map((g) => {
@@ -267,9 +274,10 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                   max={500}
                   step={0.5}
                   value={loadKw}
-                  onChange={(e) =>
-                    setLoadKw(Math.max(0.5, Math.min(500, Number(e.target.value) || 0.5)))
-                  }
+                  onChange={(e) => {
+                    setLoadKw(Math.max(0.5, Math.min(500, Number(e.target.value) || 0.5)));
+                    onSolarCalculated?.(application);
+                  }}
                   className="w-full h-9 px-2.5 rounded-lg border border-[#052E1C]/20 bg-white text-sm font-mono-tabular mb-2.5"
                 />
                 <input
@@ -278,7 +286,10 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                   max={100}
                   step={0.5}
                   value={Math.min(100, loadKw)}
-                  onChange={(e) => setLoadKw(Number(e.target.value))}
+                  onChange={(e) => {
+                    setLoadKw(Number(e.target.value));
+                    onSolarCalculated?.(application);
+                  }}
                   className="w-full accent-emerald-600 cursor-pointer"
                 />
               </div>
@@ -302,9 +313,10 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                   max={24}
                   step={1}
                   value={operatingHours}
-                  onChange={(e) =>
-                    setOperatingHours(Math.max(1, Math.min(24, Number(e.target.value) || 1)))
-                  }
+                  onChange={(e) => {
+                    setOperatingHours(Math.max(1, Math.min(24, Number(e.target.value) || 1)));
+                    onSolarCalculated?.(application);
+                  }}
                   className="w-full h-9 px-2.5 rounded-lg border border-[#052E1C]/20 bg-white text-sm font-mono-tabular mb-2.5"
                 />
                 <input
@@ -313,7 +325,10 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                   max={24}
                   step={1}
                   value={operatingHours}
-                  onChange={(e) => setOperatingHours(Number(e.target.value))}
+                  onChange={(e) => {
+                    setOperatingHours(Number(e.target.value));
+                    onSolarCalculated?.(application);
+                  }}
                   className="w-full accent-emerald-600 cursor-pointer"
                 />
               </div>
@@ -586,13 +601,14 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  onSolarCalculated?.(application);
                   onSendSpecsToChat(
                     isAr
                       ? `مراجعة تحجيم ELSO (${gov.nameAr}): ${result.actualPvKwp} kWp ألواح · ${result.safeBatteryKwh} kWh بطاريات`
                       : `ELSO Sizing Review (${gov.nameEn}): ${result.actualPvKwp} kWp PV · ${result.safeBatteryKwh} kWh Battery`
-                  )
-                }
+                  );
+                }}
                 className="px-4 py-2.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
               >
                 <MessageSquare className="w-4 h-4" />

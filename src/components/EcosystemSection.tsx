@@ -20,6 +20,8 @@ import {
   Sun,
   Zap,
   Gauge,
+  Lock,
+  Snowflake,
 } from 'lucide-react';
 import {
   AdvisoryRecord,
@@ -32,6 +34,7 @@ import {
   PredictiveRecommendation,
   RegistrationRecord,
   SeasonType,
+  UnlockedFarmProfile,
 } from '../types';
 import {
   CROP_LABELS,
@@ -49,7 +52,7 @@ import {
   sanitizeText,
 } from '../firebase';
 import { ELSO_CLIMATE_2021_2025 } from '../data/elsoDataset';
-import { fetchGovernorateForecast } from '../services/climateService';
+import { fetchGovernorateForecast, getFrostPreventiveGuidance } from '../services/climateService';
 
 const CROP_KC_MAP: Record<string, number> = {
   citrus: 0.7,
@@ -73,11 +76,15 @@ interface EcosystemSectionProps {
   isSuperAdmin: boolean;
   approvedRole: ApprovedRoleRecord | null;
   selectedGov: GovernorateInfo;
+  forecast?: DailyClimatePoint[];
   todayClimate: DailyClimatePoint | undefined;
   recommendation: PredictiveRecommendation;
   myRegistrations: RegistrationRecord[];
   advisories: AdvisoryRecord[];
   initialPortalGovId?: string;
+  unlockedFarmProfile?: UnlockedFarmProfile | null;
+  onUnlockFarmProfile?: (profile: UnlockedFarmProfile) => void;
+  onRegistrationSubmitted?: () => void;
   onRequireSignIn: () => void;
   onOpenChatTopic: (topic: 'agronomy' | 'support', subject: string, targetUid?: string) => void;
   embedded?: boolean;
@@ -89,11 +96,15 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   isSuperAdmin,
   approvedRole,
   selectedGov,
+  forecast = [],
   todayClimate,
   recommendation,
   myRegistrations,
   advisories,
   initialPortalGovId,
+  unlockedFarmProfile = null,
+  onUnlockFarmProfile,
+  onRegistrationSubmitted,
   onRequireSignIn,
   onOpenChatTopic,
   embedded = false,
@@ -109,7 +120,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   const [localityAddress, setLocalityAddress] = useState('');
   const [cropOrSpecialty, setCropOrSpecialty] = useState('olives');
   const [season, setSeason] = useState<SeasonType>('all');
-  const [areaDunams, setAreaDunams] = useState('25');
+  const [areaDunams, setAreaDunams] = useState('');
   const [irrigationSystem, setIrrigationSystem] = useState<IrrigationSystem>('solar_pump');
   const [wellDepth, setWellDepth] = useState('40');
   const [et0ByGov, setEt0ByGov] = useState<Record<string, number>>({});
@@ -181,26 +192,83 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) {
+    if (entityType === 'pharmacy' && !user) {
       onRequireSignIn();
       return;
     }
+
+    const parsedArea = Number(areaDunams);
+    const parsedDepth = Number(wellDepth);
+    if (
+      entityType === 'farmer' &&
+      (!fullName.trim() ||
+        phone.trim().length < 6 ||
+        !Number.isFinite(parsedArea) ||
+        parsedArea <= 0 ||
+        !Number.isFinite(parsedDepth) ||
+        parsedDepth <= 0)
+    ) {
+      setFeedback({
+        type: 'err',
+        msg: isAr
+          ? 'يرجى تعبئة الاسم والهاتف والمحافظة والمحصول والمساحة (دونم) وعمق البئر لحساب التقدير الذكي.'
+          : 'Please complete Name, Phone, Governorate, Crop Type, Cultivated Area (donums), and Well Depth (m).',
+      });
+      return;
+    }
+
     setFeedback(null);
     setSubmitting(true);
     const coords = clampSyriaLatLng(lat, lng);
+    const resolvedGov = getGovernorateById(governorateId);
+    const safeLocality = sanitizeText(
+      localityAddress.trim() || (isAr ? resolvedGov.nameAr : resolvedGov.nameEn),
+      200
+    );
+    const safeArea = Math.max(0, Math.min(100000, parsedArea || 0));
+    const safeDepth = Math.max(1, Math.min(1000, parsedDepth || 40));
+
+    const buildUnlockedProfile = (savedToCloud: boolean): UnlockedFarmProfile => ({
+      fullName: sanitizeText(fullName, 120),
+      phone: sanitizeText(phone, 32),
+      governorateId: sanitizeText(governorateId, 40),
+      localityAddress: safeLocality,
+      cropOrSpecialty: sanitizeText(cropOrSpecialty, 80),
+      season,
+      areaDunams: safeArea,
+      irrigationSystem: entityType === 'pharmacy' ? 'advisory' : irrigationSystem,
+      wellDepth: safeDepth,
+      savedToCloud,
+      submittedAtIso: new Date().toISOString(),
+    });
+
+    if (!user && entityType === 'farmer') {
+      const localProfile = buildUnlockedProfile(false);
+      onUnlockFarmProfile?.(localProfile);
+      onRegistrationSubmitted?.();
+      setFeedback({
+        type: 'ok',
+        msg: isAr
+          ? 'تم تسجيل بيانات مزرعتك وتفعيل التقدير الذكي (ELSO) والتنبيهات المخصصة لمحافظتك ومحصولك فوراً!'
+          : 'Farm details registered! Your personalized ELSO Smart Estimator and tailored alerts are now unlocked.',
+      });
+      setSubmitting(false);
+      return;
+    }
+
     const path = 'registrations';
     try {
       await addDoc(collection(db, path), {
-        ownerUid: user.uid,
-        ownerEmail: sanitizeText(user.email || 'user@syria-agri.local', 160),
+        ownerUid: user!.uid,
+        ownerEmail: sanitizeText(user!.email || 'user@syria-agri.local', 160),
         entityType,
         fullName: sanitizeText(fullName, 120),
         phone: sanitizeText(phone, 32),
         governorateId: sanitizeText(governorateId, 40),
-        localityAddress: sanitizeText(localityAddress, 200),
+        localityAddress: safeLocality,
         cropOrSpecialty: sanitizeText(cropOrSpecialty, 80),
         season,
-        areaDunams: Math.max(0, Math.min(100000, Number(areaDunams) || 0)),
+        areaDunams: safeArea,
         irrigationSystem: entityType === 'pharmacy' ? 'advisory' : irrigationSystem,
         lat: coords.lat,
         lng: coords.lng,
@@ -208,15 +276,29 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      setFullName('');
-      setPhone('');
-      setLocalityAddress('');
-      setFeedback({
-        type: 'ok',
-        msg: isAr
-          ? 'تم إرسال طلب التسجيل بنجاح! سيظهر موقعك على الخريطة تلقائياً فور اعتماده من المشرفة العليا.'
-          : 'Registration submitted! Your pin will appear automatically on the Syria map once approved by Super Admin.',
-      });
+
+      if (entityType === 'farmer') {
+        const cloudProfile = buildUnlockedProfile(true);
+        onUnlockFarmProfile?.(cloudProfile);
+        onRegistrationSubmitted?.();
+        setFeedback({
+          type: 'ok',
+          msg: isAr
+            ? 'تم تسجيل مزرعتك وحفظها بنجاح، وتفعيل التقدير الذكي (ELSO) والتنبيهات المخصصة لمزرعتك فوراً!'
+            : 'Registration saved! Your personalized ELSO Smart Estimator results and tailored alerts are now unlocked.',
+        });
+      } else {
+        onRegistrationSubmitted?.();
+        setFullName('');
+        setPhone('');
+        setLocalityAddress('');
+        setFeedback({
+          type: 'ok',
+          msg: isAr
+            ? 'تم إرسال طلب التسجيل بنجاح! سيظهر موقعك على الخريطة تلقائياً فور اعتماده من المشرفة العليا.'
+            : 'Registration submitted! Your pin will appear automatically on the Syria map once approved by Super Admin.',
+        });
+      }
     } catch (error) {
       setFeedback({
         type: 'err',
@@ -283,19 +365,48 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   const currentHumidity = todayClimate?.humidity ?? selectedGov.baseHumidity;
   const pinPos = latLngToSvg(lat, lng);
 
-  const formGov = getGovernorateById(governorateId);
+  const fallbackFarmerReg = myRegistrations.find((r) => r.entityType === 'farmer') || null;
+  const effectiveFarmProfile: UnlockedFarmProfile | null =
+    unlockedFarmProfile ||
+    (fallbackFarmerReg
+      ? {
+          fullName: fallbackFarmerReg.fullName,
+          phone: fallbackFarmerReg.phone,
+          governorateId: fallbackFarmerReg.governorateId,
+          localityAddress: fallbackFarmerReg.localityAddress,
+          cropOrSpecialty: fallbackFarmerReg.cropOrSpecialty,
+          season: fallbackFarmerReg.season,
+          areaDunams: fallbackFarmerReg.areaDunams,
+          irrigationSystem: fallbackFarmerReg.irrigationSystem,
+          wellDepth: 40,
+          savedToCloud: true,
+          submittedAtIso: '',
+        }
+      : null);
+
+  const isEstimatorUnlocked = Boolean(effectiveFarmProfile);
+  const estGovId = effectiveFarmProfile?.governorateId || governorateId;
+  const formGov = getGovernorateById(estGovId);
   const elsoGovClimate =
-    ELSO_CLIMATE_2021_2025[governorateId] || ELSO_CLIMATE_2021_2025.damascus;
+    ELSO_CLIMATE_2021_2025[estGovId] || ELSO_CLIMATE_2021_2025.damascus;
   const psh = elsoGovClimate?.avgPeakSunHours ?? formGov.baseSolarKwh;
   const activeEt0 =
-    governorateId === selectedGov.id && todayClimate?.et0Mm
+    estGovId === selectedGov.id && todayClimate?.et0Mm
       ? todayClimate.et0Mm
-      : et0ByGov[governorateId] ??
+      : et0ByGov[estGovId] ??
         Number(Math.max(1.5, 1.5 + (psh - 3.5) * 0.72).toFixed(2));
-  const kc = CROP_KC_MAP[cropOrSpecialty] ?? 0.8;
-  const irrigationEff = IRRIGATION_EFFICIENCY_MAP[irrigationSystem] ?? 0.9;
-  const areaDunamsNum = Math.max(0, Math.min(100000, Number(areaDunams) || 0));
-  const wellDepthNum = Math.max(0, Math.min(1000, Number(wellDepth) || 0));
+  const estCrop = effectiveFarmProfile?.cropOrSpecialty || cropOrSpecialty;
+  const estIrrig = effectiveFarmProfile?.irrigationSystem || irrigationSystem;
+  const kc = CROP_KC_MAP[estCrop] ?? 0.8;
+  const irrigationEff = IRRIGATION_EFFICIENCY_MAP[estIrrig] ?? 0.9;
+  const areaDunamsNum = Math.max(
+    0,
+    Math.min(100000, effectiveFarmProfile?.areaDunams ?? (Number(areaDunams) || 0))
+  );
+  const wellDepthNum = Math.max(
+    0,
+    Math.min(1000, effectiveFarmProfile?.wellDepth ?? (Number(wellDepth) || 0))
+  );
   const areaM2 = areaDunamsNum * 1000;
   const dailyWaterM3 = Number(
     ((areaM2 * (activeEt0 / 1000) * kc) / irrigationEff).toFixed(2)
@@ -309,6 +420,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
       : 0;
   const mountingAreaM2 = Number((panelCount550W * 2.58 * 1.5).toFixed(1));
   const arrayKwp = Number((panelCount550W * 0.55).toFixed(2));
+  const frostGuidance = getFrostPreventiveGuidance(forecast);
 
   return (
     <section
@@ -468,11 +580,10 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
 
                 <div>
                   <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
-                    {isAr ? 'العنوان / المنطقة / القرية' : 'Locality / Village / Street'}
+                    {isAr ? 'العنوان / المنطقة / القرية (اختياري)' : 'Locality / Village (Optional)'}
                   </label>
                   <input
-                    required
-                    minLength={2}
+                    required={entityType === 'pharmacy'}
                     maxLength={200}
                     value={localityAddress}
                     onChange={(e) => setLocalityAddress(e.target.value)}
@@ -542,10 +653,13 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                       </label>
                       <input
                         type="number"
+                        required
                         min={1}
                         max={100000}
+                        step="any"
                         value={areaDunams}
                         onChange={(e) => setAreaDunams(e.target.value)}
+                        placeholder={isAr ? 'مثال: 25' : 'e.g. 25'}
                         className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular focus:outline-none focus:border-emerald-600"
                       />
                     </div>
@@ -576,6 +690,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                       </label>
                       <input
                         type="number"
+                        required
                         min={1}
                         max={1000}
                         step="1"
@@ -590,105 +705,132 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
               </div>
 
               {entityType === 'farmer' && (
-                <div
-                  aria-label={
-                    isAr
-                      ? 'التقدير الذكي للاحتياج المائي والشمسي (ELSO Smart Estimator)'
-                      : 'ELSO Smart Water & Solar Estimator'
-                  }
-                  className="p-4 rounded-xl bg-[#FBF9F5] border border-emerald-700/20 space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#052E1C]/10 pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <span className="w-7 h-7 rounded-lg bg-emerald-700 text-white flex items-center justify-center shrink-0">
-                        <Gauge className="w-4 h-4" aria-hidden="true" />
-                      </span>
-                      <div>
-                        <h4 className="text-xs sm:text-sm font-extrabold text-[#052E1C]">
-                          {isAr
-                            ? 'التقدير الذكي للاحتياج المائي والشمسي (ELSO Smart Estimator)'
-                            : 'ELSO Smart Water & Solar Estimator'}
-                        </h4>
-                        <p className="text-[11px] text-[#052E1C]/65">
-                          {isAr
-                            ? `${formGov.nameAr} · حساب فوري بناءً على المساحة والمحصول ونظام الري وعمق البئر`
-                            : `${formGov.nameEn} · Live sizing from area, crop Kc, irrigation & well head`}
-                        </p>
-                      </div>
+                !isEstimatorUnlocked ? (
+                  <div
+                    aria-label={
+                      isAr
+                        ? 'تسجيل المزرعة لتفعيل التقدير الذكي'
+                        : 'Register to Unlock ELSO Smart Estimator'
+                    }
+                    className="p-4 sm:p-5 rounded-xl bg-[#FBF9F5] border border-emerald-700/20 flex items-start gap-3"
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-emerald-700/10 border border-emerald-700/20 flex items-center justify-center shrink-0 mt-0.5">
+                      <Lock className="w-4 h-4 text-emerald-800" aria-hidden="true" />
                     </div>
-
-                    <div className="flex items-center gap-2 text-[11px] font-mono-tabular font-bold text-[#052E1C]/80 bg-white px-2.5 py-1 rounded-lg border border-[#052E1C]/10">
-                      <span>ET₀: {activeEt0.toFixed(2)} mm</span>
-                      <span aria-hidden="true">·</span>
-                      <span>PSH: {psh.toFixed(2)} h</span>
+                    <div className="space-y-1">
+                      <h4 className="text-xs sm:text-sm font-extrabold text-[#052E1C]">
+                        {isAr
+                          ? 'التقدير الذكي للاحتياج المائي والشمسي (ELSO Smart Estimator)'
+                          : 'ELSO Smart Water & Solar Estimator'}
+                      </h4>
+                      <p className="text-xs sm:text-sm font-semibold text-emerald-900 leading-relaxed">
+                        {isAr
+                          ? 'سجّل بيانات أرضك ومحصولك أعلاه لحساب احتياجك المائي والشمسي بدقة وتفعيل التنبيهات الذكية'
+                          : 'Register your farm details above to calculate your exact water & solar needs and unlock smart alerts'}
+                      </p>
                     </div>
                   </div>
+                ) : (
+                  <div
+                    aria-label={
+                      isAr
+                        ? 'التقدير الذكي للاحتياج المائي والشمسي (ELSO Smart Estimator)'
+                        : 'ELSO Smart Water & Solar Estimator'
+                    }
+                    className="p-4 rounded-xl bg-[#FBF9F5] border border-emerald-700/25 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#052E1C]/10 pb-2.5">
+                      <div className="flex items-center gap-2">
+                        <span className="w-7 h-7 rounded-lg bg-emerald-700 text-white flex items-center justify-center shrink-0">
+                          <Gauge className="w-4 h-4" aria-hidden="true" />
+                        </span>
+                        <div>
+                          <h4 className="text-xs sm:text-sm font-extrabold text-[#052E1C]">
+                            {isAr
+                              ? 'التقدير الذكي للاحتياج المائي والشمسي (ELSO Smart Estimator)'
+                              : 'ELSO Smart Water & Solar Estimator'}
+                          </h4>
+                          <p className="text-[11px] text-[#052E1C]/65">
+                            {isAr
+                              ? `${formGov.nameAr} · حساب مخصص لـ ${effectiveFarmProfile?.fullName || 'مزرعتك'} (${areaDunamsNum} دونم)`
+                              : `${formGov.nameEn} · Personalized for ${effectiveFarmProfile?.fullName || 'your farm'} (${areaDunamsNum} dunams)`}
+                          </p>
+                        </div>
+                      </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div className="p-3 rounded-lg bg-white border border-[#052E1C]/10">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 mb-1">
-                        <Droplets className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>
-                          {isAr ? 'الاحتياج المائي اليومي' : 'Daily Water Need'}
-                        </span>
-                      </div>
-                      <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
-                        {dailyWaterM3}{' '}
-                        <span className="text-xs font-bold text-[#052E1C]/70">
-                          {isAr ? 'م³/يوم' : 'm³/day'}
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-[#052E1C]/60 mt-0.5 font-mono-tabular">
-                        {isAr
-                          ? `Kc ${kc.toFixed(2)} · كفاءة الري ${Math.round(irrigationEff * 100)}%`
-                          : `Kc ${kc.toFixed(2)} · Eff. ${Math.round(irrigationEff * 100)}%`}
+                      <div className="flex items-center gap-2 text-[11px] font-mono-tabular font-bold text-[#052E1C]/80 bg-white px-2.5 py-1 rounded-lg border border-[#052E1C]/10">
+                        <span>ET₀: {activeEt0.toFixed(2)} mm</span>
+                        <span aria-hidden="true">·</span>
+                        <span>PSH: {psh.toFixed(2)} h</span>
                       </div>
                     </div>
 
-                    <div className="p-3 rounded-lg bg-white border border-[#052E1C]/10">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-700 mb-1">
-                        <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>
-                          {isAr ? 'الطاقة الكهربائية اليومية' : 'Daily Electrical Energy'}
-                        </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="p-3 rounded-lg bg-white border border-[#052E1C]/10">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 mb-1">
+                          <Droplets className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {isAr ? 'الاحتياج المائي اليومي' : 'Daily Water Need'}
+                          </span>
+                        </div>
+                        <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
+                          {dailyWaterM3}{' '}
+                          <span className="text-xs font-bold text-[#052E1C]/70">
+                            {isAr ? 'م³/يوم' : 'm³/day'}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[#052E1C]/60 mt-0.5 font-mono-tabular">
+                          {isAr
+                            ? `Kc ${kc.toFixed(2)} · كفاءة الري ${Math.round(irrigationEff * 100)}%`
+                            : `Kc ${kc.toFixed(2)} · Eff. ${Math.round(irrigationEff * 100)}%`}
+                        </div>
                       </div>
-                      <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
-                        {dailyEnergyKwh}{' '}
-                        <span className="text-xs font-bold text-[#052E1C]/70">
-                          {isAr ? 'kWh/يوم' : 'kWh/day'}
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-[#052E1C]/60 mt-0.5 font-mono-tabular">
-                        {isAr
-                          ? `رفع ${wellDepthNum} م · كفاءة الضخ 55%`
-                          : `Head ${wellDepthNum} m · Pump eff. 55%`}
-                      </div>
-                    </div>
 
-                    <div className="p-3 rounded-lg bg-white border border-[#052E1C]/10">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 mb-1">
-                        <Sun className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>
-                          {isAr ? 'الألواح المطلوبة (550W)' : 'Solar Panels (550W)'}
-                        </span>
+                      <div className="p-3 rounded-lg bg-white border border-[#052E1C]/10">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-700 mb-1">
+                          <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {isAr ? 'الطاقة الكهربائية اليومية' : 'Daily Electrical Energy'}
+                          </span>
+                        </div>
+                        <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
+                          {dailyEnergyKwh}{' '}
+                          <span className="text-xs font-bold text-[#052E1C]/70">
+                            {isAr ? 'kWh/يوم' : 'kWh/day'}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[#052E1C]/60 mt-0.5 font-mono-tabular">
+                          {isAr
+                            ? `رفع ${wellDepthNum} م · كفاءة الضخ 55%`
+                            : `Head ${wellDepthNum} m · Pump eff. 55%`}
+                        </div>
                       </div>
-                      <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
-                        {panelCount550W}{' '}
-                        <span className="text-xs font-bold text-[#052E1C]/70">
-                          {isAr ? 'لوح' : 'panels'}
-                        </span>
-                        <span className="text-xs font-bold text-emerald-700 ms-1.5">
-                          ({mountingAreaM2} {isAr ? 'م²' : 'm²'})
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-[#052E1C]/60 mt-0.5 font-mono-tabular">
-                        {isAr
-                          ? `القدرة ${arrayKwp} kWp · مساحة التركيب`
-                          : `${arrayKwp} kWp · Mounting area`}
+
+                      <div className="p-3 rounded-lg bg-white border border-[#052E1C]/10">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 mb-1">
+                          <Sun className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {isAr ? 'الألواح المطلوبة (550W)' : 'Solar Panels (550W)'}
+                          </span>
+                        </div>
+                        <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
+                          {panelCount550W}{' '}
+                          <span className="text-xs font-bold text-[#052E1C]/70">
+                            {isAr ? 'لوح' : 'panels'}
+                          </span>
+                          <span className="text-xs font-bold text-emerald-700 ms-1.5">
+                            ({mountingAreaM2} {isAr ? 'م²' : 'm²'})
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[#052E1C]/60 mt-0.5 font-mono-tabular">
+                          {isAr
+                            ? `القدرة ${arrayKwp} kWp · مساحة التركيب`
+                            : `${arrayKwp} kWp · Mounting area`}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
+                )
               )}
 
               {/* Interactive Mini Coordinate Picker on Syria Map */}
@@ -744,13 +886,19 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-xs text-[#052E1C]/60">
-                  {user
-                    ? `${isAr ? 'مسجل كـ' : 'Signed in as'} ${user.email}`
-                    : isAr
-                      ? 'يتطلب تسجيل الدخول بحساب Google لإرسال الطلب'
-                      : 'Requires Google Sign-In to submit'}
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <span className="text-xs text-[#052E1C]/65">
+                  {entityType === 'farmer'
+                    ? user
+                      ? `${isAr ? 'مسجل كـ' : 'Signed in as'} ${user.email}`
+                      : isAr
+                        ? 'تسجيل فوري للمزارعين لتفعيل التقدير الذكي والتنبيهات'
+                        : 'Instant farm registration to unlock ELSO sizing & smart alerts'
+                    : user
+                      ? `${isAr ? 'مسجل كـ' : 'Signed in as'} ${user.email}`
+                      : isAr
+                        ? 'يتطلب تسجيل الدخول بحساب Google لاعتماد الصيدلية'
+                        : 'Requires Google Sign-In for pharmacy approval'}
                 </span>
                 <button
                   type="submit"
@@ -759,41 +907,86 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                 >
                   {submitting
                     ? isAr
-                      ? 'جاري الإرسال...'
-                      : 'Submitting...'
-                    : user
+                      ? 'جاري التسجيل والحساب...'
+                      : 'Registering & Calculating...'
+                    : entityType === 'farmer'
                       ? isAr
-                        ? 'إرسال للاعتماد'
-                        : 'Submit for Approval'
-                      : isAr
-                        ? 'تسجيل الدخول وإرسال'
-                        : 'Sign In & Submit'}
+                        ? 'تسجيل وتفعيل التقدير الذكي'
+                        : 'Register & Calculate'
+                      : user
+                        ? isAr
+                          ? 'إرسال للاعتماد'
+                          : 'Submit for Approval'
+                        : isAr
+                          ? 'تسجيل الدخول وإرسال'
+                          : 'Sign In & Submit'}
                 </button>
               </div>
             </form>
 
-            {/* Right Column: Farmer Climate Recommendations & My Submissions */}
+            {/* Right Column: Tailored Alerts (Strictly Gated Behind Registration) & My Submissions */}
             <div className="lg:col-span-5 space-y-5">
-              {/* Tailored Climate Card */}
-              <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-6">
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
-                    <Droplets className="w-4 h-4" />
+              {/* Tailored Climate & Frost Alerts Card */}
+              {!isEstimatorUnlocked ? (
+                <div className="bg-white border border-emerald-700/20 rounded-2xl p-6 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
+                    <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {isAr
+                        ? 'التنبيهات الذكية للري والصقيع مقفلة'
+                        : 'Smart Irrigation & Frost Alerts Locked'}
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-[#052E1C]/80 leading-relaxed">
                     {isAr
-                      ? `توصية الري والطاقة · ${selectedGov.nameAr}`
-                      : `Solar & Irrigation Advice · ${selectedGov.nameEn}`}
-                  </span>
-                  <span className="text-xs font-mono-tabular text-[#052E1C]/60">
-                    {todayClimate ? `${todayClimate.solarKwh} kWh/m²` : ''}
-                  </span>
+                      ? 'سجّل بيانات أرضك ومحصولك أعلاه لحساب احتياجك المائي والشمسي بدقة وتفعيل التنبيهات الذكية'
+                      : 'Register your farm details above to calculate your exact water & solar needs and unlock smart alerts'}
+                  </p>
                 </div>
-                <p className="text-sm font-bold text-[#052E1C] mb-1.5">
-                  {isAr ? recommendation.solarWindowAr : recommendation.solarWindowEn}
-                </p>
-                <p className="text-xs text-[#052E1C]/75 leading-relaxed">
-                  {isAr ? recommendation.irrigationActionAr : recommendation.irrigationActionEn}
-                </p>
-              </div>
+              ) : (
+                <div className="bg-white border border-emerald-600/25 rounded-2xl p-6 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-emerald-700 flex items-center gap-1.5">
+                      <Droplets className="w-4 h-4" />
+                      {isAr
+                        ? `التنبيهات المخصصة · ${formGov.nameAr}`
+                        : `Tailored Farm Alerts · ${formGov.nameEn}`}
+                    </span>
+                    <span className="text-xs font-mono-tabular text-[#052E1C]/65">
+                      {todayClimate ? `${todayClimate.solarKwh} kWh/m²` : `${psh} PSH`}
+                    </span>
+                  </div>
+
+                  {effectiveFarmProfile && (
+                    <div className="text-[11px] font-bold text-[#052E1C] bg-[#FBF9F5] border border-[#052E1C]/10 rounded-lg px-3 py-1.5">
+                      {effectiveFarmProfile.fullName} · {effectiveFarmProfile.areaDunams}{' '}
+                      {isAr ? 'دونم' : 'dunams'} ·{' '}
+                      {CROP_LABELS[effectiveFarmProfile.cropOrSpecialty as keyof typeof CROP_LABELS]?.[
+                        isAr ? 'ar' : 'en'
+                      ] || effectiveFarmProfile.cropOrSpecialty}
+                    </div>
+                  )}
+
+                  <div>
+                    <p className="text-sm font-bold text-[#052E1C] mb-1">
+                      {isAr ? recommendation.solarWindowAr : recommendation.solarWindowEn}
+                    </p>
+                    <p className="text-xs text-[#052E1C]/75 leading-relaxed">
+                      {isAr ? recommendation.irrigationActionAr : recommendation.irrigationActionEn}
+                    </p>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[#052E1C]/10 space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-sky-900">
+                      <Snowflake className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                      <span>{isAr ? frostGuidance.titleAr : frostGuidance.titleEn}</span>
+                    </div>
+                    <p className="text-xs text-[#052E1C]/75 leading-relaxed">
+                      {isAr ? frostGuidance.adviceAr : frostGuidance.adviceEn}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {/* User's Registrations & Status */}
               <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-6">
@@ -801,19 +994,39 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                   {isAr ? 'طلباتي وسجل الاعتماد' : 'My Registration Applications'}
                 </h4>
                 {!user ? (
-                  <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 text-xs text-[#052E1C]/75 flex items-center justify-between gap-3">
-                    <span>
-                      {isAr
-                        ? 'سجّل الدخول لعرض حالة طلبات مزرعتك أو صيدليتك.'
-                        : 'Sign in to track your farm or pharmacy approval status.'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={onRequireSignIn}
-                      className="px-3 py-1.5 rounded-lg bg-[#052E1C] text-white font-bold whitespace-nowrap cursor-pointer"
-                    >
-                      {isAr ? 'دخول' : 'Sign In'}
-                    </button>
+                  <div className="space-y-3">
+                    {effectiveFarmProfile && (
+                      <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-600/25">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold text-[#052E1C]">
+                            {effectiveFarmProfile.fullName}
+                          </span>
+                          <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {isAr ? 'مفعّل محلياً' : 'Active'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#052E1C]/75 mt-1">
+                          {isAr ? formGov.nameAr : formGov.nameEn} · {effectiveFarmProfile.areaDunams}{' '}
+                          {isAr ? 'دونم' : 'dunams'} · {effectiveFarmProfile.wellDepth}{' '}
+                          {isAr ? 'م بئر' : 'm well'}
+                        </p>
+                      </div>
+                    )}
+                    <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 text-xs text-[#052E1C]/75 flex items-center justify-between gap-3">
+                      <span>
+                        {isAr
+                          ? 'سجّل الدخول بحساب Google لعرض حالة اعتماد الموقع على الخريطة الوطنية.'
+                          : 'Sign in with Google to track your farm or pharmacy national map approval.'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onRequireSignIn}
+                        className="px-3 py-1.5 rounded-lg bg-[#052E1C] text-white font-bold whitespace-nowrap cursor-pointer"
+                      >
+                        {isAr ? 'دخول' : 'Sign In'}
+                      </button>
+                    </div>
                   </div>
                 ) : myRegistrations.length === 0 ? (
                   <p className="text-xs text-[#052E1C]/65">

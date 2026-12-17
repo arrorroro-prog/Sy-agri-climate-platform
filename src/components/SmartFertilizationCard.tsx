@@ -267,6 +267,7 @@ interface SmartFertilizationCardProps {
   activeDay?: DailyClimatePoint;
   loading: boolean;
   onOpenAdvisorySection: () => void;
+  onIrrigationEngaged?: () => void;
   embedded?: boolean;
 }
 
@@ -277,6 +278,7 @@ export const SmartFertilizationCard: React.FC<SmartFertilizationCardProps> = ({
   activeDay,
   loading,
   onOpenAdvisorySection,
+  onIrrigationEngaged,
   embedded = false,
 }) => {
   const isAr = lang === 'ar';
@@ -397,7 +399,10 @@ export const SmartFertilizationCard: React.FC<SmartFertilizationCardProps> = ({
               <button
                 key={crop.id}
                 type="button"
-                onClick={() => setSelectedCropId(crop.id)}
+                onClick={() => {
+                  setSelectedCropId(crop.id);
+                  onIrrigationEngaged?.();
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
                   isSelected
                     ? 'gloss-emerald text-white shadow-xs'

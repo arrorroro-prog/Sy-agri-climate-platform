@@ -13,7 +13,6 @@ import {
 } from 'firebase/firestore';
 import {
   OperationType,
-  SAFE_ID_REGEX,
   auth,
   db,
   handleFirestoreError,
@@ -37,9 +36,17 @@ import {
   NotificationRecord,
   PlatformRole,
   RegistrationRecord,
+  UnlockedFarmProfile,
+  VisitorActionType,
   VisitorFeedbackRecord,
   VisitorSessionRecord,
 } from './types';
+import {
+  VISITOR_SESSION_CREATED_KEY,
+  detectTrafficSource,
+  getOrCreateVisitorSessionId,
+  isGenuineExternalVisitor,
+} from './utils/visitorAnalytics';
 import { SYRIA_GOVERNORATES, getGovernorateById } from './data/syriaData';
 import {
   ARCHIVE_GOVERNORATES,
@@ -108,31 +115,6 @@ function getDamascusDayKey(date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-function getOrCreateVisitorSessionId(): string | null {
-  try {
-    const storageKey = 'syria_agri_visitor_session_id';
-    const existingId = sessionStorage.getItem(storageKey);
-    if (
-      existingId &&
-      SAFE_ID_REGEX.test(existingId) &&
-      existingId.length >= 12 &&
-      existingId.length <= 128
-    ) {
-      return existingId;
-    }
-    const randomPart =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID().replace(/-/g, '')
-        : `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
-    const freshId = `vs_${Date.now().toString(36)}_${randomPart.slice(0, 16)}`;
-    sessionStorage.setItem(storageKey, freshId);
-    sessionStorage.removeItem('syria_agri_visitor_created');
-    return freshId;
-  } catch {
-    return null;
-  }
-}
-
 function MainPlatform() {
   const [lang, setLang] = useState<Language>('ar');
   const [user, setUser] = useState<User | null>(null);
@@ -196,7 +178,51 @@ function MainPlatform() {
     arrivedAtMs: number;
   } | null>(null);
   const initialVisitorLoadRef = useRef(true);
-  const visitorRecordedGovRef = useRef<string | null>(null);
+  const visitorSyncedSignatureRef = useRef<string>('');
+  const [visitorEngagement, setVisitorEngagement] = useState<{
+    calculatedSolar: boolean;
+    calculatedIrrigation: boolean;
+    submittedFeedback: boolean;
+    submittedRegistration: boolean;
+    lastAction: VisitorActionType;
+  }>({
+    calculatedSolar: false,
+    calculatedIrrigation: false,
+    submittedFeedback: false,
+    submittedRegistration: false,
+    lastAction: 'browsing',
+  });
+
+  const recordVisitorAction = (action: Exclude<VisitorActionType, 'browsing'>) => {
+    setVisitorEngagement((prev) => {
+      const nextSolar =
+        prev.calculatedSolar || action === 'solar_calc' || action === 'registration';
+      const nextIrrigation =
+        prev.calculatedIrrigation ||
+        action === 'irrigation_calc' ||
+        action === 'registration';
+      const nextFeedback = prev.submittedFeedback || action === 'feedback';
+      const nextReg = prev.submittedRegistration || action === 'registration';
+
+      if (
+        prev.calculatedSolar === nextSolar &&
+        prev.calculatedIrrigation === nextIrrigation &&
+        prev.submittedFeedback === nextFeedback &&
+        prev.submittedRegistration === nextReg &&
+        prev.lastAction === action
+      ) {
+        return prev;
+      }
+
+      return {
+        calculatedSolar: nextSolar,
+        calculatedIrrigation: nextIrrigation,
+        submittedFeedback: nextFeedback,
+        submittedRegistration: nextReg,
+        lastAction: action,
+      };
+    });
+  };
 
   // Notifications & Audio state
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
@@ -251,6 +277,37 @@ function MainPlatform() {
     if (isSuperAdmin && requestedRole === 'admin') return 'admin';
     return 'engineer';
   }, [user, requestedRole, isSuperAdmin]);
+
+  const [unlockedFarmProfile, setUnlockedFarmProfile] = useState<UnlockedFarmProfile | null>(
+    () => {
+      try {
+        const raw = localStorage.getItem('syria_agri_unlocked_farm_profile');
+        return raw ? (JSON.parse(raw) as UnlockedFarmProfile) : null;
+      } catch {
+        return null;
+      }
+    }
+  );
+
+  useEffect(() => {
+    try {
+      if (unlockedFarmProfile) {
+        localStorage.setItem(
+          'syria_agri_unlocked_farm_profile',
+          JSON.stringify(unlockedFarmProfile)
+        );
+      } else {
+        localStorage.removeItem('syria_agri_unlocked_farm_profile');
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [unlockedFarmProfile]);
+
+  const isFarmerAlertsUnlocked =
+    activeRole !== 'farmer' ||
+    Boolean(unlockedFarmProfile) ||
+    myRegistrations.some((r) => r.entityType === 'farmer');
 
   const langRef = useRef<Language>(lang);
 
@@ -555,9 +612,12 @@ function MainPlatform() {
     };
   }, [authReady, user?.uid, isSuperAdmin, firestoreOnline]);
 
-  // Background Anonymous Visitor Radar Beacon (Zero-PII, no login required, non-intrusive)
+  // Background External Visitor Radar Beacon:
+  // Strictly logs genuine external visitors on sy-agri-climate-platform.pages.dev,
+  // excluding Admin (a.r.r.orroro@gmail.com) and Google AI Studio preview iframe sessions.
   useEffect(() => {
     if (firestoreOnline !== true) return;
+    if (!isGenuineExternalVisitor(user, authReady)) return;
     if (!ARCHIVE_GOVERNORATES.some((g) => g.id === selectedGovId)) return;
 
     const sid = getOrCreateVisitorSessionId();
@@ -565,22 +625,32 @@ function MainPlatform() {
 
     let alreadyCreated = false;
     try {
-      alreadyCreated = sessionStorage.getItem('syria_agri_visitor_created') === '1';
+      alreadyCreated = sessionStorage.getItem(VISITOR_SESSION_CREATED_KEY) === '1';
     } catch {
       alreadyCreated = false;
     }
 
-    if (alreadyCreated && visitorRecordedGovRef.current === selectedGovId) {
+    const signature = [
+      selectedGovId,
+      visitorEngagement.calculatedSolar ? 1 : 0,
+      visitorEngagement.calculatedIrrigation ? 1 : 0,
+      visitorEngagement.submittedFeedback ? 1 : 0,
+      visitorEngagement.submittedRegistration ? 1 : 0,
+      visitorEngagement.lastAction,
+    ].join('|');
+
+    if (alreadyCreated && visitorSyncedSignatureRef.current === signature) {
       return;
     }
 
     let cancelled = false;
-    const delayMs = alreadyCreated ? 700 : 0;
+    const delayMs = alreadyCreated ? 900 : 150;
     const timer = window.setTimeout(() => {
       void (async () => {
         if (cancelled) return;
         const sessionRef = doc(db, 'visitorSessions', sid);
         const dayKey = getDamascusDayKey();
+        const { trafficSource, referrerHost } = detectTrafficSource();
 
         if (!alreadyCreated) {
           try {
@@ -588,12 +658,19 @@ function MainPlatform() {
               sessionId: sid,
               governorateId: selectedGovId,
               dayKey,
+              trafficSource,
+              referrerHost,
+              calculatedSolar: visitorEngagement.calculatedSolar,
+              calculatedIrrigation: visitorEngagement.calculatedIrrigation,
+              submittedFeedback: visitorEngagement.submittedFeedback,
+              submittedRegistration: visitorEngagement.submittedRegistration,
+              lastAction: visitorEngagement.lastAction,
               visitedAt: serverTimestamp(),
               lastSeenAt: serverTimestamp(),
             });
-            visitorRecordedGovRef.current = selectedGovId;
+            visitorSyncedSignatureRef.current = signature;
             try {
-              sessionStorage.setItem('syria_agri_visitor_created', '1');
+              sessionStorage.setItem(VISITOR_SESSION_CREATED_KEY, '1');
             } catch {
               // Ignore storage errors
             }
@@ -609,9 +686,14 @@ function MainPlatform() {
             await updateDoc(sessionRef, {
               governorateId: selectedGovId,
               dayKey,
+              calculatedSolar: visitorEngagement.calculatedSolar,
+              calculatedIrrigation: visitorEngagement.calculatedIrrigation,
+              submittedFeedback: visitorEngagement.submittedFeedback,
+              submittedRegistration: visitorEngagement.submittedRegistration,
+              lastAction: visitorEngagement.lastAction,
               lastSeenAt: serverTimestamp(),
             });
-            visitorRecordedGovRef.current = selectedGovId;
+            visitorSyncedSignatureRef.current = signature;
           } catch (err) {
             const code =
               err && typeof err === 'object' && 'code' in err
@@ -623,10 +705,17 @@ function MainPlatform() {
                   sessionId: sid,
                   governorateId: selectedGovId,
                   dayKey,
+                  trafficSource,
+                  referrerHost,
+                  calculatedSolar: visitorEngagement.calculatedSolar,
+                  calculatedIrrigation: visitorEngagement.calculatedIrrigation,
+                  submittedFeedback: visitorEngagement.submittedFeedback,
+                  submittedRegistration: visitorEngagement.submittedRegistration,
+                  lastAction: visitorEngagement.lastAction,
                   visitedAt: serverTimestamp(),
                   lastSeenAt: serverTimestamp(),
                 });
-                visitorRecordedGovRef.current = selectedGovId;
+                visitorSyncedSignatureRef.current = signature;
               } catch {
                 // Keep background visitor telemetry non-blocking
               }
@@ -646,7 +735,7 @@ function MainPlatform() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [firestoreOnline, selectedGovId]);
+  }, [firestoreOnline, authReady, user, selectedGovId, visitorEngagement]);
 
   // Super Admin global listeners (strictly gated on isSuperAdmin and Firestore reachability)
   useEffect(() => {
@@ -780,6 +869,8 @@ function MainPlatform() {
     linkedinCopyText: string;
     instagramCopyText: string;
   }>(() => {
+    const buildShareUrl = (source: string) =>
+      `https://sy-agri-climate-platform.pages.dev/?gov=${encodeURIComponent(selectedGov.id)}&utm_source=${source}`;
     const platformShareUrl = `https://sy-agri-climate-platform.pages.dev/?gov=${encodeURIComponent(selectedGov.id)}`;
 
     const operationalSummaryAr = `${frostGuidance.titleAr}: ${frostGuidance.adviceAr} · ${recommendation.irrigationActionAr} · ${recommendation.solarWindowAr}`;
@@ -788,39 +879,50 @@ function MainPlatform() {
     const xCompactSummaryAr = `${frostGuidance.titleAr} — ${recommendation.solarWindowAr}`;
     const xCompactSummaryEn = `${frostGuidance.titleEn} — ${recommendation.solarWindowEn}`;
 
-    const whatsappTelegramText =
+    const whatsappUrl = buildShareUrl('whatsapp');
+    const telegramUrl = buildShareUrl('telegram');
+    const facebookUrl = buildShareUrl('facebook');
+    const linkedInUrl = buildShareUrl('linkedin');
+    const xUrl = buildShareUrl('x');
+
+    const whatsappText =
       lang === 'ar'
-        ? `🌿 النشرة الزراعية والمناخية الحية لمحافظة ${selectedGov.nameAr} من منظومة ELSO:\n${operationalSummaryAr}\n🔗 تابع التوقعات الحية لمحافظتك مجاناً: ${platformShareUrl}\n#المنصات_الزراعية #الزراعة_الذكية #سوريا`
-        : `🌿 Live Agri-Climate Bulletin for ${selectedGov.nameEn} from ELSO:\n${operationalSummaryEn}\n🔗 Track free live forecasts for your governorate: ${platformShareUrl}\n#AgriTech #SmartFarming #Syria`;
+        ? `🌿 النشرة الزراعية والمناخية الحية لمحافظة ${selectedGov.nameAr} من منظومة ELSO:\n${operationalSummaryAr}\n🔗 تابع التوقعات الحية لمحافظتك مجاناً: ${whatsappUrl}\n#المنصات_الزراعية #الزراعة_الذكية #سوريا`
+        : `🌿 Live Agri-Climate Bulletin for ${selectedGov.nameEn} from ELSO:\n${operationalSummaryEn}\n🔗 Track free live forecasts for your governorate: ${whatsappUrl}\n#AgriTech #SmartFarming #Syria`;
+
+    const telegramText =
+      lang === 'ar'
+        ? `🌿 النشرة الزراعية والمناخية الحية لمحافظة ${selectedGov.nameAr} من منظومة ELSO:\n${operationalSummaryAr}\n🔗 تابع التوقعات الحية لمحافظتك مجاناً: ${telegramUrl}\n#المنصات_الزراعية #الزراعة_الذكية #سوريا`
+        : `🌿 Live Agri-Climate Bulletin for ${selectedGov.nameEn} from ELSO:\n${operationalSummaryEn}\n🔗 Track free live forecasts for your governorate: ${telegramUrl}\n#AgriTech #SmartFarming #Syria`;
 
     const facebookQuoteText =
       lang === 'ar'
-        ? `🌱 قرارات زراعية أدق وحماية لمحاصيلك في محافظة ${selectedGov.nameAr}!\n${operationalSummaryAr}\nاكتشف منظومة الزراعة الذكية والتنبؤ المناخي (ELSO) لـ 14 محافظة سورية مجاناً:\n${platformShareUrl}\n#المنصات_الزراعية #الزراعة_الذكية #مزارعي_سوريا #التنبؤ_المناخي #الطاقة_الشمسية`
-        : `🌱 Smarter farming decisions & crop protection in ${selectedGov.nameEn}!\n${operationalSummaryEn}\nExplore the Smart Agriculture & Climate Forecasting Platform (ELSO) across 14 Syrian governorates for free:\n${platformShareUrl}\n#AgriTech #SmartFarming #SyrianFarmers #ClimateForecast #SolarEnergy`;
+        ? `🌱 قرارات زراعية أدق وحماية لمحاصيلك في محافظة ${selectedGov.nameAr}!\n${operationalSummaryAr}\nاكتشف منظومة الزراعة الذكية والتنبؤ المناخي (ELSO) لـ 14 محافظة سورية مجاناً:\n${facebookUrl}\n#المنصات_الزراعية #الزراعة_الذكية #مزارعي_سوريا #التنبؤ_المناخي #الطاقة_الشمسية`
+        : `🌱 Smarter farming decisions & crop protection in ${selectedGov.nameEn}!\n${operationalSummaryEn}\nExplore the Smart Agriculture & Climate Forecasting Platform (ELSO) across 14 Syrian governorates for free:\n${facebookUrl}\n#AgriTech #SmartFarming #SyrianFarmers #ClimateForecast #SolarEnergy`;
 
     const linkedInText =
       lang === 'ar'
-        ? `📊 قراءة تحليلية ومناخية حية لمحافظة ${selectedGov.nameAr} عبر منظومة ELSO:\n${operationalSummaryAr}\nنموذج يجمع بين النمذجة الفيزيائية للفقد الحراري (ELSO)، علم البيانات، وبيانات الأرصاد الجوية الحية لدعم القطاع الزراعي والطاقي في سوريا.\n🔗 استكشف المنصة: ${platformShareUrl}\n#المنصات_الزراعية #علم_البيانات #الزراعة_الذكية #الطاقة_المتجددة #AgriTech #DataScience #ELSO`
-        : `📊 Live Climate & Agronomic Analysis for ${selectedGov.nameEn} via ELSO:\n${operationalSummaryEn}\nCombining physical thermal-loss modeling (ELSO), data science, and live weather data to empower agriculture and clean energy in Syria.\n🔗 Explore the platform: ${platformShareUrl}\n#AgriTech #DataScience #SmartFarming #RenewableEnergy #ELSO`;
+        ? `📊 قراءة تحليلية ومناخية حية لمحافظة ${selectedGov.nameAr} عبر منظومة ELSO:\n${operationalSummaryAr}\nنموذج يجمع بين النمذجة الفيزيائية للفقد الحراري (ELSO)، علم البيانات، وبيانات الأرصاد الجوية الحية لدعم القطاع الزراعي والطاقي في سوريا.\n🔗 استكشف المنصة: ${linkedInUrl}\n#المنصات_الزراعية #علم_البيانات #الزراعة_الذكية #الطاقة_المتجددة #AgriTech #DataScience #ELSO`
+        : `📊 Live Climate & Agronomic Analysis for ${selectedGov.nameEn} via ELSO:\n${operationalSummaryEn}\nCombining physical thermal-loss modeling (ELSO), data science, and live weather data to empower agriculture and clean energy in Syria.\n🔗 Explore the platform: ${linkedInUrl}\n#AgriTech #DataScience #SmartFarming #RenewableEnergy #ELSO`;
 
     const instagramText =
       lang === 'ar'
-        ? `🌿 حالة الطقس والتوصية الزراعية اليوم في ${selectedGov.nameAr} من منظومة ELSO ☀️💧\n${operationalSummaryAr}\nرابط المنصة في البايو أو عبر: ${platformShareUrl}\n#المنصات_الزراعية #الزراعة_الذكية #زراعة #سوريا #اللاذقية #دمشق #حمص #حلب #طاقة_شمسية`
-        : `🌿 Today's Weather & Agri Advisory in ${selectedGov.nameEn} from ELSO ☀️💧\n${operationalSummaryEn}\nPlatform link in bio or at: ${platformShareUrl}\n#AgriTech #SmartFarming #Agriculture #Syria #SolarEnergy`;
+        ? `🌿 حالة الطقس والتوصية الزراعية اليوم في ${selectedGov.nameAr} من منظومة ELSO ☀️💧\n${operationalSummaryAr}\nرابط المنصة في البايو أو عبر: ${buildShareUrl('instagram')}\n#المنصات_الزراعية #الزراعة_الذكية #زراعة #سوريا #اللاذقية #دمشق #حمص #حلب #طاقة_شمسية`
+        : `🌿 Today's Weather & Agri Advisory in ${selectedGov.nameEn} from ELSO ☀️💧\n${operationalSummaryEn}\nPlatform link in bio or at: ${buildShareUrl('instagram')}\n#AgriTech #SmartFarming #Agriculture #Syria #SolarEnergy`;
 
     const xTweetText =
       lang === 'ar'
-        ? `🌦️ التوصية الزراعية الحية لـ ${selectedGov.nameAr} عبر منظومة ELSO: ${xCompactSummaryAr} 🔗 ${platformShareUrl} #المنصات_الزراعية #الزراعة_الذكية #سوريا`
-        : `🌦️ Live Agri Advisory for ${selectedGov.nameEn} via ELSO: ${xCompactSummaryEn} 🔗 ${platformShareUrl} #AgriTech #SmartFarming #Syria`;
+        ? `🌦️ التوصية الزراعية الحية لـ ${selectedGov.nameAr} عبر منظومة ELSO: ${xCompactSummaryAr} 🔗 ${xUrl} #المنصات_الزراعية #الزراعة_الذكية #سوريا`
+        : `🌦️ Live Agri Advisory for ${selectedGov.nameEn} via ELSO: ${xCompactSummaryEn} 🔗 ${xUrl} #AgriTech #SmartFarming #Syria`;
 
     return {
       linkedinCopyText: linkedInText,
       instagramCopyText: instagramText,
       shareLinks: {
-        whatsappShareUrl: `https://wa.me/?text=${encodeURIComponent(whatsappTelegramText)}`,
-        telegramShareUrl: `https://t.me/share/url?url=${encodeURIComponent(platformShareUrl)}&text=${encodeURIComponent(whatsappTelegramText)}`,
-        facebookShareUrl: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(platformShareUrl)}&quote=${encodeURIComponent(facebookQuoteText)}`,
-        linkedinShareUrl: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(platformShareUrl)}`,
+        whatsappShareUrl: `https://wa.me/?text=${encodeURIComponent(whatsappText)}`,
+        telegramShareUrl: `https://t.me/share/url?url=${encodeURIComponent(telegramUrl)}&text=${encodeURIComponent(telegramText)}`,
+        facebookShareUrl: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(facebookUrl)}&quote=${encodeURIComponent(facebookQuoteText)}`,
+        linkedinShareUrl: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(linkedInUrl || platformShareUrl)}`,
         xShareUrl: `https://twitter.com/intent/tweet?text=${encodeURIComponent(xTweetText)}`,
         instagramShareUrl: 'https://www.instagram.com/',
       },
@@ -1369,6 +1471,7 @@ function MainPlatform() {
                 soundEnabled={soundEnabled}
                 onForecastSaved={() => setSummaryRefreshTrigger((n) => n + 1)}
                 summaryRefreshTrigger={summaryRefreshTrigger}
+                alertsUnlocked={isFarmerAlertsUnlocked}
               />
 
               {activeMainTab === 'overview' && activeRole === 'farmer' && (
@@ -1376,6 +1479,7 @@ function MainPlatform() {
                   lang={lang}
                   selectedGov={selectedGov}
                   firestoreOnline={firestoreOnline}
+                  onFeedbackSubmitted={() => recordVisitorAction('feedback')}
                 />
               )}
 
@@ -1389,6 +1493,7 @@ function MainPlatform() {
                     activeDay={todayClimate}
                     loading={forecastLoading}
                     onOpenAdvisorySection={() => navigateToTab('market', 'ecosystem-section')}
+                    onIrrigationEngaged={() => recordVisitorAction('irrigation_calc')}
                     embedded={true}
                   />
 
@@ -1427,6 +1532,12 @@ function MainPlatform() {
                     onSendSpecsToChat={(summarySubject) =>
                       openGuidedChat('agronomy', summarySubject, 'support_admin')
                     }
+                    onSolarCalculated={(app) => {
+                      recordVisitorAction('solar_calc');
+                      if (app === 'irrigation_pumps') {
+                        recordVisitorAction('irrigation_calc');
+                      }
+                    }}
                     externalAppPreset={elsoPreset}
                     simplifiedMode={activeRole === 'farmer'}
                     embedded={true}
@@ -1517,11 +1628,19 @@ function MainPlatform() {
                     isSuperAdmin={isSuperAdmin}
                     approvedRole={approvedRole}
                     selectedGov={selectedGov}
+                    forecast={forecast}
                     todayClimate={todayClimate}
                     recommendation={recommendation}
                     myRegistrations={myRegistrations}
                     advisories={advisories}
                     initialPortalGovId={portalGovId}
+                    unlockedFarmProfile={unlockedFarmProfile}
+                    onUnlockFarmProfile={(profile) => {
+                      setUnlockedFarmProfile(profile);
+                      setSelectedGovId(profile.governorateId);
+                      recordVisitorAction('registration');
+                    }}
+                    onRegistrationSubmitted={() => recordVisitorAction('registration')}
                     onRequireSignIn={handleSignIn}
                     onOpenChatTopic={(topic, subject, targetUid) =>
                       openGuidedChat(topic, subject, targetUid || 'support_admin')
@@ -1561,6 +1680,7 @@ function MainPlatform() {
                       visitorSessions={visitorSessions}
                       visitorFeedback={visitorFeedback}
                       lastNewVisitorEvent={lastNewVisitorEvent}
+                      onVisitorRadarCleared={() => setLastNewVisitorEvent(null)}
                       onOpenChatDrawer={() => setChatOpen(true)}
                       embedded={true}
                     />
