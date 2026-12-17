@@ -17,6 +17,9 @@ import {
   Clock,
   XCircle,
   MessageSquare,
+  Sun,
+  Zap,
+  Gauge,
 } from 'lucide-react';
 import {
   AdvisoryRecord,
@@ -45,6 +48,24 @@ import {
   handleFirestoreError,
   sanitizeText,
 } from '../firebase';
+import { ELSO_CLIMATE_2021_2025 } from '../data/elsoDataset';
+import { fetchGovernorateForecast } from '../services/climateService';
+
+const CROP_KC_MAP: Record<string, number> = {
+  citrus: 0.7,
+  olives: 0.65,
+  wheat: 0.85,
+  cotton: 0.95,
+  vegetables: 1.0,
+};
+
+const IRRIGATION_EFFICIENCY_MAP: Record<IrrigationSystem, number> = {
+  solar_pump: 0.9,
+  drip: 0.9,
+  sprinkler: 0.75,
+  surface: 0.6,
+  advisory: 0.9,
+};
 
 interface EcosystemSectionProps {
   lang: Language;
@@ -90,6 +111,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   const [season, setSeason] = useState<SeasonType>('all');
   const [areaDunams, setAreaDunams] = useState('25');
   const [irrigationSystem, setIrrigationSystem] = useState<IrrigationSystem>('solar_pump');
+  const [wellDepth, setWellDepth] = useState('40');
+  const [et0ByGov, setEt0ByGov] = useState<Record<string, number>>({});
   const [lat, setLat] = useState(selectedGov.lat);
   const [lng, setLng] = useState(selectedGov.lng);
   const [submitting, setSubmitting] = useState(false);
@@ -114,6 +137,31 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
       setLng(gov.lng);
     }
   }, [initialPortalGovId]);
+
+  useEffect(() => {
+    if (governorateId === selectedGov.id && todayClimate?.et0Mm) {
+      return;
+    }
+    if (et0ByGov[governorateId] !== undefined) {
+      return;
+    }
+    let cancelled = false;
+    const gov = getGovernorateById(governorateId);
+    fetchGovernorateForecast(gov)
+      .then((res) => {
+        if (cancelled) return;
+        const firstEt0 = res.days[0]?.et0Mm;
+        if (typeof firstEt0 === 'number' && Number.isFinite(firstEt0)) {
+          setEt0ByGov((prev) => ({ ...prev, [governorateId]: firstEt0 }));
+        }
+      })
+      .catch(() => {
+        // Fallback ET0 baseline remains active
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [governorateId, selectedGov.id, todayClimate?.et0Mm, et0ByGov]);
 
   const handleGovChange = (newGovId: string) => {
     setGovernorateId(newGovId);
@@ -234,6 +282,33 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
 
   const currentHumidity = todayClimate?.humidity ?? selectedGov.baseHumidity;
   const pinPos = latLngToSvg(lat, lng);
+
+  const formGov = getGovernorateById(governorateId);
+  const elsoGovClimate =
+    ELSO_CLIMATE_2021_2025[governorateId] || ELSO_CLIMATE_2021_2025.damascus;
+  const psh = elsoGovClimate?.avgPeakSunHours ?? formGov.baseSolarKwh;
+  const activeEt0 =
+    governorateId === selectedGov.id && todayClimate?.et0Mm
+      ? todayClimate.et0Mm
+      : et0ByGov[governorateId] ??
+        Number(Math.max(1.5, 1.5 + (psh - 3.5) * 0.72).toFixed(2));
+  const kc = CROP_KC_MAP[cropOrSpecialty] ?? 0.8;
+  const irrigationEff = IRRIGATION_EFFICIENCY_MAP[irrigationSystem] ?? 0.9;
+  const areaDunamsNum = Math.max(0, Math.min(100000, Number(areaDunams) || 0));
+  const wellDepthNum = Math.max(0, Math.min(1000, Number(wellDepth) || 0));
+  const areaM2 = areaDunamsNum * 1000;
+  const dailyWaterM3 = Number(
+    ((areaM2 * (activeEt0 / 1000) * kc) / irrigationEff).toFixed(2)
+  );
+  const dailyEnergyKwh = Number(
+    ((2.725 * dailyWaterM3 * wellDepthNum) / (0.55 * 1000)).toFixed(2)
+  );
+  const panelCount550W =
+    dailyEnergyKwh > 0 && psh > 0
+      ? Math.max(1, Math.ceil(dailyEnergyKwh / (psh * 0.55)))
+      : 0;
+  const mountingAreaM2 = Number((panelCount550W * 2.58 * 1.5).toFixed(1));
+  const arrayKwp = Number((panelCount550W * 0.55).toFixed(2));
 
   return (
     <section
@@ -492,9 +567,129 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                         <option value="surface">{isAr ? 'ري سطحي' : 'Surface Irrigation'}</option>
                       </select>
                     </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
+                        {isAr
+                          ? 'عمق البئر / الرفع الهيدروليكي بالمتر'
+                          : 'Well Depth / Hydraulic Head (m)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        step="1"
+                        value={wellDepth}
+                        onChange={(e) => setWellDepth(e.target.value)}
+                        placeholder="40"
+                        className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
                   </>
                 )}
               </div>
+
+              {entityType === 'farmer' && (
+                <div
+                  aria-label={
+                    isAr
+                      ? 'التقدير الذكي للاحتياج المائي والشمسي (ELSO Smart Estimator)'
+                      : 'ELSO Smart Water & Solar Estimator'
+                  }
+                  className="p-4 rounded-xl bg-[#FBF9F5] border border-emerald-700/20 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#052E1C]/10 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-lg bg-emerald-700 text-white flex items-center justify-center shrink-0">
+                        <Gauge className="w-4 h-4" aria-hidden="true" />
+                      </span>
+                      <div>
+                        <h4 className="text-xs sm:text-sm font-extrabold text-[#052E1C]">
+                          {isAr
+                            ? 'التقدير الذكي للاحتياج المائي والشمسي (ELSO Smart Estimator)'
+                            : 'ELSO Smart Water & Solar Estimator'}
+                        </h4>
+                        <p className="text-[11px] text-[#052E1C]/65">
+                          {isAr
+                            ? `${formGov.nameAr} · حساب فوري بناءً على المساحة والمحصول ونظام الري وعمق البئر`
+                            : `${formGov.nameEn} · Live sizing from area, crop Kc, irrigation & well head`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[11px] font-mono-tabular font-bold text-[#052E1C]/80 bg-white px-2.5 py-1 rounded-lg border border-[#052E1C]/10">
+                      <span>ET₀: {activeEt0.toFixed(2)} mm</span>
+                      <span aria-hidden="true">·</span>
+                      <span>PSH: {psh.toFixed(2)} h</span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="p-3 rounded-lg bg-white border border-[#052E1C]/10">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 mb-1">
+                        <Droplets className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {isAr ? 'الاحتياج المائي اليومي' : 'Daily Water Need'}
+                        </span>
+                      </div>
+                      <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
+                        {dailyWaterM3}{' '}
+                        <span className="text-xs font-bold text-[#052E1C]/70">
+                          {isAr ? 'م³/يوم' : 'm³/day'}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-[#052E1C]/60 mt-0.5 font-mono-tabular">
+                        {isAr
+                          ? `Kc ${kc.toFixed(2)} · كفاءة الري ${Math.round(irrigationEff * 100)}%`
+                          : `Kc ${kc.toFixed(2)} · Eff. ${Math.round(irrigationEff * 100)}%`}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-white border border-[#052E1C]/10">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-700 mb-1">
+                        <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {isAr ? 'الطاقة الكهربائية اليومية' : 'Daily Electrical Energy'}
+                        </span>
+                      </div>
+                      <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
+                        {dailyEnergyKwh}{' '}
+                        <span className="text-xs font-bold text-[#052E1C]/70">
+                          {isAr ? 'kWh/يوم' : 'kWh/day'}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-[#052E1C]/60 mt-0.5 font-mono-tabular">
+                        {isAr
+                          ? `رفع ${wellDepthNum} م · كفاءة الضخ 55%`
+                          : `Head ${wellDepthNum} m · Pump eff. 55%`}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-white border border-[#052E1C]/10">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 mb-1">
+                        <Sun className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {isAr ? 'الألواح المطلوبة (550W)' : 'Solar Panels (550W)'}
+                        </span>
+                      </div>
+                      <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
+                        {panelCount550W}{' '}
+                        <span className="text-xs font-bold text-[#052E1C]/70">
+                          {isAr ? 'لوح' : 'panels'}
+                        </span>
+                        <span className="text-xs font-bold text-emerald-700 ms-1.5">
+                          ({mountingAreaM2} {isAr ? 'م²' : 'm²'})
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-[#052E1C]/60 mt-0.5 font-mono-tabular">
+                        {isAr
+                          ? `القدرة ${arrayKwp} kWp · مساحة التركيب`
+                          : `${arrayKwp} kWp · Mounting area`}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Interactive Mini Coordinate Picker on Syria Map */}
               <div className="p-4 rounded-xl bg-[#052E1C] text-white">
