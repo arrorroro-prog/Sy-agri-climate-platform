@@ -266,3 +266,40 @@ export interface UnlockedFarmProfile {
   savedToCloud: boolean;
   submittedAtIso: string;
 }
+
+export interface UserProfileRecord {
+  id: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  hasCompletedRegistration: boolean;
+  createdAt?: unknown;
+  lastLoginAt?: unknown;
+}
+
+export type FinancialRecordType = 'income' | 'expense';
+
+export type FinancialCategory =
+  | 'pharmacy_subscription'
+  | 'solar_commission'
+  | 'irrigation_commission'
+  | 'other_income'
+  | 'operating_expense'
+  | 'marketing_expense'
+  | 'hosting_expense';
+
+export interface FinancialRecord {
+  id: string;
+  recordType: FinancialRecordType;
+  category: FinancialCategory;
+  title: string;
+  amountUsd: number;
+  amountSyp: number;
+  monthKey: string; // YYYY-MM
+  recordDate: string; // YYYY-MM-DD
+  currencyNote: string;
+  notes: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+

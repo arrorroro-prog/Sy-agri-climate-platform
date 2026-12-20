@@ -3,6 +3,8 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
   doc,
+  getDoc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -19,6 +21,7 @@ import {
   isSuperAdminUser,
   logoutUser,
   retryFirestoreConnection,
+  sanitizeText,
   signInWithGoogle,
   whenFirestoreReady,
 } from './firebase';
@@ -37,7 +40,9 @@ import {
   PlatformRole,
   RegistrationRecord,
   UnlockedFarmProfile,
+  UserProfileRecord,
   VisitorActionType,
+  FinancialRecord,
   VisitorFeedbackRecord,
   VisitorSessionRecord,
 } from './types';
@@ -91,6 +96,8 @@ import { ShareLinksBundle, ShareSummaryBar } from './components/ShareSummaryBar'
 import { FarmerFeedbackCard } from './components/FarmerFeedbackCard';
 import { MandatoryRegistrationModal } from './components/MandatoryRegistrationModal';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
+import { RegistrationCtaBanner } from './components/RegistrationCtaBanner';
+import { PartnerPackagesModal } from './components/PartnerPackagesModal';
 
 const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   isPublic: true,
@@ -175,8 +182,13 @@ function MainPlatform() {
   // Super Admin collections (strictly populated ONLY when isSuperAdmin is true)
   const [allRegistrations, setAllRegistrations] = useState<RegistrationRecord[]>([]);
   const [allMarketListings, setAllMarketListings] = useState<MarketListingRecord[]>([]);
+  const [registeredUsers, setRegisteredUsers] = useState<UserProfileRecord[]>([]);
+  const [financialRecords, setFinancialRecords] = useState<FinancialRecord[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
   const [visitorSessions, setVisitorSessions] = useState<VisitorSessionRecord[]>([]);
   const [visitorFeedback, setVisitorFeedback] = useState<VisitorFeedbackRecord[]>([]);
+  const loginSyncedUidRef = useRef<string | null>(null);
+  const hasMarkedCompletedUidRef = useRef<string | null>(null);
   const [lastNewVisitorEvent, setLastNewVisitorEvent] = useState<{
     governorateId: string;
     arrivedAtMs: number;
@@ -243,6 +255,7 @@ function MainPlatform() {
   // Guided Chat Drawer & Privacy Policy Modal State
   const [chatOpen, setChatOpen] = useState(false);
   const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
+  const [partnerPackagesOpen, setPartnerPackagesOpen] = useState(false);
   const [chatPrefillTopic, setChatPrefillTopic] = useState<'agronomy' | 'market' | 'support'>(
     'agronomy'
   );
@@ -658,6 +671,112 @@ function MainPlatform() {
     };
   }, [authReady, user?.uid, isSuperAdmin, firestoreOnline]);
 
+  // Automatically record every Google sign-in in users/{uid} (even before registration completion)
+  const markCurrentUserRegistrationCompleted = async (currentUser: User) => {
+    if (!currentUser.email || !currentUser.emailVerified || firestoreOnline !== true) return;
+    const userRef = doc(db, 'users', currentUser.uid);
+    const safeEmail = sanitizeText(currentUser.email, 160);
+    const safeName = sanitizeText(
+      currentUser.displayName || safeEmail.split('@')[0] || 'User',
+      120
+    );
+    try {
+      const snap = await getDoc(userRef);
+      if (snap.exists()) {
+        await updateDoc(userRef, {
+          displayName: sanitizeText(
+            currentUser.displayName || (snap.data()?.displayName as string) || safeName,
+            120
+          ),
+          hasCompletedRegistration: true,
+          lastLoginAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(userRef, {
+          uid: currentUser.uid,
+          email: safeEmail,
+          displayName: safeName,
+          hasCompletedRegistration: true,
+          createdAt: serverTimestamp(),
+          lastLoginAt: serverTimestamp(),
+        });
+      }
+      hasMarkedCompletedUidRef.current = currentUser.uid;
+      loginSyncedUidRef.current = currentUser.uid;
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `users/${currentUser.uid}`);
+      } catch {
+        // Keep login tracking non-blocking
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!authReady || !user?.uid || !user.email || !user.emailVerified || firestoreOnline !== true) {
+      if (!user?.uid) {
+        loginSyncedUidRef.current = null;
+        hasMarkedCompletedUidRef.current = null;
+      }
+      return;
+    }
+    if (loginSyncedUidRef.current === user.uid) return;
+    loginSyncedUidRef.current = user.uid;
+
+    const userRef = doc(db, 'users', user.uid);
+    const safeEmail = sanitizeText(user.email, 160);
+    const safeName = sanitizeText(
+      user.displayName || safeEmail.split('@')[0] || 'User',
+      120
+    );
+
+    void (async () => {
+      try {
+        const snap = await getDoc(userRef);
+        if (!snap.exists()) {
+          await setDoc(userRef, {
+            uid: user.uid,
+            email: safeEmail,
+            displayName: safeName,
+            hasCompletedRegistration: false,
+            createdAt: serverTimestamp(),
+            lastLoginAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(userRef, {
+            displayName: sanitizeText(
+              user.displayName || (snap.data()?.displayName as string) || safeName,
+              120
+            ),
+            lastLoginAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        loginSyncedUidRef.current = null;
+        try {
+          handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+        } catch {
+          // Keep login tracking non-blocking
+        }
+      }
+    })();
+  }, [authReady, user, firestoreOnline]);
+
+  useEffect(() => {
+    if (
+      !authReady ||
+      !user?.uid ||
+      firestoreOnline !== true ||
+      myRegsLoadedUid !== user.uid ||
+      myRegistrations.length === 0 ||
+      hasMarkedCompletedUidRef.current === user.uid
+    ) {
+      return;
+    }
+    void markCurrentUserRegistrationCompleted(user);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, user, firestoreOnline, myRegsLoadedUid, myRegistrations.length]);
+
   // Background External Visitor Radar Beacon:
   // Strictly logs genuine external visitors on sy-agri-climate-platform.pages.dev,
   // excluding Admin (a.r.r.orroro@gmail.com) and Google AI Studio preview iframe sessions.
@@ -788,6 +907,8 @@ function MainPlatform() {
     if (!authReady || !isSuperAdmin || firestoreOnline !== true) {
       setAllRegistrations([]);
       setAllMarketListings([]);
+      setRegisteredUsers([]);
+      setFinancialRecords([]);
       setVisitorSessions([]);
       setVisitorFeedback([]);
       setLastNewVisitorEvent(null);
@@ -876,13 +997,59 @@ function MainPlatform() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'visitorFeedback(admin)')
     );
 
+    const unsubUsers = onSnapshot(
+      query(collection(db, 'users'), limit(200)),
+      (snap) => {
+        setRegisteredUsers(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<UserProfileRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'users(admin)')
+    );
+
+    const unsubFinance = onSnapshot(
+      query(collection(db, 'financialRecords'), limit(500)),
+      (snap) => {
+        setFinancialRecords(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<FinancialRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'financialRecords(admin)')
+    );
+
     return () => {
       unsubAllReg();
       unsubAllMarket();
       unsubVisitors();
       unsubFeedback();
+      unsubUsers();
+      unsubFinance();
     };
   }, [authReady, isSuperAdmin, firestoreOnline]);
+
+  const handleRefreshRegisteredUsers = async () => {
+    if (!isSuperAdmin || firestoreOnline !== true) return;
+    setUsersLoading(true);
+    try {
+      const snap = await getDocs(query(collection(db, 'users'), limit(200)));
+      setRegisteredUsers(
+        snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<UserProfileRecord, 'id'>),
+        }))
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'users(refresh)');
+    } finally {
+      setUsersLoading(false);
+    }
+  };
 
   const todayClimate = forecast[0];
   const tomorrowClimate = forecast[1];
@@ -1268,9 +1435,19 @@ function MainPlatform() {
               : `Engineer Consultation (${selectedGov.nameEn})`
           )
         }
+        onOpenPackages={() => setPartnerPackagesOpen(true)}
       />
 
       <main className="flex-1 bg-gradient-to-b from-[#F3EFE6]/45 to-[#FBF9F5]">
+        {authReady && !user && (
+          <RegistrationCtaBanner
+            lang={lang}
+            onStartRegistration={async () => {
+              pendingRoleTargetRef.current = null;
+              await handleSignIn();
+            }}
+          />
+        )}
         {hasPendingRegistration && !requiresMandatoryRegistration && (
           <div className="bg-amber-50 border-b border-amber-200">
             <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-amber-900">
@@ -1718,7 +1895,12 @@ function MainPlatform() {
                       setSelectedGovId(profile.governorateId);
                       recordVisitorAction('registration');
                     }}
-                    onRegistrationSubmitted={() => recordVisitorAction('registration')}
+                    onRegistrationSubmitted={() => {
+                      recordVisitorAction('registration');
+                      if (user) {
+                        void markCurrentUserRegistrationCompleted(user);
+                      }
+                    }}
                     onRequireSignIn={handleSignIn}
                     onOpenPrivacyPolicy={() => setPrivacyPolicyOpen(true)}
                     onOpenChatTopic={(topic, subject, targetUid) =>
@@ -1753,6 +1935,10 @@ function MainPlatform() {
                     <SuperAdminConsole
                       lang={lang}
                       registrations={allRegistrations}
+                      registeredUsers={registeredUsers}
+                      financialRecords={financialRecords}
+                      usersLoading={usersLoading}
+                      onRefreshUsers={() => void handleRefreshRegisteredUsers()}
                       marketListings={allMarketListings}
                       chatThreads={chatThreads}
                       dataHubConfig={dataHubConfig}
@@ -1864,6 +2050,13 @@ function MainPlatform() {
               )}
               <button
                 type="button"
+                onClick={() => setPartnerPackagesOpen(true)}
+                className="font-semibold text-emerald-800 hover:text-emerald-700 underline underline-offset-2 cursor-pointer"
+              >
+                {lang === 'ar' ? 'باقات الشركاء والصيدليات' : 'Partner & Pharmacy Plans'}
+              </button>
+              <button
+                type="button"
                 onClick={() => setPrivacyPolicyOpen(true)}
                 className="font-semibold text-emerald-800 hover:text-emerald-700 underline underline-offset-2 cursor-pointer"
               >
@@ -1959,6 +2152,7 @@ function MainPlatform() {
             setAwaitingPostSubmitAck(true);
             setSelectedGovId(payload.governorateId);
             recordVisitorAction('registration');
+            void markCurrentUserRegistrationCompleted(user);
             if (payload.entityType === 'farmer' && payload.unlockedFarmerProfile) {
               setUnlockedFarmProfile(payload.unlockedFarmerProfile);
               setRequestedRole('farmer');
@@ -1970,6 +2164,22 @@ function MainPlatform() {
       <PrivacyPolicyModal
         isOpen={privacyPolicyOpen}
         onClose={() => setPrivacyPolicyOpen(false)}
+      />
+
+      <PartnerPackagesModal
+        lang={lang}
+        isOpen={partnerPackagesOpen}
+        onClose={() => setPartnerPackagesOpen(false)}
+        onContactAdmin={(pkgLabel) => {
+          setPartnerPackagesOpen(false);
+          openGuidedChat(
+            'support',
+            lang === 'ar'
+              ? `طلب تفعيل شراكة: ${pkgLabel}`
+              : `Partnership activation request: ${pkgLabel}`,
+            'support_admin'
+          );
+        }}
       />
     </div>
   );

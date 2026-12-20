@@ -43,9 +43,11 @@ import {
   ChatThreadRecord,
   DailyClimatePoint,
   DataHubConfigRecord,
+  FinancialRecord,
   Language,
   MarketListingRecord,
   RegistrationRecord,
+  UserProfileRecord,
   VisitorFeedbackRecord,
   VisitorSessionRecord,
   VisitorTrafficSource,
@@ -61,10 +63,16 @@ import {
   TRAFFIC_SOURCE_LABELS,
   VISITOR_ACTION_LABELS,
 } from '../utils/visitorAnalytics';
+import { AdminActivityChart } from './AdminActivityChart';
+import { AdminFinanceTab } from './AdminFinanceTab';
 
 interface SuperAdminConsoleProps {
   lang: Language;
   registrations: RegistrationRecord[];
+  registeredUsers?: UserProfileRecord[];
+  financialRecords?: FinancialRecord[];
+  usersLoading?: boolean;
+  onRefreshUsers?: () => void;
   marketListings: MarketListingRecord[];
   chatThreads: ChatThreadRecord[];
   dataHubConfig: DataHubConfigRecord;
@@ -117,6 +125,10 @@ function formatDamascusDateTime(val: unknown, isAr: boolean): string {
 export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   lang,
   registrations,
+  registeredUsers = [],
+  financialRecords = [],
+  usersLoading = false,
+  onRefreshUsers,
   marketListings,
   chatThreads,
   dataHubConfig,
@@ -128,9 +140,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   embedded = false,
 }) => {
   const isAr = lang === 'ar';
-  const [tab, setTab] = useState<'registrations' | 'market' | 'alerts' | 'datahub' | 'chats'>(
-    'registrations'
-  );
+  const [tab, setTab] = useState<
+    'registrations' | 'users' | 'finance' | 'market' | 'alerts' | 'datahub' | 'chats'
+  >('registrations');
   const [statusMsg, setStatusMsg] = useState('');
   const [radarAlertActive, setRadarAlertActive] = useState(false);
   const [confirmResetVisits, setConfirmResetVisits] = useState(false);
@@ -708,6 +720,27 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 
   const pendingCount = registrations.filter((r) => r.status === 'pending').length;
 
+  const registeredOwnerUids = useMemo(
+    () => new Set(registrations.map((r) => r.ownerUid)),
+    [registrations]
+  );
+
+  const sortedRegisteredUsers = useMemo(() => {
+    return [...registeredUsers]
+      .map((u) => ({
+        ...u,
+        completed: Boolean(u.hasCompletedRegistration) || registeredOwnerUids.has(u.uid),
+      }))
+      .sort((a, b) => {
+        const diff = getTimestampMs(b.lastLoginAt) - getTimestampMs(a.lastLoginAt);
+        if (diff !== 0) return diff;
+        return getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt);
+      });
+  }, [registeredUsers, registeredOwnerUids]);
+
+  const completedUsersCount = sortedRegisteredUsers.filter((u) => u.completed).length;
+  const waitingUsersCount = sortedRegisteredUsers.length - completedUsersCount;
+
   return (
     <section
       id="super-admin-section"
@@ -750,6 +783,26 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               }`}
             >
               {isAr ? `طلبات الاعتماد (${pendingCount})` : `Approvals (${pendingCount})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('users')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                tab === 'users' ? 'gloss-emerald text-white' : 'text-white/75'
+              }`}
+            >
+              {isAr
+                ? `المستخدمون المسجلون (${sortedRegisteredUsers.length})`
+                : `Registered Users (${sortedRegisteredUsers.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('finance')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                tab === 'finance' ? 'bg-amber-400 text-[#052E1C]' : 'text-amber-200/90 hover:text-amber-200'
+              }`}
+            >
+              {isAr ? 'الإدارة المالية والاشتراكات' : 'Finance & Plans'}
             </button>
             <button
               type="button"
@@ -1283,6 +1336,14 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           </div>
         </div>
 
+        {/* Interactive 7-Day Activity Analytics Chart (visitorSessions, users, registrations) */}
+        <AdminActivityChart
+          lang={lang}
+          visitorSessions={visitorSessions}
+          registeredUsers={registeredUsers}
+          registrations={registrations}
+        />
+
         {statusMsg && (
           <div className="mb-5 p-3 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-xs font-bold text-emerald-100">
             {statusMsg}
@@ -1372,6 +1433,120 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                   })}
                 </tbody>
               </table>
+            )}
+          </div>
+        )}
+
+        {/* TAB: REGISTERED GOOGLE USERS DIRECTORY */}
+        {tab === 'users' && (
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                <span className="px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-white">
+                  {isAr
+                    ? `الإجمالي: ${sortedRegisteredUsers.length}`
+                    : `Total: ${sortedRegisteredUsers.length}`}
+                </span>
+                <span className="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-200">
+                  {isAr
+                    ? `أكمل الاستمارة: ${completedUsersCount}`
+                    : `Completed: ${completedUsersCount}`}
+                </span>
+                <span className="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/35 text-amber-200">
+                  {isAr
+                    ? `بانتظار إكمال الاستمارة: ${waitingUsersCount}`
+                    : `Pending Form: ${waitingUsersCount}`}
+                </span>
+              </div>
+
+              {onRefreshUsers && (
+                <button
+                  type="button"
+                  onClick={onRefreshUsers}
+                  disabled={usersLoading}
+                  className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
+                  <span>
+                    {usersLoading
+                      ? isAr
+                        ? 'جاري التحديث...'
+                        : 'Refreshing...'
+                      : isAr
+                        ? 'تحديث القائمة'
+                        : 'Refresh List'}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {sortedRegisteredUsers.length === 0 ? (
+              <p className="text-sm text-white/70 py-4 text-center">
+                {isAr
+                  ? 'لا توجد حسابات Google مسجلة في القائمة حتى الآن.'
+                  : 'No Google-authenticated users recorded yet.'}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-start text-xs sm:text-sm border-collapse">
+                  <thead>
+                    <tr className="border-b border-white/15 text-emerald-200">
+                      <th className="py-2.5 px-3 text-start whitespace-nowrap">
+                        {isAr ? 'البريد الإلكتروني' : 'Email'}
+                      </th>
+                      <th className="py-2.5 px-3 text-start whitespace-nowrap">
+                        {isAr ? 'الاسم' : 'Name'}
+                      </th>
+                      <th className="py-2.5 px-3 text-start whitespace-nowrap">
+                        {isAr ? 'تاريخ أول دخول' : 'First Login'}
+                      </th>
+                      <th className="py-2.5 px-3 text-start whitespace-nowrap">
+                        {isAr ? 'آخر نشاط' : 'Last Activity'}
+                      </th>
+                      <th className="py-2.5 px-3 text-start whitespace-nowrap">
+                        {isAr ? 'الحالة' : 'Status'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/10">
+                    {sortedRegisteredUsers.map((u) => (
+                      <tr key={u.id} className="hover:bg-white/5 transition-colors">
+                        <td className="py-3 px-3 font-mono-tabular text-white/95 whitespace-nowrap">
+                          {u.email}
+                        </td>
+                        <td className="py-3 px-3 font-bold text-white whitespace-nowrap">
+                          {u.displayName}
+                        </td>
+                        <td className="py-3 px-3 font-mono-tabular text-xs text-white/75 whitespace-nowrap">
+                          {formatDamascusDateTime(u.createdAt, isAr)}
+                        </td>
+                        <td className="py-3 px-3 font-mono-tabular text-xs text-white/75 whitespace-nowrap">
+                          {formatDamascusDateTime(u.lastLoginAt, isAr)}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {u.completed ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold">
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {isAr ? 'أكمل الاستمارة' : 'Registration Complete'}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-bold">
+                              <Users className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {isAr
+                                  ? 'بانتظار إكمال الاستمارة'
+                                  : 'Awaiting Form Completion'}
+                              </span>
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         )}
@@ -1569,6 +1744,15 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               ))
             )}
           </div>
+        )}
+
+        {/* TAB: CONFIDENTIAL FINANCE & SUBSCRIPTIONS */}
+        {tab === 'finance' && (
+          <AdminFinanceTab
+            lang={lang}
+            financialRecords={financialRecords}
+            onNotify={setStatusMsg}
+          />
         )}
 
         {/* Smart Marketing Bulletin Scheduler (Admin Only) */}

@@ -17,6 +17,7 @@ import {
   Sun,
   Sunrise,
   Sunset,
+  Handshake,
 } from 'lucide-react';
 import { GovernorateInfo, Language, MainTabId, NotificationRecord, PlatformRole } from '../types';
 import { getGovernorateById } from '../data/syriaData';
@@ -45,6 +46,7 @@ interface TopHeaderProps {
   onMarkAllRead: () => void;
   onTestSound: () => void;
   onOpenChat: () => void;
+  onOpenPackages: () => void;
 }
 
 function computeGovernorateSolarTelemetry(date: Date, lat: number, lng: number) {
@@ -143,6 +145,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onMarkAllRead,
   onTestSound,
   onOpenChat,
+  onOpenPackages,
 }) => {
   const [notifOpen, setNotifOpen] = useState(false);
   const [now, setNow] = useState<Date>(() => new Date());
@@ -440,6 +443,21 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           {isAr ? 'الزراعة الذكية · سوريا' : 'Syria Smart AgriClimate'}
         </button>
 
+        {/* Zone 2: Clean Desktop Navigation Link */}
+        <nav
+          aria-label={isAr ? 'روابط سريعة' : 'Quick links'}
+          className="hidden md:flex items-center gap-6"
+        >
+          <button
+            type="button"
+            onClick={onOpenPackages}
+            className="text-xs lg:text-sm font-bold text-[#052E1C]/85 hover:text-emerald-700 underline-offset-4 hover:underline inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            <Handshake className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
+            <span>{isAr ? 'باقات الشركاء والصيدليات' : 'Partner & Pharmacy Plans'}</span>
+          </button>
+        </nav>
+
         {/* Zone 3: Real-time Tools & Primary Action */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           {/* Language Switcher */}
@@ -582,6 +600,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           )}
 
         </div>
+      </div>
+
+      {/* Compact Mobile Link Row for Partner & Pharmacy Packages */}
+      <div className="md:hidden border-t border-[#052E1C]/10 bg-white/75 px-4 py-1.5 flex items-center justify-end">
+        <button
+          type="button"
+          onClick={onOpenPackages}
+          className="text-xs font-bold text-emerald-800 hover:text-emerald-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Handshake className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{isAr ? 'باقات الشركاء والصيدليات' : 'Partner & Pharmacy Plans'}</span>
+        </button>
       </div>
 
       {/* Authenticated Super-Admin Internal Role Switcher (Hidden from public/farmer screen) */}
