@@ -25,6 +25,7 @@ import {
   Store,
   TrendingDown,
   TrendingUp,
+  Truck,
   Volume2,
   X,
 } from 'lucide-react';
@@ -251,8 +252,37 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const [customCropName, setCustomCropName] = useState('');
   const [qualityGrade, setQualityGrade] = useState<'grade_1' | 'grade_2'>('grade_1');
   const [quantityLabel, setQuantityLabel] = useState('');
+  const DELIVERY_OPTIONS = [
+    {
+      ar: 'تسليم أرض المزرعة / البراد',
+      en: 'Farm-gate / Cold Storage Pickup',
+    },
+    {
+      ar: 'التوصيل متاح ضمن المحافظة',
+      en: 'Delivery Available Within Governorate',
+    },
+    {
+      ar: 'الشحن متاح لجميع المحافظات عبر شركات النقل',
+      en: 'Nationwide Shipping via Freight Carriers',
+    },
+  ];
+  const PAYMENT_OPTIONS = [
+    {
+      ar: 'نقداً عند المعاينة والاستلام',
+      en: 'Cash on Inspection & Delivery',
+    },
+    {
+      ar: 'دفع إلكتروني (سيريتل كاش / MTN / شام كاش)',
+      en: 'E-Payment (Syriatel Cash / MTN / Sham Cash)',
+    },
+    {
+      ar: 'حوالة داخلية (القدموس / الهرم / الفؤاد)',
+      en: 'Local Transfer (Al-Qadmous / Al-Haram / Al-Fouad)',
+    },
+  ];
   const [pricePerKgSyp, setPricePerKgSyp] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('');
+  const [deliveryOption, setDeliveryOption] = useState(DELIVERY_OPTIONS[0].ar);
+  const [paymentMethod, setPaymentMethod] = useState(PAYMENT_OPTIONS[0].ar);
   const [whatsappPhone, setWhatsappPhone] = useState('');
   const [harvestWindow, setHarvestWindow] = useState('');
   const [notesAr, setNotesAr] = useState('');
@@ -523,6 +553,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     const derivedTons = parseQuantityToTons(qtyText);
     const hasNumericPrice = Number.isFinite(priceNum) && priceNum > 0;
     const cleanPayment = sanitizeText(paymentMethod, 120);
+    const cleanDelivery = sanitizeText(deliveryOption, 120);
     const formattedPriceTon = sanitizeText(
       hasNumericPrice
         ? `${priceNum.toLocaleString('en-US')} ${isAr ? 'ل.س/كغ' : 'SYP/kg'}`
@@ -550,6 +581,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         isFeatured: false,
         isMerchantVerified: isDemandSubmit && (isApprovedMerchant || isSuperAdmin),
         paymentMethod: cleanPayment,
+        deliveryOption: cleanDelivery,
         governorateId: sanitizeText(governorateId, 40),
         regionName: cleanRegion,
         harvestWindow: sanitizeText(harvestWindow || (isAr ? 'متاح فوراً' : 'Available now'), 80),
@@ -566,7 +598,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       setCustomCropName('');
       setQuantityLabel('');
       setPricePerKgSyp('');
-      setPaymentMethod('');
+      setDeliveryOption(DELIVERY_OPTIONS[0].ar);
+      setPaymentMethod(PAYMENT_OPTIONS[0].ar);
       setWhatsappPhone('');
       setHarvestWindow('');
       setNotesAr('');
@@ -812,13 +845,20 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
               </div>
             </div>
 
-            {isDemand && item.paymentMethod && (
-              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900 bg-emerald-50 border border-emerald-200/80 rounded-lg px-2.5 py-1.5">
-                <Banknote className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                <span>
-                  {isAr ? 'شروط الدفع: ' : 'Payment Terms: '}
-                  {item.paymentMethod}
-                </span>
+            {(item.deliveryOption || item.paymentMethod) && (
+              <div className="flex flex-wrap gap-1.5">
+                {item.deliveryOption && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-900 bg-sky-50 border border-sky-200/80 rounded-lg px-2 py-1 leading-tight">
+                    <Truck className="w-3 h-3 text-sky-700 shrink-0" />
+                    <span>{item.deliveryOption}</span>
+                  </span>
+                )}
+                {item.paymentMethod && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-900 bg-emerald-50 border border-emerald-200/80 rounded-lg px-2 py-1 leading-tight">
+                    <Banknote className="w-3 h-3 text-emerald-700 shrink-0" />
+                    <span>{item.paymentMethod}</span>
+                  </span>
+                )}
               </div>
             )}
 
@@ -851,7 +891,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                     typeof item.pricePerKgSyp === 'number' && item.pricePerKgSyp > 0
                       ? `السعر المقترح ${item.pricePerKgSyp} ليرة سورية للكيلوغرام`
                       : `السعر المقترح ${item.pricePerTon}`,
-                    item.paymentMethod ? `شروط الدفع... ${item.paymentMethod}` : '',
+                    item.deliveryOption ? `التسليم والشحن... ${item.deliveryOption}` : '',
+                    item.paymentMethod ? `طريقة الدفع... ${item.paymentMethod}` : '',
                   ]
                 : [
                     `عرض بيع محصول ${meta.ar}`,
@@ -862,6 +903,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                     typeof item.pricePerKgSyp === 'number' && item.pricePerKgSyp > 0
                       ? `السعر المطلوب ${item.pricePerKgSyp} ليرة سورية للكيلوغرام`
                       : `السعر المطلوب ${item.pricePerTon}`,
+                    item.deliveryOption ? `التسليم والشحن... ${item.deliveryOption}` : '',
+                    item.paymentMethod ? `طريقة الدفع... ${item.paymentMethod}` : '',
                   ];
 
               return (
@@ -1354,20 +1397,41 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                 />
               </div>
 
-              {listingType === 'factory_demand' && (
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-[#052E1C]/80">
-                    {isAr ? 'شروط الدفع' : 'Payment Terms'}
-                  </label>
-                  <input
-                    maxLength={120}
-                    value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value)}
-                    placeholder={isAr ? 'مثال: نقداً عند التسليم / حسب الفرز' : 'e.g. Cash on delivery'}
-                    className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm"
-                  />
-                </div>
-              )}
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#052E1C]/80 flex items-center gap-1">
+                  <Truck className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                  <span>{isAr ? 'خيار التسليم والشحن' : 'Delivery & Shipping Option'}</span>
+                </label>
+                <select
+                  value={deliveryOption}
+                  onChange={(e) => setDeliveryOption(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs sm:text-sm font-semibold text-[#052E1C]"
+                >
+                  {DELIVERY_OPTIONS.map((opt) => (
+                    <option key={opt.ar} value={opt.ar}>
+                      {isAr ? opt.ar : opt.en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#052E1C]/80 flex items-center gap-1">
+                  <Banknote className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>{isAr ? 'طريقة الدفع المفضلة' : 'Preferred Payment Method'}</span>
+                </label>
+                <select
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs sm:text-sm font-semibold text-[#052E1C]"
+                >
+                  {PAYMENT_OPTIONS.map((opt) => (
+                    <option key={opt.ar} value={opt.ar}>
+                      {isAr ? opt.ar : opt.en}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
               <div className="space-y-1">
                 <label className="text-xs font-bold text-[#052E1C]/80">

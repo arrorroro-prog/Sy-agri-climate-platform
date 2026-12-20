@@ -149,7 +149,7 @@ service cloud.firestore {
           'pricePerTon', 'governorateId', 'harvestWindow', 'notesAr', 'notesEn',
           'isApproved', 'status', 'qualityGrade', 'pricePerKgSyp', 'whatsappPhone',
           'imageDataUrl', 'quantityLabel', 'isFeatured', 'isMerchantVerified',
-          'paymentMethod', 'regionName', 'createdAt', 'updatedAt'
+          'paymentMethod', 'deliveryOption', 'regionName', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
         && data.sellerName is string && data.sellerName.size() >= 2 && data.sellerName.size() <= 120
@@ -171,6 +171,7 @@ service cloud.firestore {
         && (!('isFeatured' in data) || data.isFeatured is bool)
         && (!('isMerchantVerified' in data) || data.isMerchantVerified is bool)
         && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 120))
+        && (!('deliveryOption' in data) || (data.deliveryOption is string && data.deliveryOption.size() <= 120))
         && (!('regionName' in data) || (data.regionName is string && data.regionName.size() <= 80))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -428,6 +429,52 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidElsoLead(data) {
+      return data.keys().hasAll([
+          'referralCode', 'farmerName', 'governorateId', 'regionName', 'farmerPhone',
+          'applicationType', 'systemKw', 'batteryKwh', 'inverterKva', 'notes',
+          'requestDate', 'status', 'contractValueUsd', 'commissionUsd', 'commissionSyp',
+          'exchangeRateSyp', 'postedToFinance', 'financialRecordId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'referralCode', 'farmerName', 'governorateId', 'regionName', 'farmerPhone',
+          'applicationType', 'systemKw', 'batteryKwh', 'inverterKva', 'notes',
+          'requestDate', 'status', 'contractValueUsd', 'commissionUsd', 'commissionSyp',
+          'exchangeRateSyp', 'postedToFinance', 'financialRecordId', 'createdAt', 'updatedAt'
+        ])
+        && data.referralCode is string && data.referralCode.size() >= 14 && data.referralCode.size() <= 20
+        && data.referralCode.matches('^#ELSO-[0-9]{4}-[0-9]{3,6}$')
+        && data.farmerName is string && data.farmerName.size() >= 2 && data.farmerName.size() <= 120
+        && data.governorateId is string
+        && data.governorateId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && data.regionName is string && data.regionName.size() <= 80
+        && data.farmerPhone is string && data.farmerPhone.size() >= 6 && data.farmerPhone.size() <= 32
+        && data.applicationType in ['greenhouse_heating', 'cold_storage', 'irrigation_pumps']
+        && (data.systemKw is int || data.systemKw is float) && data.systemKw > 0 && data.systemKw <= 50000
+        && (data.batteryKwh is int || data.batteryKwh is float) && data.batteryKwh >= 0 && data.batteryKwh <= 100000
+        && (data.inverterKva is int || data.inverterKva is float) && data.inverterKva >= 0 && data.inverterKva <= 50000
+        && data.notes is string && data.notes.size() <= 300
+        && data.requestDate is string && data.requestDate.size() == 10 && data.requestDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.status in ['new', 'referred', 'contracted', 'commission_collected']
+        && (data.contractValueUsd is int || data.contractValueUsd is float) && data.contractValueUsd >= 0 && data.contractValueUsd <= 10000000
+        && (data.commissionUsd is int || data.commissionUsd is float) && data.commissionUsd >= 0 && data.commissionUsd <= 1000000
+        && (data.commissionSyp is int || data.commissionSyp is float) && data.commissionSyp >= 0 && data.commissionSyp <= 10000000000
+        && (data.exchangeRateSyp is int || data.exchangeRateSyp is float) && data.exchangeRateSyp >= 0 && data.exchangeRateSyp <= 1000000
+        && data.postedToFinance is bool
+        && data.financialRecordId is string && data.financialRecordId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidElsoLeadCounter(data) {
+      return data.keys().hasAll(['seq'])
+        && data.keys().hasOnly(['seq'])
+        && data.seq is int && data.seq >= 1 && data.seq <= 999999;
+    }
+
     // --- Collection Rules ---
 
     // 1. Registrations (PII Protected: Owner or Super Admin only)
@@ -583,7 +630,7 @@ service cloud.firestore {
               'sellerName', 'crop', 'quantityTons', 'pricePerTon',
               'governorateId', 'harvestWindow', 'notesAr', 'notesEn',
               'qualityGrade', 'pricePerKgSyp', 'whatsappPhone',
-              'imageDataUrl', 'quantityLabel', 'paymentMethod', 'regionName', 'updatedAt'
+              'imageDataUrl', 'quantityLabel', 'paymentMethod', 'deliveryOption', 'regionName', 'updatedAt'
             ])
           )
         );
@@ -815,6 +862,50 @@ service cloud.firestore {
         && isValidId(orderId)
         && isValidMarketOrder(incoming())
         && incoming().createdAt == existing().createdAt;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 16. ELSO Solar Referral Leads & 3% Commission Tracking (Public create; Super Admin read/manage only — PII protected)
+    match /elsoLeads/{leadId} {
+      allow get, list: if isSuperAdmin();
+
+      allow create: if isValidId(leadId)
+        && isValidElsoLead(incoming())
+        && incoming().status == 'new'
+        && incoming().contractValueUsd == 0
+        && incoming().commissionUsd == 0
+        && incoming().commissionSyp == 0
+        && incoming().exchangeRateSyp == 0
+        && incoming().postedToFinance == false
+        && incoming().financialRecordId == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(leadId)
+        && isValidElsoLead(incoming())
+        && incoming().referralCode == existing().referralCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 17. Monotonic Sequence Counter for ELSO Referral Codes (Zero PII)
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && counterId == 'elsoLeadSeq';
+      allow list: if false;
+
+      allow create: if isValidId(counterId)
+        && counterId == 'elsoLeadSeq'
+        && isValidElsoLeadCounter(incoming())
+        && incoming().seq == 1;
+
+      allow update: if isValidId(counterId)
+        && counterId == 'elsoLeadSeq'
+        && isValidElsoLeadCounter(incoming())
+        && incoming().seq == existing().seq + 1;
 
       allow delete: if isSuperAdmin();
     }

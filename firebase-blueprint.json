@@ -155,6 +155,7 @@
         "isFeatured": { "type": "boolean" },
         "isMerchantVerified": { "type": "boolean" },
         "paymentMethod": { "type": "string", "maxLength": 120 },
+        "deliveryOption": { "type": "string", "maxLength": 120 },
         "regionName": { "type": "string", "maxLength": 80 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -480,6 +481,64 @@
         "govCounts",
         "updatedAt"
       ]
+    },
+    "ElsoLead": {
+      "title": "ElsoLead",
+      "description": "Farmer solar execution referral generated from the ELSO Sizing Engine for Super Admin partner dispatch and 3% commission tracking (PII restricted strictly to Super Admin read/update/delete).",
+      "type": "object",
+      "properties": {
+        "referralCode": { "type": "string", "minLength": 14, "maxLength": 20, "pattern": "^#ELSO-[0-9]{4}-[0-9]{3,6}$" },
+        "farmerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "governorateId": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "regionName": { "type": "string", "maxLength": 80 },
+        "farmerPhone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "applicationType": { "type": "string", "enum": ["greenhouse_heating", "cold_storage", "irrigation_pumps"] },
+        "systemKw": { "type": "number", "minimum": 0.1, "maximum": 50000 },
+        "batteryKwh": { "type": "number", "minimum": 0, "maximum": 100000 },
+        "inverterKva": { "type": "number", "minimum": 0, "maximum": 50000 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "requestDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "status": { "type": "string", "enum": ["new", "referred", "contracted", "commission_collected"] },
+        "contractValueUsd": { "type": "number", "minimum": 0, "maximum": 10000000 },
+        "commissionUsd": { "type": "number", "minimum": 0, "maximum": 1000000 },
+        "commissionSyp": { "type": "number", "minimum": 0, "maximum": 10000000000 },
+        "exchangeRateSyp": { "type": "number", "minimum": 0, "maximum": 1000000 },
+        "postedToFinance": { "type": "boolean" },
+        "financialRecordId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "referralCode",
+        "farmerName",
+        "governorateId",
+        "regionName",
+        "farmerPhone",
+        "applicationType",
+        "systemKw",
+        "batteryKwh",
+        "inverterKva",
+        "notes",
+        "requestDate",
+        "status",
+        "contractValueUsd",
+        "commissionUsd",
+        "commissionSyp",
+        "exchangeRateSyp",
+        "postedToFinance",
+        "financialRecordId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ElsoLeadCounter": {
+      "title": "ElsoLeadCounter",
+      "description": "Zero-PII monotonic integer sequence counter generating #ELSO-YYYY-XXX referral codes.",
+      "type": "object",
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1, "maximum": 999999 }
+      },
+      "required": ["seq"]
     }
   },
   "firestore": {
@@ -546,6 +605,14 @@
     "/marketOrders/{orderId}": {
       "schema": { "$ref": "#/entities/MarketOrder" },
       "description": "Quantity reservation notifications submitted by buyers (public create; Super Admin read/manage only)."
+    },
+    "/elsoLeads/{leadId}": {
+      "schema": { "$ref": "#/entities/ElsoLead" },
+      "description": "ELSO solar execution referrals with automatic reference code and 3% commission tracking (public create; Super Admin read/manage only)."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/ElsoLeadCounter" },
+      "description": "Non-PII sequential counter doc (elsoLeadSeq) for generating #ELSO-YYYY-XXX codes."
     }
   }
 }

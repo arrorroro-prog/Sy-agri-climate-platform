@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Banknote,
   Check,
   Handshake,
   MessageSquare,
   Sprout,
   Store,
   Sun,
+  Truck,
   X,
 } from 'lucide-react';
 import { Language } from '../types';
@@ -307,6 +309,46 @@ export const PartnerPackagesModal: React.FC<PartnerPackagesModalProps> = ({
                 </article>
               );
             })}
+          </div>
+
+          {/* Approved Payment Channels & Inter-Governorate Shipping */}
+          <div className="rounded-2xl bg-white border border-[#052E1C]/12 p-4 sm:p-5 space-y-3">
+            <h3 className="text-sm font-extrabold text-[#052E1C] flex items-center gap-2">
+              <Banknote className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>
+                {isAr
+                  ? 'قنوات الدفع المعتمدة وخدمات الشحن'
+                  : 'Approved Payment Channels & Shipping Services'}
+              </span>
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs leading-relaxed">
+              <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 p-3 flex items-start gap-2.5">
+                <Banknote className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-extrabold text-[#052E1C] mb-0.5">
+                    {isAr ? 'الدفع للمنصة والشركاء' : 'Platform & Partner Payments'}
+                  </div>
+                  <p className="text-[#052E1C]/80">
+                    {isAr
+                      ? 'متاح عبر الدفع الإلكتروني المحلي (سيريتل كاش، MTN كاش، شام كاش)، شركات الحوالات الداخلية (القدموس، الفؤاد، الهرم)، أو نقداً في اللاذقية.'
+                      : 'Local e-payments (Syriatel Cash, MTN Cash, Sham Cash), domestic transfers (Al-Qadmous, Al-Fouad, Al-Haram), or cash in Latakia.'}
+                  </p>
+                </div>
+              </div>
+              <div className="rounded-xl bg-sky-50/70 border border-sky-200/80 p-3 flex items-start gap-2.5">
+                <Truck className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-extrabold text-[#052E1C] mb-0.5">
+                    {isAr ? 'الشحن بين المحافظات' : 'Inter-Governorate Shipping'}
+                  </div>
+                  <p className="text-[#052E1C]/80">
+                    {isAr
+                      ? 'شحن الحمولات الكبيرة يتم بالاتفاق المباشر أو عبر أسطول التاجر، وشحن الطرود والغراس والمستلزمات الزراعية متاح عبر شركات الشحن الداخلي إلى كافة المحافظات.'
+                      : 'Bulk loads are arranged directly or via merchant fleets; parcels, seedlings, and agri-supplies ship nationwide via domestic freight carriers.'}
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 

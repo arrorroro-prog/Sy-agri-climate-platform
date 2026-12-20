@@ -44,6 +44,7 @@ import {
   UnlockedFarmProfile,
   UserProfileRecord,
   VisitorActionType,
+  ElsoLeadRecord,
   FinancialRecord,
   VisitorFeedbackRecord,
   VisitorSessionRecord,
@@ -195,6 +196,7 @@ function MainPlatform() {
   const [allRegistrations, setAllRegistrations] = useState<RegistrationRecord[]>([]);
   const [allMarketListings, setAllMarketListings] = useState<MarketListingRecord[]>([]);
   const [marketOrders, setMarketOrders] = useState<MarketOrderRecord[]>([]);
+  const [elsoLeads, setElsoLeads] = useState<ElsoLeadRecord[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<UserProfileRecord[]>([]);
   const [financialRecords, setFinancialRecords] = useState<FinancialRecord[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
@@ -936,6 +938,7 @@ function MainPlatform() {
       setAllRegistrations([]);
       setAllMarketListings([]);
       setMarketOrders([]);
+      setElsoLeads([]);
       setRegisteredUsers([]);
       setFinancialRecords([]);
       setVisitorSessions([]);
@@ -1065,6 +1068,19 @@ function MainPlatform() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'marketOrders(admin)')
     );
 
+    const unsubElsoLeads = onSnapshot(
+      query(collection(db, 'elsoLeads'), limit(200)),
+      (snap) => {
+        setElsoLeads(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ElsoLeadRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'elsoLeads(admin)')
+    );
+
     return () => {
       unsubAllReg();
       unsubAllMarket();
@@ -1073,6 +1089,7 @@ function MainPlatform() {
       unsubUsers();
       unsubFinance();
       unsubMarketOrders();
+      unsubElsoLeads();
     };
   }, [authReady, isSuperAdmin, firestoreOnline]);
 
@@ -1934,6 +1951,9 @@ function MainPlatform() {
                     externalAppPreset={elsoPreset}
                     simplifiedMode={activeRole === 'farmer'}
                     embedded={true}
+                    defaultFarmerName={unlockedFarmProfile?.fullName || user?.displayName || ''}
+                    defaultFarmerPhone={unlockedFarmProfile?.phone || ''}
+                    defaultRegionName={unlockedFarmProfile?.localityAddress || ''}
                   />
 
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
@@ -2077,6 +2097,7 @@ function MainPlatform() {
                       registrations={allRegistrations}
                       registeredUsers={registeredUsers}
                       financialRecords={financialRecords}
+                      elsoLeads={elsoLeads}
                       usersLoading={usersLoading}
                       onRefreshUsers={() => void handleRefreshRegisteredUsers()}
                       marketListings={allMarketListings}
@@ -2145,6 +2166,32 @@ function MainPlatform() {
                 onShareInstagram={handleShareInstagram}
                 variant="light"
               />
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-[#FBF9F5] border border-[#052E1C]/10 p-4 space-y-2.5">
+            <h3 className="text-xs sm:text-sm font-extrabold text-[#052E1C]">
+              {lang === 'ar'
+                ? 'قنوات الدفع المعتمدة وخدمات الشحن'
+                : 'Approved Payment Channels & Shipping Services'}
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] sm:text-xs leading-relaxed text-[#052E1C]/80">
+              <p>
+                <strong className="text-emerald-800">
+                  {lang === 'ar' ? 'الدفع للمنصة والشركاء: ' : 'Payments: '}
+                </strong>
+                {lang === 'ar'
+                  ? 'متاح عبر الدفع الإلكتروني المحلي (سيريتل كاش، MTN كاش، شام كاش)، شركات الحوالات الداخلية (القدموس، الفؤاد، الهرم)، أو نقداً في اللاذقية.'
+                  : 'Local e-payments (Syriatel Cash, MTN Cash, Sham Cash), domestic transfers (Al-Qadmous, Al-Fouad, Al-Haram), or cash in Latakia.'}
+              </p>
+              <p>
+                <strong className="text-sky-800">
+                  {lang === 'ar' ? 'الشحن بين المحافظات: ' : 'Shipping: '}
+                </strong>
+                {lang === 'ar'
+                  ? 'شحن الحمولات الكبيرة يتم بالاتفاق المباشر أو عبر أسطول التاجر، وشحن الطرود والغراس والمستلزمات الزراعية متاح عبر شركات الشحن الداخلي إلى كافة المحافظات.'
+                  : 'Bulk freight is arranged directly or via merchant fleets; parcels, seedlings, and agricultural supplies ship via domestic carriers across all 14 governorates.'}
+              </p>
             </div>
           </div>
 

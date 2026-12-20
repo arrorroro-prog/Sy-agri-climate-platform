@@ -168,6 +168,7 @@ export interface MarketListingRecord {
   isFeatured?: boolean;
   isMerchantVerified?: boolean;
   paymentMethod?: string;
+  deliveryOption?: string;
   regionName?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -365,4 +366,32 @@ export interface JurySnapshotRecord {
   updatedAt?: unknown;
 }
 
+export type ElsoLeadStatus =
+  | 'new'
+  | 'referred'
+  | 'contracted'
+  | 'commission_collected';
 
+export interface ElsoLeadRecord {
+  id: string;
+  referralCode: string; // #ELSO-2026-001
+  farmerName: string;
+  governorateId: string;
+  regionName: string;
+  farmerPhone: string;
+  applicationType: 'greenhouse_heating' | 'cold_storage' | 'irrigation_pumps';
+  systemKw: number;
+  batteryKwh: number;
+  inverterKva: number;
+  notes: string;
+  requestDate: string; // YYYY-MM-DD
+  status: ElsoLeadStatus;
+  contractValueUsd: number;
+  commissionUsd: number;
+  commissionSyp: number;
+  exchangeRateSyp: number;
+  postedToFinance: boolean;
+  financialRecordId: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

@@ -45,6 +45,7 @@ import {
   ChatThreadRecord,
   DailyClimatePoint,
   DataHubConfigRecord,
+  ElsoLeadRecord,
   FinancialRecord,
   Language,
   MarketListingRecord,
@@ -68,6 +69,7 @@ import {
   VISITOR_ACTION_LABELS,
 } from '../utils/visitorAnalytics';
 import { AdminActivityChart } from './AdminActivityChart';
+import { AdminElsoLeadsTab } from './AdminElsoLeadsTab';
 import { AdminFinanceTab } from './AdminFinanceTab';
 import { AdminMarketTab } from './AdminMarketTab';
 
@@ -76,6 +78,7 @@ interface SuperAdminConsoleProps {
   registrations: RegistrationRecord[];
   registeredUsers?: UserProfileRecord[];
   financialRecords?: FinancialRecord[];
+  elsoLeads?: ElsoLeadRecord[];
   usersLoading?: boolean;
   onRefreshUsers?: () => void;
   marketListings: MarketListingRecord[];
@@ -134,6 +137,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   registrations,
   registeredUsers = [],
   financialRecords = [],
+  elsoLeads = [],
   usersLoading = false,
   onRefreshUsers,
   marketListings,
@@ -150,7 +154,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 }) => {
   const isAr = lang === 'ar';
   const [tab, setTab] = useState<
-    'registrations' | 'users' | 'finance' | 'market' | 'alerts' | 'datahub' | 'chats'
+    'registrations' | 'users' | 'elso' | 'finance' | 'market' | 'alerts' | 'datahub' | 'chats'
   >('registrations');
   const [statusMsg, setStatusMsg] = useState('');
   const [radarAlertActive, setRadarAlertActive] = useState(false);
@@ -912,6 +916,20 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               {isAr
                 ? `المستخدمون المسجلون (${sortedRegisteredUsers.length})`
                 : `Registered Users (${sortedRegisteredUsers.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('elso')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 ${
+                tab === 'elso' ? 'bg-amber-400 text-[#052E1C]' : 'text-emerald-200 hover:text-white'
+              }`}
+            >
+              <span>{isAr ? 'إحالات ELSO والعمولات' : 'ELSO Leads & 3%'}</span>
+              {elsoLeads.filter((l) => l.status === 'new').length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-[#052E1C] text-[10px] font-extrabold font-mono-tabular">
+                  {elsoLeads.filter((l) => l.status === 'new').length}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -1867,6 +1885,15 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               ))
             )}
           </div>
+        )}
+
+        {/* TAB: ELSO SOLAR REFERRALS & 3% COMMISSIONS */}
+        {tab === 'elso' && (
+          <AdminElsoLeadsTab
+            lang={lang}
+            elsoLeads={elsoLeads}
+            onStatusMessage={(msg) => setStatusMsg(msg)}
+          />
         )}
 
         {/* TAB: CONFIDENTIAL FINANCE & SUBSCRIPTIONS */}

@@ -4,6 +4,7 @@ import {
   Calculator,
   Flame,
   MessageSquare,
+  ShieldCheck,
   Snowflake,
   Sprout,
   Sun,
@@ -18,6 +19,7 @@ import {
   ElsoApplicationType,
   calculateElsoSizing,
 } from '../data/elsoDataset';
+import { ElsoLeadModal } from './ElsoLeadModal';
 
 interface ElsoSizingEngineProps {
   lang: Language;
@@ -28,6 +30,9 @@ interface ElsoSizingEngineProps {
   externalAppPreset?: { application: ElsoApplicationType; nonce: number } | null;
   simplifiedMode?: boolean;
   embedded?: boolean;
+  defaultFarmerName?: string;
+  defaultFarmerPhone?: string;
+  defaultRegionName?: string;
 }
 
 export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
@@ -39,8 +44,12 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
   externalAppPreset,
   simplifiedMode = false,
   embedded = false,
+  defaultFarmerName = '',
+  defaultFarmerPhone = '',
+  defaultRegionName = '',
 }) => {
   const isAr = lang === 'ar';
+  const [leadModalOpen, setLeadModalOpen] = useState(false);
   const [application, setApplication] = useState<ElsoApplicationType>('greenhouse_heating');
   const [loadKw, setLoadKw] = useState<number>(ELSO_APPLICATIONS.greenhouse_heating.defaultLoadKw);
   const [operatingHours, setOperatingHours] = useState<number>(
@@ -599,33 +608,65 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                   {isAr ? result.recommendationAr : result.recommendationEn}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onSolarCalculated?.(application);
-                  onSendSpecsToChat(
-                    isAr
-                      ? `مراجعة تحجيم ELSO (${gov.nameAr}): ${result.actualPvKwp} kWp ألواح · ${result.safeBatteryKwh} kWh بطاريات`
-                      : `ELSO Sizing Review (${gov.nameEn}): ${result.actualPvKwp} kWp PV · ${result.safeBatteryKwh} kWh Battery`
-                  );
-                }}
-                className="px-4 py-2.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
-              >
-                <MessageSquare className="w-4 h-4" />
-                <span>
-                  {simplifiedMode
-                    ? isAr
-                      ? 'إرسال طلب استشارة للمهندس'
-                      : 'Send Consultation to Engineer'
-                    : isAr
-                      ? 'مراجعة مع المهندس'
-                      : 'Consult Engineer'}
-                </span>
-              </button>
+              <div className="flex flex-col sm:items-end gap-2 shrink-0 self-stretch sm:self-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSolarCalculated?.(application);
+                    setLeadModalOpen(true);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs transition-colors"
+                >
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isAr
+                      ? 'اطلب تنفيذ المنظومة من شركة معتمدة'
+                      : 'Request Certified Solar Partner'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSolarCalculated?.(application);
+                    onSendSpecsToChat(
+                      isAr
+                        ? `مراجعة تحجيم ELSO (${gov.nameAr}): ${result.actualPvKwp} kWp ألواح · ${result.safeBatteryKwh} kWh بطاريات`
+                        : `ELSO Sizing Review (${gov.nameEn}): ${result.actualPvKwp} kWp PV · ${result.safeBatteryKwh} kWh Battery`
+                    );
+                  }}
+                  className="px-4 py-2.5 rounded-xl gloss-emerald text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <MessageSquare className="w-4 h-4 shrink-0" />
+                  <span>
+                    {simplifiedMode
+                      ? isAr
+                        ? 'إرسال طلب استشارة للمهندس'
+                        : 'Send Consultation to Engineer'
+                      : isAr
+                        ? 'مراجعة مع المهندس'
+                        : 'Consult Engineer'}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </div>
+
+      {leadModalOpen && (
+        <ElsoLeadModal
+          lang={lang}
+          initialGov={gov}
+          applicationType={application}
+          systemKw={result.actualPvKwp}
+          batteryKwh={result.safeBatteryKwh}
+          inverterKva={result.recommendedInverterKva}
+          defaultFarmerName={defaultFarmerName}
+          defaultFarmerPhone={defaultFarmerPhone}
+          defaultRegionName={defaultRegionName}
+          onClose={() => setLeadModalOpen(false)}
+        />
+      )}
     </section>
   );
 };
