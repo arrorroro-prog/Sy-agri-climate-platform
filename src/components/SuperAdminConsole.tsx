@@ -893,7 +893,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                 tab === 'market' ? 'gloss-emerald text-white' : 'text-white/75'
               }`}
             >
-              {isAr ? 'السوق المباشر' : 'Market'}
+              {isAr ? 'إدارة البورصة والأسعار' : 'Exchange & Prices'}
             </button>
             <button
               type="button"

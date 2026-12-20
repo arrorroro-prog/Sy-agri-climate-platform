@@ -49,10 +49,20 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   const [priceGov, setPriceGov] = useState('latakia');
   const [priceCrop, setPriceCrop] = useState('tomatoes');
   const [officialPrice, setOfficialPrice] = useState('');
+  const [priceDate, setPriceDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [savingPrice, setSavingPrice] = useState(false);
   const [priceError, setPriceError] = useState('');
   const [previewImg, setPreviewImg] = useState<{ src: string; title: string } | null>(null);
   const [busyListingId, setBusyListingId] = useState<string | null>(null);
+
+  const formatRefDate = (rp: ReferencePriceRecord): string => {
+    if (rp.priceDate && /^\d{4}-\d{2}-\d{2}$/.test(rp.priceDate)) return rp.priceDate;
+    const raw = rp.updatedAt;
+    if (raw && typeof raw === 'object' && 'toDate' in raw && typeof (raw as { toDate: () => Date }).toDate === 'function') {
+      return (raw as { toDate: () => Date }).toDate().toISOString().slice(0, 10);
+    }
+    return '—';
+  };
 
   const sortedListings = useMemo(() => {
     return [...marketListings].sort((a, b) => {
@@ -88,6 +98,9 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
       );
       return;
     }
+    const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(priceDate)
+      ? priceDate
+      : new Date().toISOString().slice(0, 10);
     const priceId = `${priceGov}_${priceCrop}`;
     setSavingPrice(true);
     try {
@@ -95,6 +108,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
         governorateId: priceGov,
         crop: priceCrop,
         officialPriceSypKg: Math.round(num),
+        priceDate: cleanDate,
         updatedAt: serverTimestamp(),
       });
       setOfficialPrice('');
@@ -194,8 +208,8 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
               <Scale className="w-4 h-4 text-amber-300" />
               <span>
                 {isAr
-                  ? 'إدارة الأسعار الاسترشادية الرسمية (ل.س / كغ)'
-                  : 'Official Reference Price Manager (SYP / kg)'}
+                  ? 'إدارة البورصة والأسعار · تحديث السعر الاسترشادي الرسمي (ل.س / كغ)'
+                  : 'Exchange & Prices · Official Reference Price Manager (SYP / kg)'}
               </span>
             </h3>
             <p className="text-xs text-white/65 mt-0.5">
@@ -211,11 +225,12 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
 
         <form
           onSubmit={handleSaveOfficialPrice}
-          className="grid grid-cols-1 sm:grid-cols-4 gap-3"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3"
         >
           <select
             value={priceGov}
             onChange={(e) => setPriceGov(e.target.value)}
+            aria-label={isAr ? 'المحافظة' : 'Governorate'}
             className="h-10 px-3 rounded-lg bg-[#042316] border border-white/20 text-sm text-white font-semibold"
           >
             {SYRIA_GOVERNORATES.map((g) => (
@@ -228,6 +243,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
           <select
             value={priceCrop}
             onChange={(e) => setPriceCrop(e.target.value)}
+            aria-label={isAr ? 'المحصول' : 'Crop'}
             className="h-10 px-3 rounded-lg bg-[#042316] border border-white/20 text-sm text-white font-semibold"
           >
             {EXCHANGE_CROPS.map((c) => (
@@ -246,7 +262,17 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
             value={officialPrice}
             onChange={(e) => setOfficialPrice(e.target.value)}
             placeholder={isAr ? 'السعر الرسمي (ل.س / كغ)' : 'Official price (SYP/kg)'}
+            aria-label={isAr ? 'السعر الرسمي بالجملة' : 'Official wholesale price'}
             className="h-10 px-3 rounded-lg bg-[#042316] border border-white/20 text-sm text-white font-mono-tabular placeholder:text-white/40"
+          />
+
+          <input
+            required
+            type="date"
+            value={priceDate}
+            onChange={(e) => setPriceDate(e.target.value)}
+            aria-label={isAr ? 'تاريخ النشرة' : 'Bulletin date'}
+            className="h-10 px-3 rounded-lg bg-[#042316] border border-white/20 text-sm text-white font-mono-tabular"
           />
 
           <button
@@ -276,6 +302,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                   <th className="py-2.5 px-3 text-start">{isAr ? 'المحافظة' : 'Governorate'}</th>
                   <th className="py-2.5 px-3 text-start">{isAr ? 'المحصول' : 'Crop'}</th>
                   <th className="py-2.5 px-3 text-start">{isAr ? 'السعر الرسمي (ل.س/كغ)' : 'Official (SYP/kg)'}</th>
+                  <th className="py-2.5 px-3 text-start">{isAr ? 'تاريخ التحديث' : 'Updated'}</th>
                   <th className="py-2.5 px-3 text-end">{isAr ? 'إجراء' : 'Action'}</th>
                 </tr>
               </thead>
@@ -293,6 +320,9 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                       </td>
                       <td className="py-2.5 px-3 font-mono-tabular font-extrabold text-amber-200">
                         {formatSypPrice(rp.officialPriceSypKg, isAr)} / {isAr ? 'كغ' : 'kg'}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono-tabular text-white/75">
+                        {formatRefDate(rp)}
                       </td>
                       <td className="py-2.5 px-3 text-end">
                         <button

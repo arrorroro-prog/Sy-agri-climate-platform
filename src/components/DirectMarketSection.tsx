@@ -17,10 +17,12 @@ import {
   Scale,
   Share2,
   Sprout,
+  Square,
   Star,
   Store,
   TrendingDown,
   TrendingUp,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -38,6 +40,7 @@ import {
 } from '../data/marketCrops';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl, compressMarketImage } from '../utils/imageCompress';
+import { useArabicTts } from '../utils/arabicTts';
 
 type ExchangeTabId = 'prices' | 'offers' | 'merchants';
 
@@ -87,6 +90,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const isAr = lang === 'ar';
   const isApprovedMerchant = approvedRole?.role === 'merchant';
   const canPostMerchantDemand = isSuperAdmin || isApprovedMerchant;
+  const tts = useArabicTts();
 
   // Exact 3 internal portal tabs requested
   const [activeTab, setActiveTab] = useState<ExchangeTabId>('prices');
@@ -182,6 +186,20 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
             )
           : null;
 
+      const officialDates = matchingOfficial
+        .map((r) => {
+          if (r.priceDate && /^\d{4}-\d{2}-\d{2}$/.test(r.priceDate)) return r.priceDate;
+          const raw = r.updatedAt;
+          if (raw && typeof raw === 'object' && 'toDate' in raw && typeof (raw as { toDate: () => Date }).toDate === 'function') {
+            return (raw as { toDate: () => Date }).toDate().toISOString().slice(0, 10);
+          }
+          return null;
+        })
+        .filter((d): d is string => Boolean(d))
+        .sort();
+      const officialUpdatedDate =
+        officialDates.length > 0 ? officialDates[officialDates.length - 1] : null;
+
       const matchingFarmers = approvedSupply.filter(
         (l) =>
           l.crop === cropId &&
@@ -189,13 +207,13 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           typeof l.pricePerKgSyp === 'number' &&
           l.pricePerKgSyp > 0
       );
+      const farmerPrices = matchingFarmers.map((l) => l.pricePerKgSyp || 0);
       const farmerAvg =
-        matchingFarmers.length > 0
-          ? Math.round(
-              matchingFarmers.reduce((sum, l) => sum + (l.pricePerKgSyp || 0), 0) /
-                matchingFarmers.length
-            )
+        farmerPrices.length > 0
+          ? Math.round(farmerPrices.reduce((sum, p) => sum + p, 0) / farmerPrices.length)
           : null;
+      const farmerMin = farmerPrices.length > 0 ? Math.round(Math.min(...farmerPrices)) : null;
+      const farmerMax = farmerPrices.length > 0 ? Math.round(Math.max(...farmerPrices)) : null;
 
       const diffPct =
         officialAvg && farmerAvg
@@ -206,7 +224,10 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         cropId,
         meta,
         officialAvg,
+        officialUpdatedDate,
         farmerAvg,
+        farmerMin,
+        farmerMax,
         farmerCount: matchingFarmers.length,
         diffPct,
       };
@@ -626,6 +647,55 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
 
           {/* Actions */}
           <div className="space-y-2 pt-3 border-t border-[#052E1C]/10">
+            {(() => {
+              const speechId = `listing-${item.id}`;
+              const isSpeaking = tts.activeId === speechId;
+              const speechParts = isDemand
+                ? [
+                    `طلب شراء بالجملة في محافظة ${gov.nameAr}`,
+                    `المحصول المطلوب ${meta.ar}`,
+                    `من ${item.sellerName}`,
+                    `الكمية المطلوبة ${displayQty}`,
+                    typeof item.pricePerKgSyp === 'number' && item.pricePerKgSyp > 0
+                      ? `السعر المقترح ${item.pricePerKgSyp} ليرة سورية للكيلوغرام`
+                      : `السعر المقترح ${item.pricePerTon}`,
+                    item.paymentMethod ? `شروط الدفع... ${item.paymentMethod}` : '',
+                  ]
+                : [
+                    `عرض بيع محصول ${meta.ar}`,
+                    gradeText ? `${gradeText}` : '',
+                    `في محافظة ${gov.nameAr}`,
+                    `من ${item.sellerName}`,
+                    `الكمية المتوفرة ${displayQty}`,
+                    typeof item.pricePerKgSyp === 'number' && item.pricePerKgSyp > 0
+                      ? `السعر المطلوب ${item.pricePerKgSyp} ليرة سورية للكيلوغرام`
+                      : `السعر المطلوب ${item.pricePerTon}`,
+                  ];
+
+              return (
+                <button
+                  type="button"
+                  onClick={() => tts.speak(speechId, `${speechParts.filter(Boolean).join('... ')}.`)}
+                  className={`w-full px-3 py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors border ${
+                    isSpeaking
+                      ? 'bg-red-600 hover:bg-red-700 text-white border-red-600'
+                      : 'bg-amber-50 hover:bg-amber-100 text-[#052E1C] border-amber-300/80'
+                  }`}
+                >
+                  {isSpeaking ? (
+                    <>
+                      <Square className="w-3 h-3 fill-white shrink-0" />
+                      <span>{isAr ? 'إيقاف الصوت ⏹️' : 'Stop Audio'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                      <span>{isAr ? '🔊 استمع للعرض' : 'Listen to Listing'}</span>
+                    </>
+                  )}
+                </button>
+              );
+            })()}
             <div className="flex flex-col sm:flex-row gap-2">
               {waUrl ? (
                 <a
@@ -1225,6 +1295,20 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
               </p>
             </div>
 
+            {tts.errorMsg && (
+              <div className="mx-4 mt-3 p-3 rounded-lg bg-amber-50 border border-amber-300/80 text-xs font-semibold text-amber-900 flex items-start justify-between gap-2">
+                <span>{tts.errorMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => tts.clearError()}
+                  className="text-amber-800 hover:text-amber-950 cursor-pointer shrink-0"
+                  aria-label={isAr ? 'إغلاق التنبيه' : 'Dismiss'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -1233,17 +1317,18 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                     <th className="py-3 px-4 text-start">
                       <span className="inline-flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-[#052E1C]" />
-                        {isAr ? 'السعر الاسترشادي الرسمي' : 'Official Benchmark'}
+                        {isAr ? 'السعر الاسترشادي الرسمي (سوق الهال / التجارة الداخلية)' : 'Official Benchmark'}
                       </span>
                     </th>
                     <th className="py-3 px-4 text-start">
                       <span className="inline-flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-emerald-600" />
-                        {isAr ? 'متوسط أسعار عروض المزارعين' : 'Approved Farmer Avg'}
+                        {isAr ? 'متوسط أسعار السوق الحية (أدنى / أعلى)' : 'Live Market Avg (Min/Max)'}
                       </span>
                     </th>
                     <th className="py-3 px-4 text-center">{isAr ? 'عدد العروض' : 'Offers'}</th>
                     <th className="py-3 px-4 text-start">{isAr ? 'الفارق السعري' : 'Spread'}</th>
+                    <th className="py-3 px-4 text-end">{isAr ? 'استماع صوتي' : 'Listen'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#052E1C]/8 bg-white">
@@ -1267,32 +1352,46 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                       </td>
                       <td className="py-3.5 px-4 font-mono-tabular">
                         {row.officialAvg !== null ? (
-                          <div className="flex flex-col">
+                          <div className="flex flex-col gap-0.5">
                             <span className="font-extrabold text-[#052E1C]">
                               {formatSypPrice(row.officialAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
                             </span>
-                            <span className="text-[11px] text-[#052E1C]/55">
-                              {isAr ? 'رسمي · إدارة المنصة' : 'Official · Admin'}
+                            <span className="text-[11px] text-[#052E1C]/60 font-sans">
+                              {isAr
+                                ? 'نشرة سوق الهال / التجارة الداخلية'
+                                : 'Official Wholesale Bulletin'}
                             </span>
+                            {row.officialUpdatedDate && (
+                              <span className="text-[10px] text-[#052E1C]/55">
+                                {isAr ? `تاريخ آخر تحديث: ${row.officialUpdatedDate}` : `Updated: ${row.officialUpdatedDate}`}
+                              </span>
+                            )}
                           </div>
                         ) : (
-                          <span className="text-xs text-[#052E1C]/45">
+                          <span className="text-xs text-[#052E1C]/45 font-sans">
                             {isAr ? 'قيد التحديث الرسمي' : 'Pending update'}
                           </span>
                         )}
                       </td>
                       <td className="py-3.5 px-4 font-mono-tabular">
                         {row.farmerAvg !== null ? (
-                          <div className="flex flex-col">
+                          <div className="flex flex-col gap-0.5">
                             <span className="font-extrabold text-emerald-700">
                               {formatSypPrice(row.farmerAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
                             </span>
-                            <span className="text-[11px] text-emerald-700/75">
-                              {isAr ? 'محسوب تلقائياً من السوق' : 'Auto-calculated'}
+                            <span className="text-[11px] text-emerald-700/80 font-sans">
+                              {isAr ? 'محسوب آلياً من العروض المعتمدة' : 'Auto-calculated'}
                             </span>
+                            {row.farmerMin !== null && row.farmerMax !== null && (
+                              <span className="text-[10px] text-[#052E1C]/65">
+                                {isAr
+                                  ? `الأدنى: ${row.farmerMin.toLocaleString('en-US')} · الأعلى: ${row.farmerMax.toLocaleString('en-US')} ل.س`
+                                  : `Min: ${row.farmerMin.toLocaleString('en-US')} · Max: ${row.farmerMax.toLocaleString('en-US')} SYP`}
+                              </span>
+                            )}
                           </div>
                         ) : (
-                          <span className="text-xs text-[#052E1C]/45">
+                          <span className="text-xs text-[#052E1C]/45 font-sans">
                             {isAr ? 'لا عروض مسعّرة بعد' : 'No priced offers yet'}
                           </span>
                         )}
@@ -1318,6 +1417,51 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                           <span className="text-xs text-[#052E1C]/40">—</span>
                         )}
                       </td>
+                      <td className="py-3.5 px-4 text-end">
+                        {(() => {
+                          const rowSpeechId = `price-${govFilter}-${row.cropId}`;
+                          const isSpeakingRow = tts.activeId === rowSpeechId;
+                          const govLabel =
+                            govFilter === 'all'
+                              ? 'متوسط عموم المحافظات السورية'
+                              : `محافظة ${getGovernorateById(govFilter).nameAr}`;
+                          const rowText = `${[
+                            `سعر محصول ${row.meta.ar} في ${govLabel}`,
+                            row.officialAvg !== null
+                              ? `السعر الاسترشادي الرسمي ${row.officialAvg} ليرة سورية للكيلوغرام${row.officialUpdatedDate ? `... آخر تحديث بتاريخ ${row.officialUpdatedDate}` : ''}`
+                              : 'السعر الرسمي قيد التحديث حالياً',
+                            row.farmerAvg !== null
+                              ? `متوسط أسعار السوق الحية ${row.farmerAvg} ليرة سورية للكيلوغرام... من أصل ${row.farmerCount} عرض${row.farmerMin !== null && row.farmerMax !== null && row.farmerCount > 1 ? `... أدنى سعر ${row.farmerMin} وأعلى سعر ${row.farmerMax} ليرة سورية` : ''}`
+                              : 'لا توجد عروض مزارعين مسعّرة حالياً لهذا المحصول',
+                          ].join('... ')}.`;
+                          return (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                tts.speak(rowSpeechId, rowText);
+                              }}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap border ${
+                                isSpeakingRow
+                                  ? 'bg-red-600 text-white border-red-600'
+                                  : 'bg-amber-50 hover:bg-amber-100 text-[#052E1C] border-amber-300/80'
+                              }`}
+                            >
+                              {isSpeakingRow ? (
+                                <>
+                                  <Square className="w-2.5 h-2.5 fill-white shrink-0" />
+                                  <span>{isAr ? 'إيقاف' : 'Stop'}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                                  <span>{isAr ? '🔊 استمع' : 'Listen'}</span>
+                                </>
+                              )}
+                            </button>
+                          );
+                        })()}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1334,6 +1478,19 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         {/* TAB 2: FARMER OFFERS (FOR SALE) */}
         {activeTab === 'offers' && (
           <div className="space-y-4">
+            {tts.errorMsg && (
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-300/80 text-xs font-semibold text-amber-900 flex items-start justify-between gap-2">
+                <span>{tts.errorMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => tts.clearError()}
+                  className="text-amber-800 hover:text-amber-950 cursor-pointer shrink-0"
+                  aria-label={isAr ? 'إغلاق التنبيه' : 'Dismiss'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <select
@@ -1384,6 +1541,19 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         {/* TAB 3: MERCHANT PORTAL (WANTED TO BUY) */}
         {activeTab === 'merchants' && (
           <div className="space-y-4">
+            {tts.errorMsg && (
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-300/80 text-xs font-semibold text-amber-900 flex items-start justify-between gap-2">
+                <span>{tts.errorMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => tts.clearError()}
+                  className="text-amber-800 hover:text-amber-950 cursor-pointer shrink-0"
+                  aria-label={isAr ? 'إغلاق التنبيه' : 'Dismiss'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <div className="p-4 rounded-xl bg-amber-50/75 border border-amber-300/70 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 text-xs text-[#052E1C]">
                 <BadgeCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />

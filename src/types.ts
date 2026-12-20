@@ -177,6 +177,7 @@ export interface ReferencePriceRecord {
   governorateId: string;
   crop: string;
   officialPriceSypKg: number;
+  priceDate?: string;
   updatedAt?: unknown;
 }
 

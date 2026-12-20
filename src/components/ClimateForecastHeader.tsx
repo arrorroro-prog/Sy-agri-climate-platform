@@ -12,6 +12,7 @@ import {
   Flame,
   Zap,
   MessageSquare,
+  Square,
   Volume2,
   X,
 } from 'lucide-react';
@@ -37,6 +38,7 @@ import {
   upsertClimateForecasts,
 } from '../supabaseClient';
 import { playFrostAlertChime } from '../utils/audioAlert';
+import { stopArabicSpeech, useArabicTts } from '../utils/arabicTts';
 
 interface ClimateForecastHeaderProps {
   lang: Language;
@@ -537,6 +539,72 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
   const showOverview = viewScope === 'all' || viewScope === 'overview';
   const showClimate = viewScope === 'all' || viewScope === 'climate';
 
+  const tts = useArabicTts();
+  const weatherSpeechId = `weather-report-${selectedGov.id}`;
+  const isSpeakingWeather = tts.activeId === weatherSpeechId;
+
+  useEffect(() => {
+    return () => {
+      stopArabicSpeech();
+    };
+  }, [selectedGov.id]);
+
+  const handleToggleWeatherSpeech = () => {
+    if (isSpeakingWeather) {
+      tts.stop();
+      return;
+    }
+    const today = forecast[0];
+    const minTemp = agriRiskIndicators.minUpcomingTemp;
+    const maxTemp = agriRiskIndicators.maxUpcomingTemp;
+    const frostCount = agriRiskIndicators.frostDays.length;
+    const guidance = forecast.length > 0 ? getFrostPreventiveGuidance(forecast) : null;
+
+    const parts: string[] = [
+      `حالة الطقس والتنبيهات الزراعية في ${selectedGov.nameAr}`,
+    ];
+
+    if (today) {
+      parts.push(`درجة الحرارة العظمى اليوم ${Math.round(today.tempMax)} درجة مئوية`);
+      parts.push(`والصغرى ${Math.round(today.tempMin)} درجة مئوية`);
+      parts.push(`نسبة الرطوبة حوالي ${Math.round(today.humidity)} بالمئة`);
+      if (today.rainMm > 0) {
+        parts.push(`من المتوقع هطول أمطار بمقدار ${today.rainMm.toFixed(1)} مليمتر`);
+      } else {
+        parts.push('لا توجد أمطار مهمة متوقعة اليوم');
+      }
+    }
+
+    if (minTemp !== null && maxTemp !== null) {
+      parts.push(
+        `خلال الأيام السبعة القادمة، تتراوح الحرارة بين ${Math.round(minTemp)} كأدنى حد... و${Math.round(maxTemp)} كأعلى حد`
+      );
+    }
+
+    if (frostCount > 0 && guidance) {
+      parts.push(
+        `تنبيه صقيع هام... يتوقع انخفاض الحرارة دون درجتين مئويتين خلال ${frostCount} يوم`
+      );
+      parts.push(`النصيحة الوقائية... ${guidance.adviceAr}`);
+    } else if (agriRiskIndicators.heatDays.length > 0) {
+      parts.push(
+        `تنبيه إجهاد حراري... ترتفع الحرارة فوق 35 درجة مئوية خلال ${agriRiskIndicators.heatDays.length} يوم`
+      );
+      parts.push('يُنصح بالري في ساعات الصباح الباكر أو المساء');
+    } else {
+      parts.push('الحالة الحرارية آمنة... ولا توجد موجات صقيع متوقعة حالياً');
+    }
+
+    if (recommendation.irrigationActionAr) {
+      parts.push(`توصية الري... ${recommendation.irrigationActionAr}`);
+    }
+    if (recommendation.solarWindowAr) {
+      parts.push(`أفضل وقت لتشغيل الطاقة الشمسية... ${recommendation.solarWindowAr}`);
+    }
+
+    tts.speak(weatherSpeechId, `${parts.join('... ')}.`);
+  };
+
   const frostThermometerCard = (
     <div
       className={`p-4 sm:p-5 rounded-2xl border flex flex-col justify-between ${
@@ -918,6 +986,29 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  onClick={handleToggleWeatherSpeech}
+                  className={`h-10 px-4 rounded-lg text-xs sm:text-sm font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-sm transition-colors ${
+                    isSpeakingWeather
+                      ? 'bg-red-600 hover:bg-red-700 text-white'
+                      : 'bg-amber-400 hover:bg-amber-300 text-[#052E1C]'
+                  }`}
+                >
+                  {isSpeakingWeather ? (
+                    <>
+                      <Square className="w-3.5 h-3.5 fill-white shrink-0" />
+                      <span>{isAr ? 'إيقاف الصوت ⏹️' : 'Stop Audio'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        {isAr ? 'استمع لتقرير الطقس والتنبيهات 🔊' : 'Listen to Weather Report'}
+                      </span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={onRequestEngineerConsult}
                   className="h-10 px-4 rounded-lg gloss-emerald text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 hover:opacity-95 cursor-pointer whitespace-nowrap shadow-sm"
                 >
@@ -935,6 +1026,11 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                   <ArrowUpRight className="w-4 h-4" />
                 </button>
               </div>
+              {tts.errorMsg && (
+                <div className="w-full p-2.5 rounded-lg bg-amber-50 border border-amber-300/70 text-[11px] font-semibold text-amber-900">
+                  {tts.errorMsg}
+                </div>
+              )}
             </div>
           </div>
 
@@ -1136,26 +1232,56 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
               ? `التوقعات اليومية (7 أيام · المطر والصقيع والشعاع) — ${selectedGov.nameAr}`
               : `7-Day Daily Forecast (Rain, Frost & Solar) — ${selectedGov.nameEn}`}
           </div>
-          {userRole === 'admin' && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => void handleSaveForecastToSupabase()}
-              disabled={loading || forecast.length === 0 || savingSupabase}
-              className="px-3.5 py-1.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              onClick={handleToggleWeatherSpeech}
+              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs transition-colors ${
+                isSpeakingWeather
+                  ? 'bg-red-600 hover:bg-red-700 text-white'
+                  : 'bg-[#052E1C] hover:bg-[#0B3B24] text-amber-300'
+              }`}
             >
-              <Database className="w-3.5 h-3.5" />
-              <span>
-                {savingSupabase
-                  ? isAr
-                    ? 'جاري الحفظ...'
-                    : 'Saving...'
-                  : isAr
-                    ? 'حفظ في Supabase'
-                    : 'Save to Supabase'}
-              </span>
+              {isSpeakingWeather ? (
+                <>
+                  <Square className="w-3.5 h-3.5 fill-white shrink-0" />
+                  <span>{isAr ? 'إيقاف الصوت ⏹️' : 'Stop Audio'}</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isAr ? 'استمع لتقرير الطقس والتنبيهات 🔊' : 'Listen to Weather Report'}
+                  </span>
+                </>
+              )}
             </button>
-          )}
+            {userRole === 'admin' && (
+              <button
+                type="button"
+                onClick={() => void handleSaveForecastToSupabase()}
+                disabled={loading || forecast.length === 0 || savingSupabase}
+                className="px-3.5 py-1.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Database className="w-3.5 h-3.5" />
+                <span>
+                  {savingSupabase
+                    ? isAr
+                      ? 'جاري الحفظ...'
+                      : 'Saving...'
+                    : isAr
+                      ? 'حفظ في Supabase'
+                      : 'Save to Supabase'}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
+        {tts.errorMsg && !showOverview && (
+          <div className="mb-3 p-2.5 rounded-lg bg-amber-50 border border-amber-300/70 text-[11px] font-semibold text-amber-900">
+            {tts.errorMsg}
+          </div>
+        )}
 
         {supabaseFeedback && (
           <div

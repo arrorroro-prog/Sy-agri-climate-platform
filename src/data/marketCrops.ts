@@ -88,7 +88,7 @@ export const EXCHANGE_CROPS: ExchangeCropMeta[] = [
     bgClass: 'bg-green-50',
     textClass: 'text-green-800',
     borderClass: 'border-green-200',
-    isStaple: false,
+    isStaple: true,
   },
   {
     id: 'grapes',

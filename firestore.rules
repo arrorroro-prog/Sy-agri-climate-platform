@@ -177,7 +177,7 @@ service cloud.firestore {
 
     function isValidReferencePrice(data) {
       return data.keys().hasAll(['governorateId', 'crop', 'officialPriceSypKg', 'updatedAt'])
-        && data.keys().hasOnly(['governorateId', 'crop', 'officialPriceSypKg', 'updatedAt'])
+        && data.keys().hasOnly(['governorateId', 'crop', 'officialPriceSypKg', 'priceDate', 'updatedAt'])
         && data.governorateId is string
         && data.governorateId in [
           'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
@@ -186,6 +186,7 @@ service cloud.firestore {
         && data.crop is string && data.crop.size() >= 2 && data.crop.size() <= 40
         && (data.officialPriceSypKg is int || data.officialPriceSypKg is float)
         && data.officialPriceSypKg >= 0 && data.officialPriceSypKg <= 100000000
+        && (!('priceDate' in data) || (data.priceDate is string && data.priceDate.size() == 10 && data.priceDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
         && data.updatedAt is timestamp;
     }
 
