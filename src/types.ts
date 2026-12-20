@@ -11,7 +11,7 @@ export type MainTabId =
 export type CropType = 'citrus' | 'olives' | 'wheat' | 'cotton' | 'vegetables';
 export type SeasonType = 'spring' | 'summer' | 'autumn' | 'winter' | 'all';
 export type IrrigationSystem = 'drip' | 'sprinkler' | 'surface' | 'solar_pump' | 'advisory';
-export type EntityType = 'farmer' | 'engineer' | 'pharmacy';
+export type EntityType = 'farmer' | 'engineer' | 'pharmacy' | 'merchant';
 export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
 
 export interface LocalConsultationRequest {
@@ -159,7 +159,24 @@ export interface MarketListingRecord {
   notesAr: string;
   notesEn: string;
   isApproved: boolean;
+  status?: 'pending' | 'approved' | 'rejected';
+  qualityGrade?: 'grade_1' | 'grade_2';
+  pricePerKgSyp?: number;
+  whatsappPhone?: string;
+  imageDataUrl?: string;
+  quantityLabel?: string;
+  isFeatured?: boolean;
+  isMerchantVerified?: boolean;
+  paymentMethod?: string;
   createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ReferencePriceRecord {
+  id: string;
+  governorateId: string;
+  crop: string;
+  officialPriceSypKg: number;
   updatedAt?: unknown;
 }
 

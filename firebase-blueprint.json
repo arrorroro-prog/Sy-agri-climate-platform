@@ -7,7 +7,7 @@
       "properties": {
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerEmail": { "type": "string", "maxLength": 160 },
-        "entityType": { "type": "string", "enum": ["farmer", "engineer", "pharmacy"] },
+        "entityType": { "type": "string", "enum": ["farmer", "engineer", "pharmacy", "merchant"] },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
         "governorateId": { "type": "string", "maxLength": 40 },
@@ -48,7 +48,7 @@
       "properties": {
         "registrationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "entityType": { "type": "string", "enum": ["farmer", "engineer", "pharmacy"] },
+        "entityType": { "type": "string", "enum": ["farmer", "engineer", "pharmacy", "merchant"] },
         "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "governorateId": { "type": "string", "maxLength": 40 },
         "localityAddress": { "type": "string", "minLength": 2, "maxLength": 200 },
@@ -86,7 +86,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "role": { "type": "string", "enum": ["farmer", "engineer", "pharmacy"] },
+        "role": { "type": "string", "enum": ["farmer", "engineer", "pharmacy", "merchant"] },
         "displayName": { "type": "string", "maxLength": 120 },
         "governorateId": { "type": "string", "maxLength": 40 },
         "grantedAt": { "type": "string", "format": "date-time" }
@@ -146,6 +146,15 @@
         "notesAr": { "type": "string", "maxLength": 400 },
         "notesEn": { "type": "string", "maxLength": 400 },
         "isApproved": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "qualityGrade": { "type": "string", "enum": ["grade_1", "grade_2"] },
+        "pricePerKgSyp": { "type": "number", "minimum": 0 },
+        "whatsappPhone": { "type": "string", "maxLength": 32 },
+        "imageDataUrl": { "type": "string", "maxLength": 300000 },
+        "quantityLabel": { "type": "string", "maxLength": 80 },
+        "isFeatured": { "type": "boolean" },
+        "isMerchantVerified": { "type": "boolean" },
+        "paymentMethod": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -164,6 +173,18 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ReferencePrice": {
+      "title": "ReferencePrice",
+      "description": "Official benchmark crop reference price per governorate in SYP/kg managed strictly by Super Admin.",
+      "type": "object",
+      "properties": {
+        "governorateId": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "crop": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "officialPriceSypKg": { "type": "number", "minimum": 0 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["governorateId", "crop", "officialPriceSypKg", "updatedAt"]
     },
     "ChatThread": {
       "title": "ChatThread",
@@ -472,6 +493,10 @@
     "/publicStats/{docId}": {
       "schema": { "$ref": "#/entities/JurySnapshot" },
       "description": "Public read-only zero-PII aggregated snapshot for the Jury presentation view (Super Admin writes only)."
+    },
+    "/referencePrices/{priceId}": {
+      "schema": { "$ref": "#/entities/ReferencePrice" },
+      "description": "Public official benchmark crop prices per governorate (Super Admin write only)."
     }
   }
 }

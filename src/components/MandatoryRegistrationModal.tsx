@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   Sprout,
   Stethoscope,
+  Store,
   UserCheck,
   User as UserIcon,
 } from 'lucide-react';
@@ -63,6 +64,7 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
   );
   const [phone, setPhone] = useState('');
   const [entityType, setEntityType] = useState<EntityType>('farmer');
+  const [tradeSector, setTradeSector] = useState('خضار وفواكه');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [submittedState, setSubmittedState] = useState<{
@@ -120,9 +122,11 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
           ? isAr
             ? 'مهندس زراعي'
             : 'Agricultural Engineer'
-          : isAr
-            ? 'صيدلية زراعية'
-            : 'Agricultural Pharmacy';
+          : entityType === 'merchant'
+            ? tradeSector
+            : isAr
+              ? 'صيدلية زراعية'
+              : 'Agricultural Pharmacy';
 
     const localityLabel = sanitizeText(
       isAr ? `مركز محافظة ${gov.nameAr}` : `${gov.nameEn} Center`,
@@ -223,6 +227,21 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
       hintEn: 'Preventive bulletins & supplies',
       icon: <Stethoscope className="w-4 h-4 shrink-0" />,
     },
+    {
+      id: 'merchant',
+      labelAr: 'تاجر زراعي / مشتري بالجملة',
+      labelEn: 'Wholesale Merchant',
+      hintAr: 'نشر طلبات الشراء الموثقة والتواصل المباشر',
+      hintEn: 'Verified buy requests & direct sourcing',
+      icon: <Store className="w-4 h-4 shrink-0" />,
+    },
+  ];
+
+  const tradeSectorOptions = [
+    { value: 'خضار وفواكه', labelAr: 'خضار وفواكه', labelEn: 'Fruits & Vegetables' },
+    { value: 'حمضيات وزيتون', labelAr: 'حمضيات وزيتون', labelEn: 'Citrus & Olives' },
+    { value: 'حبوب وبقوليات', labelAr: 'حبوب وبقوليات', labelEn: 'Grains & Legumes' },
+    { value: 'تصدير', labelAr: 'تصدير', labelEn: 'Export' },
   ];
 
   return (
@@ -314,9 +333,13 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                   ? isAr
                     ? `شكراً لك ${submittedState.fullName}. تم إرسال طلبك إلى لوحة المشرفة العليا لتثبيته على الخريطة، كما فُعّلت لك أدوات المزارع.`
                     : `Thank you, ${submittedState.fullName}. Your request is in the approval queue and farmer tools are now enabled.`
-                  : isAr
-                    ? `شكراً لك ${submittedState.fullName}. سيظهر طلبك في تبويب طلبات الاعتماد لدى المشرفة العليا، وستتفعّل صلاحياتك الكاملة فور الموافقة.`
-                    : `Thank you, ${submittedState.fullName}. Your request is now visible in the admin approvals queue for review.`}
+                  : submittedState.entityType === 'merchant'
+                    ? isAr
+                      ? `شكراً لك ${submittedState.fullName}. تم إرسال طلب اعتماد حساب التاجر إلى تبويب طلبات الاعتماد لدى المشرفة العليا، وبمجرد الموافقة ستتمكن من نشر طلبات الشراء الموثقة في البورصة.`
+                      : `Thank you, ${submittedState.fullName}. Your wholesale merchant application is in the admin approvals queue for review.`
+                    : isAr
+                      ? `شكراً لك ${submittedState.fullName}. سيظهر طلبك في تبويب طلبات الاعتماد لدى المشرفة العليا، وستتفعّل صلاحياتك الكاملة فور الموافقة.`
+                      : `Thank you, ${submittedState.fullName}. Your request is now visible in the admin approvals queue for review.`}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                 {onContinue && (
@@ -355,13 +378,19 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                   : 'Please complete your account details to submit your registration request and continue using the platform.'}
               </p>
 
-              {/* Full Name */}
+              {/* Full Name or Business Name */}
               <div>
                 <label
                   htmlFor="reg-modal-fullname"
                   className="block text-xs font-bold text-[#052E1C] mb-1.5"
                 >
-                  {isAr ? 'الاسم الكامل *' : 'Full Name *'}
+                  {entityType === 'merchant'
+                    ? isAr
+                      ? 'الاسم أو اسم المؤسسة التجارية *'
+                      : 'Name or Business Name *'
+                    : isAr
+                      ? 'الاسم الكامل *'
+                      : 'Full Name *'}
                 </label>
                 <div className="relative">
                   <UserIcon className="w-4 h-4 text-[#052E1C]/45 absolute top-3 start-3 pointer-events-none" />
@@ -373,7 +402,15 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                     maxLength={120}
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder={isAr ? 'مثال: أحمد محمود العلي' : 'e.g. Ahmad Al-Ali'}
+                    placeholder={
+                      entityType === 'merchant'
+                        ? isAr
+                          ? 'مثال: مؤسسة الشام لتجارة الخضار والفواكه'
+                          : 'e.g. Al-Sham Fresh Produce Trading'
+                        : isAr
+                          ? 'مثال: أحمد محمود العلي'
+                          : 'e.g. Ahmad Al-Ali'
+                    }
                     className="w-full h-10 ps-9 pe-3 rounded-xl border border-[#052E1C]/20 bg-white text-sm text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
                   />
                 </div>
@@ -434,7 +471,7 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                 <span className="block text-xs font-bold text-[#052E1C] mb-1.5">
                   {isAr ? 'نوع الحساب *' : 'Account Type *'}
                 </span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {roleOptions.map((opt) => {
                     const selected = entityType === opt.id;
                     return (
@@ -464,6 +501,34 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                   })}
                 </div>
               </div>
+
+              {/* Merchant Trade Sector (shown only when merchant is selected) */}
+              {entityType === 'merchant' && (
+                <div>
+                  <label
+                    htmlFor="reg-modal-trade-sector"
+                    className="block text-xs font-bold text-[#052E1C] mb-1.5"
+                  >
+                    {isAr ? 'مجال التجارة *' : 'Trade Sector *'}
+                  </label>
+                  <div className="relative">
+                    <Store className="w-4 h-4 text-amber-600 absolute top-3 start-3 pointer-events-none" />
+                    <select
+                      id="reg-modal-trade-sector"
+                      required
+                      value={tradeSector}
+                      onChange={(e) => setTradeSector(e.target.value)}
+                      className="w-full h-10 ps-9 pe-3 rounded-xl border border-amber-500/40 bg-amber-50/40 text-sm font-bold text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+                    >
+                      {tradeSectorOptions.map((sec) => (
+                        <option key={sec.value} value={sec.value}>
+                          {isAr ? sec.labelAr : sec.labelEn}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
 
               {errorMsg && (
                 <div

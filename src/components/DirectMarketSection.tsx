@@ -1,50 +1,273 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { Factory, MessageSquare, PackageCheck, Plus, Sprout } from 'lucide-react';
-import { ApprovedRoleRecord, Language, MarketListingRecord } from '../types';
-import { CROP_LABELS, SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
+import {
+  Award,
+  BadgeCheck,
+  Banknote,
+  Check,
+  Factory,
+  ImagePlus,
+  Loader2,
+  MapPin,
+  MessageCircle,
+  MessageSquare,
+  PackageCheck,
+  Plus,
+  Scale,
+  Share2,
+  Sprout,
+  Star,
+  Store,
+  TrendingDown,
+  TrendingUp,
+  X,
+} from 'lucide-react';
+import {
+  ApprovedRoleRecord,
+  Language,
+  MarketListingRecord,
+  ReferencePriceRecord,
+} from '../types';
+import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
+import {
+  EXCHANGE_CROPS,
+  STAPLE_EXCHANGE_CROPS,
+  formatSypPrice,
+  getExchangeCropMeta,
+} from '../data/marketCrops';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import { buildWhatsAppUrl, compressMarketImage } from '../utils/imageCompress';
+
+type ExchangeTabId = 'prices' | 'offers' | 'merchants';
 
 interface DirectMarketSectionProps {
   lang: Language;
   user: User | null;
   isSuperAdmin: boolean;
-  approvedRole: ApprovedRoleRecord | null;
+  approvedRole?: ApprovedRoleRecord | null;
   listings: MarketListingRecord[];
+  referencePrices?: ReferencePriceRecord[];
   onRequireSignIn: () => void;
   onStartMarketChat: (listing: MarketListingRecord) => void;
   embedded?: boolean;
+}
+
+const PLATFORM_SHARE_URL = 'https://sy-agri-climate-platform.pages.dev';
+
+function parseQuantityToTons(label: string): number {
+  const numeric = Number((label || '').replace(/[^\d.]/g, ''));
+  if (!Number.isFinite(numeric) || numeric <= 0) return 1;
+  const lower = label.toLowerCase();
+  if (lower.includes('كغ') || lower.includes('كيلو') || lower.includes('kg')) {
+    return Math.max(0.01, Math.min(100000, Number((numeric / 1000).toFixed(3))));
+  }
+  return Math.max(0.1, Math.min(100000, numeric));
+}
+
+function getSafeImageSrc(dataUrl?: string): string | null {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(dataUrl)) {
+    return dataUrl;
+  }
+  return null;
 }
 
 export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   lang,
   user,
   isSuperAdmin,
-  approvedRole,
+  approvedRole = null,
   listings,
+  referencePrices = [],
   onRequireSignIn,
   onStartMarketChat,
   embedded = false,
 }) => {
   const isAr = lang === 'ar';
-  const [filterType, setFilterType] = useState<'all' | 'supply_harvest' | 'factory_demand'>('all');
+  const isApprovedMerchant = approvedRole?.role === 'merchant';
+  const canPostMerchantDemand = isSuperAdmin || isApprovedMerchant;
+
+  // Exact 3 internal portal tabs requested
+  const [activeTab, setActiveTab] = useState<ExchangeTabId>('prices');
+  const [govFilter, setGovFilter] = useState<string>('all');
+  const [cropFilter, setCropFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
 
+  // Submission form state
   const [listingType, setListingType] = useState<'supply_harvest' | 'factory_demand'>('supply_harvest');
   const [sellerName, setSellerName] = useState('');
-  const [crop, setCrop] = useState('olives');
-  const [quantityTons, setQuantityTons] = useState('12');
-  const [pricePerTon, setPricePerTon] = useState('');
-  const [governorateId, setGovernorateId] = useState('idlib');
+  const [governorateId, setGovernorateId] = useState('latakia');
+  const [crop, setCrop] = useState('tomatoes');
+  const [qualityGrade, setQualityGrade] = useState<'grade_1' | 'grade_2'>('grade_1');
+  const [quantityLabel, setQuantityLabel] = useState('');
+  const [pricePerKgSyp, setPricePerKgSyp] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('');
+  const [whatsappPhone, setWhatsappPhone] = useState('');
   const [harvestWindow, setHarvestWindow] = useState('');
   const [notesAr, setNotesAr] = useState('');
+
+  // Auto-compression state (< 200 KB JPEG)
+  const [imageDataUrl, setImageDataUrl] = useState('');
+  const [imageSizeKb, setImageSizeKb] = useState<number | null>(null);
+  const [compressingImage, setCompressingImage] = useState(false);
+  const [imageError, setImageError] = useState('');
+
   const [submitting, setSubmitting] = useState(false);
   const [submitMsg, setSubmitMsg] = useState('');
+  const [submitError, setSubmitError] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const filtered = listings.filter(
-    (l) => filterType === 'all' || l.listingType === filterType
+  const farmerOffers = useMemo(() => {
+    return listings
+      .filter((l) => l.listingType === 'supply_harvest')
+      .filter((l) => govFilter === 'all' || l.governorateId === govFilter)
+      .filter((l) => cropFilter === 'all' || l.crop === cropFilter)
+      .sort((a, b) => (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0));
+  }, [listings, govFilter, cropFilter]);
+
+  const merchantRequests = useMemo(() => {
+    return listings
+      .filter((l) => l.listingType === 'factory_demand')
+      .filter((l) => govFilter === 'all' || l.governorateId === govFilter)
+      .filter((l) => cropFilter === 'all' || l.crop === cropFilter)
+      .sort((a, b) => (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0));
+  }, [listings, govFilter, cropFilter]);
+
+  const totalOffersCount = useMemo(
+    () => listings.filter((l) => l.listingType === 'supply_harvest').length,
+    [listings]
   );
+  const totalMerchantsCount = useMemo(
+    () => listings.filter((l) => l.listingType === 'factory_demand').length,
+    [listings]
+  );
+
+  // Hybrid Daily Reference Price Board rows
+  const priceBoardRows = useMemo(() => {
+    const approvedSupply = listings.filter(
+      (l) => l.isApproved && l.listingType === 'supply_harvest'
+    );
+
+    const cropIdSet = new Set<string>(STAPLE_EXCHANGE_CROPS.map((c) => c.id));
+    referencePrices.forEach((rp) => {
+      if (govFilter === 'all' || rp.governorateId === govFilter) {
+        cropIdSet.add(rp.crop);
+      }
+    });
+    approvedSupply.forEach((item) => {
+      if (
+        (govFilter === 'all' || item.governorateId === govFilter) &&
+        typeof item.pricePerKgSyp === 'number' &&
+        item.pricePerKgSyp > 0
+      ) {
+        cropIdSet.add(item.crop);
+      }
+    });
+
+    return Array.from(cropIdSet).map((cropId) => {
+      const meta = getExchangeCropMeta(cropId);
+
+      const matchingOfficial = referencePrices.filter(
+        (rp) =>
+          rp.crop === cropId &&
+          (govFilter === 'all' || rp.governorateId === govFilter) &&
+          rp.officialPriceSypKg > 0
+      );
+      const officialAvg =
+        matchingOfficial.length > 0
+          ? Math.round(
+              matchingOfficial.reduce((sum, r) => sum + r.officialPriceSypKg, 0) /
+                matchingOfficial.length
+            )
+          : null;
+
+      const matchingFarmers = approvedSupply.filter(
+        (l) =>
+          l.crop === cropId &&
+          (govFilter === 'all' || l.governorateId === govFilter) &&
+          typeof l.pricePerKgSyp === 'number' &&
+          l.pricePerKgSyp > 0
+      );
+      const farmerAvg =
+        matchingFarmers.length > 0
+          ? Math.round(
+              matchingFarmers.reduce((sum, l) => sum + (l.pricePerKgSyp || 0), 0) /
+                matchingFarmers.length
+            )
+          : null;
+
+      const diffPct =
+        officialAvg && farmerAvg
+          ? Math.round(((farmerAvg - officialAvg) / officialAvg) * 100)
+          : null;
+
+      return {
+        cropId,
+        meta,
+        officialAvg,
+        farmerAvg,
+        farmerCount: matchingFarmers.length,
+        diffPct,
+      };
+    });
+  }, [listings, referencePrices, govFilter]);
+
+  const handleOpenForm = (type: 'supply_harvest' | 'factory_demand') => {
+    if (!user) {
+      onRequireSignIn();
+      return;
+    }
+    if (type === 'factory_demand' && !canPostMerchantDemand) {
+      setSubmitError(
+        isAr
+          ? 'نشر طلبات الشراء بالجملة متاح للتجار المعتمدين من إدارة المنصة فقط.'
+          : 'Posting wholesale buy requests requires an approved merchant account.'
+      );
+      return;
+    }
+    setListingType(type);
+    if (type === 'factory_demand' && !sellerName && approvedRole?.displayName) {
+      setSellerName(approvedRole.displayName);
+    }
+    setSubmitMsg('');
+    setSubmitError('');
+    setShowForm(true);
+  };
+
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImageError('');
+    setCompressingImage(true);
+    try {
+      const compressed = await compressMarketImage(file);
+      setImageDataUrl(compressed.dataUrl);
+      setImageSizeKb(compressed.sizeKb);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'UNSUPPORTED_TYPE') {
+        setImageError(
+          isAr ? 'يرجى اختيار ملف صورة صالح (JPG / PNG / WebP).' : 'Please select a valid image file.'
+        );
+      } else if (code === 'FILE_TOO_LARGE') {
+        setImageError(
+          isAr ? 'حجم الصورة الأصلي كبير جداً (الحد الأقصى 15 ميغابايت).' : 'Original image exceeds 15 MB.'
+        );
+      } else {
+        setImageError(
+          isAr
+            ? 'تعذّر ضغط الصورة دون 200 كيلوبايت. يرجى تجربة صورة أصغر.'
+            : 'Could not compress image under 200 KB. Please try another photo.'
+        );
+      }
+      setImageDataUrl('');
+      setImageSizeKb(null);
+    } finally {
+      setCompressingImage(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,45 +275,431 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       onRequireSignIn();
       return;
     }
-    setSubmitting(true);
+    setSubmitError('');
     setSubmitMsg('');
-    const autoApprove = isSuperAdmin || approvedRole?.role === 'farmer';
+
+    const isDemandSubmit = listingType === 'factory_demand';
+    const priceNum = Number(pricePerKgSyp);
+    if (!isDemandSubmit && (!Number.isFinite(priceNum) || priceNum <= 0)) {
+      setSubmitError(
+        isAr ? 'يرجى إدخال سعر صحيح للكيلوغرام (ل.س/كغ).' : 'Please enter a valid price per kg (SYP).'
+      );
+      return;
+    }
+    if (isDemandSubmit && (!Number.isFinite(priceNum) || priceNum <= 0) && !paymentMethod.trim()) {
+      setSubmitError(
+        isAr
+          ? 'يرجى إدخال السعر المقترح أو شروط الدفع المطلوبة.'
+          : 'Please enter a proposed price or payment terms.'
+      );
+      return;
+    }
+
+    const cleanPhone = whatsappPhone.trim();
+    if (cleanPhone.replace(/\D/g, '').length < 8) {
+      setSubmitError(
+        isAr ? 'يرجى إدخال رقم واتساب صحيح للتواصل.' : 'Please enter a valid WhatsApp phone number.'
+      );
+      return;
+    }
+
+    if (isDemandSubmit && !canPostMerchantDemand) {
+      setSubmitError(
+        isAr
+          ? 'نشر طلبات الشراء بالجملة متاح للتجار المعتمدين فقط.'
+          : 'Posting buy requests requires an approved merchant account.'
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    // Strict moderation: ALL non-admin offers and merchant requests save as 'pending'
+    const shouldAutoApprove = isSuperAdmin;
+    const qtyText = sanitizeText(quantityLabel || '1 طن', 80);
+    const derivedTons = parseQuantityToTons(qtyText);
+    const hasNumericPrice = Number.isFinite(priceNum) && priceNum > 0;
+    const cleanPayment = sanitizeText(paymentMethod, 120);
+    const formattedPriceTon = sanitizeText(
+      hasNumericPrice
+        ? `${priceNum.toLocaleString('en-US')} ${isAr ? 'ل.س/كغ' : 'SYP/kg'}`
+        : cleanPayment || (isAr ? 'حسب الاتفاق' : 'Negotiable'),
+      60
+    );
+
     const path = 'marketListings';
     try {
       await addDoc(collection(db, path), {
         ownerUid: user.uid,
-        sellerName: sanitizeText(sellerName || user.displayName || 'Trader', 120),
+        sellerName: sanitizeText(
+          sellerName || approvedRole?.displayName || user.displayName || (isAr ? 'مزارع' : 'Farmer'),
+          120
+        ),
         listingType,
         crop: sanitizeText(crop, 60),
-        quantityTons: Math.max(0.5, Math.min(100000, Number(quantityTons) || 1)),
-        pricePerTon: sanitizeText(pricePerTon, 60),
+        quantityTons: derivedTons,
+        quantityLabel: qtyText,
+        pricePerTon: formattedPriceTon,
+        pricePerKgSyp: hasNumericPrice ? Math.round(priceNum) : 0,
+        qualityGrade,
+        whatsappPhone: sanitizeText(cleanPhone, 32),
+        imageDataUrl: imageDataUrl || '',
+        isFeatured: false,
+        isMerchantVerified: isDemandSubmit && (isApprovedMerchant || isSuperAdmin),
+        paymentMethod: cleanPayment,
         governorateId: sanitizeText(governorateId, 40),
-        harvestWindow: sanitizeText(harvestWindow || (isAr ? 'فوري' : 'Immediate'), 80),
+        harvestWindow: sanitizeText(harvestWindow || (isAr ? 'متاح فوراً' : 'Available now'), 80),
         notesAr: sanitizeText(notesAr || '-', 400),
         notesEn: sanitizeText(notesAr || '-', 400),
-        isApproved: autoApprove,
+        isApproved: shouldAutoApprove,
+        status: shouldAutoApprove ? 'approved' : 'pending',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
       setSellerName('');
-      setPricePerTon('');
+      setQuantityLabel('');
+      setPricePerKgSyp('');
+      setPaymentMethod('');
+      setWhatsappPhone('');
       setHarvestWindow('');
       setNotesAr('');
+      setImageDataUrl('');
+      setImageSizeKb(null);
+      setImageError('');
       setShowForm(false);
       setSubmitMsg(
-        autoApprove
+        shouldAutoApprove
           ? isAr
-            ? 'تم نشر العرض في سوق الربط المباشر فوراً.'
-            : 'Listing published directly to Market Connect.'
+            ? 'تم اعتماد ونشر الإعلان مباشرة في بورصة المحاصيل.'
+            : 'Listing approved and published directly.'
           : isAr
-            ? 'تم إرسال العرض للمراجعة والاعتماد من المشرفة العليا.'
-            : 'Listing submitted for Super Admin approval.'
+            ? 'تم استلام إعلانك وهو الآن بحالة «بانتظار الاعتماد»، ولن يظهر للعامة إلا بعد مراجعته واعتماده من المشرفة العليا في لوحة الإدارة.'
+            : 'Your listing was saved as Pending Review and will appear publicly once approved by Super Admin.'
       );
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const buildFacebookPromoText = (item: MarketListingRecord): string => {
+    const meta = getExchangeCropMeta(item.crop);
+    const gov = getGovernorateById(item.governorateId);
+    const gradeText = item.qualityGrade === 'grade_2' ? 'نخب ثاني' : 'نخب أول';
+    const priceText =
+      typeof item.pricePerKgSyp === 'number' && item.pricePerKgSyp > 0
+        ? `${item.pricePerKgSyp.toLocaleString('en-US')} ل.س/كغ`
+        : item.pricePerTon;
+    const qtyText = item.quantityLabel || `${item.quantityTons} طن`;
+    return [
+      item.listingType === 'factory_demand'
+        ? 'طلب شراء بالجملة عبر بورصة المحاصيل السورية'
+        : 'عرض مباشر من المزرعة إلى المشتري بدون وسطاء',
+      `المحصول: ${meta.ar}${item.listingType === 'supply_harvest' ? ` (${gradeText})` : ''}`,
+      `المحافظة: ${gov.nameAr}`,
+      `الكمية: ${qtyText}`,
+      `السعر: ${priceText}`,
+      `المُعلِن: ${item.sellerName}`,
+      `تصفح الأسعار اليومية والعروض المعتمدة في 14 محافظة سورية:`,
+      PLATFORM_SHARE_URL,
+    ].join('\n');
+  };
+
+  const handleFacebookShareClick = (item: MarketListingRecord) => {
+    const promoText = buildFacebookPromoText(item);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      void navigator.clipboard.writeText(promoText).catch(() => undefined);
+    }
+    setCopiedId(item.id);
+    window.setTimeout(() => {
+      setCopiedId((prev) => (prev === item.id ? null : prev));
+    }, 3200);
+  };
+
+  const renderListingCard = (item: MarketListingRecord) => {
+    const gov = getGovernorateById(item.governorateId);
+    const meta = getExchangeCropMeta(item.crop);
+    const isDemand = item.listingType === 'factory_demand';
+    const isFeatured = Boolean(item.isFeatured);
+    const isVerifiedMerchant = Boolean(item.isMerchantVerified);
+    const safeImg = getSafeImageSrc(item.imageDataUrl);
+    const gradeText =
+      !isDemand && item.qualityGrade === 'grade_2'
+        ? isAr
+          ? 'نخب ثاني'
+          : 'Grade 2'
+        : !isDemand && item.qualityGrade === 'grade_1'
+          ? isAr
+            ? 'نخب أول'
+            : 'Grade 1'
+          : null;
+    const displayQty = item.quantityLabel || `${item.quantityTons} ${isAr ? 'طن' : 'Tons'}`;
+    const displayPrice =
+      typeof item.pricePerKgSyp === 'number' && item.pricePerKgSyp > 0
+        ? `${formatSypPrice(item.pricePerKgSyp, isAr)} / ${isAr ? 'كغ' : 'kg'}`
+        : item.pricePerTon;
+    const waMessage = isDemand
+      ? isAr
+        ? `مرحباً ${item.sellerName}، لدي محصول (${meta.ar}) متوفر لتلبية طلب الشراء الخاص بكم (${displayQty}) المنشور عبر بورصة المحاصيل السورية.`
+        : `Hello ${item.sellerName}, I can supply ${meta.en} for your buy request (${displayQty}) on the Syrian Crop Exchange.`
+      : isAr
+        ? `مرحباً ${item.sellerName}، شاهدت عرضك لـ (${meta.ar} - ${displayQty} بسعر ${displayPrice}) عبر بورصة المحاصيل السورية وأرغب بالتواصل.`
+        : `Hello ${item.sellerName}, I saw your ${meta.en} listing (${displayQty} @ ${displayPrice}) on the Syrian Crop Exchange.`;
+    const waUrl = item.whatsappPhone ? buildWhatsAppUrl(item.whatsappPhone, waMessage) : null;
+    const fbQuote = buildFacebookPromoText(item);
+    const fbShareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+      PLATFORM_SHARE_URL
+    )}&quote=${encodeURIComponent(fbQuote)}`;
+    const isCopied = copiedId === item.id;
+
+    return (
+      <article
+        key={item.id}
+        className={`rounded-2xl overflow-hidden flex flex-col justify-between transition-all ${
+          isFeatured
+            ? 'bg-gradient-to-b from-amber-50/85 via-white to-white border-2 border-amber-400 ring-2 ring-amber-300/50 shadow-md shadow-amber-500/10'
+            : 'bg-white border border-[#052E1C]/12 hover:border-emerald-700/45 shadow-2xs'
+        }`}
+      >
+        {/* Golden Featured Banner */}
+        {isFeatured && (
+          <div className="bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 text-[#052E1C] px-4 py-1.5 text-[11px] font-extrabold flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5">
+              <Star className="w-3.5 h-3.5 fill-[#052E1C]" />
+              <span>{isAr ? 'عرض مميز ⭐' : 'Featured ⭐'}</span>
+            </span>
+            <span>{isAr ? 'في صدارة القائمة' : 'Top Spotlight'}</span>
+          </div>
+        )}
+
+        {/* Photo or Crop Placeholder */}
+        <div className="relative aspect-[16/10] overflow-hidden border-b border-[#052E1C]/10 bg-[#F4F1EA]">
+          {safeImg ? (
+            <img
+              src={safeImg}
+              alt={`${meta.ar} - ${item.sellerName}`}
+              className="w-full h-full object-cover"
+              loading="lazy"
+            />
+          ) : (
+            <div
+              className={`w-full h-full flex flex-col items-center justify-center gap-2 ${
+                isDemand ? 'bg-[#052E1C]/5' : meta.bgClass
+              }`}
+            >
+              {isDemand ? (
+                <Store className="w-10 h-10 text-[#052E1C] opacity-75" />
+              ) : (
+                <Sprout className={`w-10 h-10 ${meta.textClass} opacity-80`} />
+              )}
+              <span
+                className={`text-sm font-extrabold ${
+                  isDemand ? 'text-[#052E1C]' : meta.textClass
+                }`}
+              >
+                {isDemand
+                  ? isAr
+                    ? `مطلوب: ${meta.ar}`
+                    : `Wanted: ${meta.en}`
+                  : isAr
+                    ? meta.ar
+                    : meta.en}
+              </span>
+            </div>
+          )}
+
+          <div className="absolute top-2.5 inset-x-2.5 flex items-center justify-between gap-2">
+            <span
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold backdrop-blur-sm inline-flex items-center gap-1 ${
+                isDemand
+                  ? 'bg-[#052E1C]/90 text-amber-200'
+                  : 'bg-[#052E1C]/85 text-emerald-100'
+              }`}
+            >
+              {isDemand ? <Factory className="w-3 h-3" /> : <Sprout className="w-3 h-3" />}
+              {isDemand
+                ? isAr
+                  ? 'مطلوب للشراء'
+                  : 'Buy Request'
+                : isAr
+                  ? 'للبيع'
+                  : 'For Sale'}
+            </span>
+
+            {isDemand && isVerifiedMerchant ? (
+              <span className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-600 text-white inline-flex items-center gap-1 shadow-xs">
+                <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? 'تاجر موثق' : 'Verified'}</span>
+              </span>
+            ) : gradeText ? (
+              <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/95 text-[#052E1C] flex items-center gap-1 shadow-xs">
+                <Award className="w-3 h-3 text-amber-600" />
+                <span>{gradeText}</span>
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Card Content */}
+        <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+          <div className="space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-extrabold text-[#052E1C] leading-snug">
+                  {isDemand
+                    ? isAr
+                      ? `مطلوب: ${meta.ar}`
+                      : `Wanted: ${meta.en}`
+                    : isAr
+                      ? meta.ar
+                      : meta.en}
+                </h3>
+                <p className="text-xs font-bold text-[#052E1C]/80 mt-0.5 inline-flex items-center gap-1">
+                  <span>{item.sellerName}</span>
+                  {isDemand && isVerifiedMerchant && (
+                    <BadgeCheck
+                      className="w-4 h-4 text-emerald-600 shrink-0"
+                      aria-label={isAr ? 'تاجر موثق' : 'Verified Merchant'}
+                    />
+                  )}
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-[#052E1C]/70 flex items-center gap-1 shrink-0">
+                <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                {isAr ? gov.nameAr : gov.nameEn}
+              </span>
+            </div>
+
+            <div className="flex items-baseline justify-between gap-2 py-2.5 px-3 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/8">
+              <div>
+                <p className="text-[11px] text-[#052E1C]/60">
+                  {isDemand
+                    ? isAr
+                      ? 'السعر المقترح'
+                      : 'Proposed Price'
+                    : isAr
+                      ? 'السعر المطلوب'
+                      : 'Price'}
+                </p>
+                <p className="text-base font-extrabold text-emerald-800 font-mono-tabular">
+                  {displayPrice}
+                </p>
+              </div>
+              <div className="text-end">
+                <p className="text-[11px] text-[#052E1C]/60">
+                  {isDemand
+                    ? isAr
+                      ? 'الكمية المطلوبة'
+                      : 'Requested Qty'
+                    : isAr
+                      ? 'الكمية المتوفرة'
+                      : 'Quantity'}
+                </p>
+                <p className="text-sm font-bold text-[#052E1C] font-mono-tabular">
+                  {displayQty}
+                </p>
+              </div>
+            </div>
+
+            {isDemand && item.paymentMethod && (
+              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900 bg-emerald-50 border border-emerald-200/80 rounded-lg px-2.5 py-1.5">
+                <Banknote className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span>
+                  {isAr ? 'شروط الدفع: ' : 'Payment Terms: '}
+                  {item.paymentMethod}
+                </span>
+              </div>
+            )}
+
+            {item.notesAr && item.notesAr !== '-' && (
+              <p className="text-xs text-[#052E1C]/72 leading-relaxed line-clamp-2">
+                {isAr ? item.notesAr : item.notesEn}
+              </p>
+            )}
+
+            <p className="text-[11px] text-[#052E1C]/55">
+              {isAr ? 'موعد التسليم: ' : 'Delivery: '}
+              <span className="font-semibold text-[#052E1C]/80">{item.harvestWindow}</span>
+            </p>
+          </div>
+
+          {/* Actions */}
+          <div className="space-y-2 pt-3 border-t border-[#052E1C]/10">
+            <div className="flex flex-col sm:flex-row gap-2">
+              {waUrl ? (
+                <a
+                  href={waUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 px-3.5 py-2.5 rounded-lg bg-[#052E1C] hover:bg-[#0B3B24] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <MessageCircle className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <span>
+                    {isDemand
+                      ? isAr
+                        ? 'تواصل مع التاجر عبر واتساب'
+                        : 'WhatsApp Merchant'
+                      : isAr
+                        ? 'تواصل عبر واتساب'
+                        : 'WhatsApp Contact'}
+                  </span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onStartMarketChat(item)}
+                  className="flex-1 px-3.5 py-2.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <MessageSquare className="w-4 h-4 shrink-0" />
+                  <span>{isAr ? 'تواصل عبر المنصة' : 'Platform Chat'}</span>
+                </button>
+              )}
+
+              {waUrl && (
+                <button
+                  type="button"
+                  onClick={() => onStartMarketChat(item)}
+                  className="px-3 py-2.5 rounded-lg border border-[#052E1C]/20 hover:bg-[#FBF9F5] text-[#052E1C] text-xs font-bold flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                  title={isAr ? 'شات التفاوض الموجه' : 'Guided Trade Chat'}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span className="sm:hidden lg:inline">{isAr ? 'محادثة' : 'Chat'}</span>
+                </button>
+              )}
+            </div>
+
+            {!isDemand && (
+              <a
+                href={fbShareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => handleFacebookShareClick(item)}
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#1877F2] hover:bg-[#166FE5] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors"
+              >
+                {isCopied ? (
+                  <>
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isAr
+                        ? 'تم نسخ نص الإعلان · جارٍ فتح فيسبوك'
+                        : 'Promo text copied · Opening Facebook'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isAr ? 'مشاركة العرض على فيسبوك' : 'Share Offer on Facebook'}
+                    </span>
+                  </>
+                )}
+              </a>
+            )}
+          </div>
+        </div>
+      </article>
+    );
   };
 
   return (
@@ -102,290 +711,726 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           : 'py-10 lg:py-14 bg-[#FBF9F5]'
       }
     >
-      <div
-        className={
-          embedded
-            ? 'space-y-5'
-            : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8'
-        }
-      >
-        {/* Market Header Banner */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch mb-8">
-          <div className="lg:col-span-7 bg-white border border-[#052E1C]/10 rounded-2xl p-6 sm:p-7 flex flex-col justify-between">
-            <div>
-              <p className="text-xs font-bold text-emerald-700 mb-1">
+      <div className={embedded ? 'space-y-6' : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 space-y-6'}>
+        {/* Exchange Header */}
+        <div className="bg-[#052E1C] text-white rounded-2xl p-6 sm:p-7 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+          <div className="max-w-2xl">
+            <p className="text-xs font-bold text-emerald-300 mb-1.5 flex items-center gap-1.5">
+              <Scale className="w-4 h-4" />
+              <span>
                 {isAr
-                  ? 'سوق الربط المباشر · من المزرعة إلى المصنع والتاجر'
-                  : 'Direct Market Connect · Farm-to-Factory & Wholesale Trade'}
-              </p>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-[#052E1C] text-balance">
-                {isAr
-                  ? 'ربط المزارعين مباشرة بالتجار والمصانع التحويلية'
-                  : 'Direct Farm-to-Merchant & Processing Factory Exchange'}
-              </h2>
-              <p className="mt-2.5 text-sm text-[#052E1C]/75 leading-relaxed">
-                {isAr
-                  ? 'إلغاء الحلقات الوسيطة عبر عرض كميات المحاصيل الجاهزة وطلبات المصانع، مع محادثة داخلية موجهة توثق الاسم ورقم الهاتف قبل فتح التفاوض.'
-                  : 'Eliminate intermediaries with transparent harvest supply and factory procurement orders, backed by a guided internal chat verifying contact details before negotiation.'}
-              </p>
-            </div>
-
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1 p-1 bg-[#F3EFE6] rounded-xl border border-[#052E1C]/10">
-                <button
-                  type="button"
-                  onClick={() => setFilterType('all')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                    filterType === 'all' ? 'gloss-emerald text-white' : 'text-[#052E1C]/75'
-                  }`}
-                >
-                  {isAr ? 'الكل' : 'All'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFilterType('supply_harvest')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                    filterType === 'supply_harvest' ? 'gloss-emerald text-white' : 'text-[#052E1C]/75'
-                  }`}
-                >
-                  {isAr ? 'عروض المزارعين' : 'Farm Supply'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFilterType('factory_demand')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                    filterType === 'factory_demand' ? 'gloss-emerald text-white' : 'text-[#052E1C]/75'
-                  }`}
-                >
-                  {isAr ? 'طلبات المصانع والتجار' : 'Factory Demand'}
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowForm((prev) => !prev)}
-                className="px-4 py-2 rounded-lg bg-[#052E1C] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:bg-[#0B3B24]"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{isAr ? 'إضافة عرض أو طلب شراء' : 'Post Harvest / Demand'}</span>
-              </button>
-            </div>
+                  ? 'ربط المزارعين والتجار في 14 محافظة سورية بدون وسطاء'
+                  : 'Direct Farm-to-Merchant Exchange across 14 Governorates'}
+              </span>
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-balance">
+              {isAr
+                ? 'بورصة المحاصيل والأسعار المباشرة (14 محافظة)'
+                : 'Live Crop Exchange & Benchmark Prices (14 Governorates)'}
+            </h2>
+            <p className="mt-2 text-sm text-white/80 leading-relaxed">
+              {isAr
+                ? 'بوابة شاملة تجمع نشرة الأسعار اليومية الرسمية مع عروض المزارعين المعتمدة وطلبات التجار الموثقين في مكان واحد.'
+                : 'Unified portal combining daily official price benchmarks, verified farmer offers, and wholesale merchant buy requests.'}
+            </p>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl overflow-hidden border border-[#052E1C]/10 min-h-[220px] relative">
-            <img
-              src="/src/assets/images/market_harvest_connect_1796989866908.jpg"
-              alt={
-                isAr
-                  ? 'صناديق الزيتون والحمضيات والقمح الجاهزة للتسويق المباشر'
-                  : 'Freshly harvested olives, oranges, and wheat ready for direct factory trade'
-              }
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#052E1C]/85 via-transparent to-transparent" />
-            <div className="absolute bottom-0 inset-x-0 p-5 text-white">
-              <p className="text-xs font-bold text-emerald-300">
-                {isAr ? 'توثيق الصفقات المباشرة' : 'Verified Direct Procurement'}
-              </p>
-              <p className="text-sm font-medium mt-0.5">
-                {isAr
-                  ? 'اطلب التفاوض عبر الشات الداخلي الموجه في أي بطاقة عرض'
-                  : 'Initiate negotiation via Guided Chat on any active listing'}
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleOpenForm('supply_harvest')}
+              className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{isAr ? 'إضافة عرض بيع (مزارع)' : 'Post Crop Offer'}</span>
+            </button>
+
+            {canPostMerchantDemand && (
+              <button
+                type="button"
+                onClick={() => handleOpenForm('factory_demand')}
+                className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#052E1C] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Store className="w-4 h-4" />
+                <span>{isAr ? 'نشر طلب شراء (تاجر)' : 'Post Buy Request'}</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {submitMsg && (
-          <div className="mb-6 p-3.5 rounded-xl bg-emerald-50 border border-emerald-600/25 text-xs font-bold text-emerald-900">
-            {submitMsg}
-          </div>
-        )}
+        {/* 3 Clear Internal Tabs Navigation */}
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-[#F3EFE6] p-2 rounded-2xl border border-[#052E1C]/12">
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'prices'}
+              onClick={() => setActiveTab('prices')}
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer transition-all ${
+                activeTab === 'prices'
+                  ? 'bg-[#052E1C] text-white shadow-sm'
+                  : 'text-[#052E1C]/80 hover:bg-white/80'
+              }`}
+            >
+              <Scale className="w-4 h-4 shrink-0" />
+              <span>
+                {isAr ? 'نشرة الأسعار اليومية (14 محافظة)' : 'Daily Price Board (14 Gov)'}
+              </span>
+            </button>
 
-        {/* New Listing Form */}
-        {showForm && (
-          <form
-            onSubmit={handleSubmit}
-            className="mb-8 bg-white border border-[#052E1C]/15 rounded-2xl p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
-          >
-            <select
-              value={listingType}
-              onChange={(e) => setListingType(e.target.value as 'supply_harvest' | 'factory_demand')}
-              className="h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-bold"
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'offers'}
+              onClick={() => setActiveTab('offers')}
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer transition-all ${
+                activeTab === 'offers'
+                  ? 'gloss-emerald text-white shadow-sm'
+                  : 'text-[#052E1C]/80 hover:bg-white/80'
+              }`}
             >
-              <option value="supply_harvest">
-                {isAr ? 'عرض محصول من مزارع' : 'Farmer Harvest Supply'}
+              <Sprout className="w-4 h-4 shrink-0" />
+              <span>
+                {isAr
+                  ? `عروض المزارعين (للبيع) · ${totalOffersCount}`
+                  : `Farmer Offers (${totalOffersCount})`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'merchants'}
+              onClick={() => setActiveTab('merchants')}
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer transition-all ${
+                activeTab === 'merchants'
+                  ? 'bg-[#052E1C] text-amber-300 shadow-sm'
+                  : 'text-[#052E1C]/80 hover:bg-white/80'
+              }`}
+            >
+              <Store className="w-4 h-4 shrink-0" />
+              <span>
+                {isAr
+                  ? `بوابة التجار (مطلوب للشراء) · ${totalMerchantsCount}`
+                  : `Merchant Portal (${totalMerchantsCount})`}
+              </span>
+            </button>
+          </div>
+
+          {/* Shared Governorate Filter */}
+          <div className="flex items-center gap-2 pe-1">
+            <MapPin className="w-4 h-4 text-emerald-700 shrink-0" />
+            <select
+              value={govFilter}
+              onChange={(e) => setGovFilter(e.target.value)}
+              aria-label={isAr ? 'تصفية حسب المحافظة' : 'Filter by governorate'}
+              className="h-9 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs font-bold text-[#052E1C]"
+            >
+              <option value="all">
+                {isAr ? 'كافة المحافظات (14)' : 'All 14 Governorates'}
               </option>
-              <option value="factory_demand">
-                {isAr ? 'طلب شراء من مصنع / تاجر' : 'Factory / Merchant Demand'}
-              </option>
-            </select>
-            <input
-              required
-              minLength={2}
-              maxLength={120}
-              value={sellerName}
-              onChange={(e) => setSellerName(e.target.value)}
-              placeholder={isAr ? 'اسم المزرعة / المصنع / التاجر' : 'Farm / Factory / Merchant Name'}
-              className="h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm"
-            />
-            <select
-              value={crop}
-              onChange={(e) => setCrop(e.target.value)}
-              className="h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-semibold"
-            >
-              {Object.entries(CROP_LABELS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {isAr ? v.ar : v.en}
-                </option>
-              ))}
-            </select>
-            <input
-              required
-              type="number"
-              min={1}
-              max={100000}
-              value={quantityTons}
-              onChange={(e) => setQuantityTons(e.target.value)}
-              placeholder={isAr ? 'الكمية بالطن' : 'Quantity (Tons)'}
-              className="h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular"
-            />
-            <input
-              required
-              maxLength={60}
-              value={pricePerTon}
-              onChange={(e) => setPricePerTon(e.target.value)}
-              placeholder={isAr ? 'السعر الاسترشادي للطن' : 'Target Price / Ton'}
-              className="h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm"
-            />
-            <select
-              value={governorateId}
-              onChange={(e) => setGovernorateId(e.target.value)}
-              className="h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-semibold"
-            >
               {SYRIA_GOVERNORATES.map((g) => (
                 <option key={g.id} value={g.id}>
                   {isAr ? g.nameAr : g.nameEn}
                 </option>
               ))}
             </select>
-            <input
-              required
-              maxLength={80}
-              value={harvestWindow}
-              onChange={(e) => setHarvestWindow(e.target.value)}
-              placeholder={isAr ? 'موعد التسليم / الجني' : 'Harvest / Delivery Window'}
-              className="h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm"
-            />
-            <input
-              maxLength={400}
-              value={notesAr}
-              onChange={(e) => setNotesAr(e.target.value)}
-              placeholder={isAr ? 'مواصفات الجودة والعبوة' : 'Quality grade & packaging notes'}
-              className="h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm sm:col-span-2"
-            />
-            <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2">
+          </div>
+        </div>
+
+        {/* Status Notification Banner */}
+        {submitMsg && (
+          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-600/30 text-sm font-bold text-emerald-900 flex items-center gap-2.5">
+            <PackageCheck className="w-5 h-5 text-emerald-700 shrink-0" />
+            <span>{submitMsg}</span>
+          </div>
+        )}
+
+        {/* New Offer / Merchant Buy Request Form */}
+        {showForm && (
+          <form
+            onSubmit={handleSubmit}
+            className="bg-[#FBF9F5] border border-[#052E1C]/20 rounded-2xl p-5 sm:p-6 space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#052E1C]/10 pb-3.5">
+              <div>
+                <h3 className="text-lg font-extrabold text-[#052E1C]">
+                  {listingType === 'factory_demand'
+                    ? isAr
+                      ? 'نشر طلب شراء بالجملة (بوابة التجار)'
+                      : 'Post Wholesale Buy Request'
+                    : isAr
+                      ? 'إضافة عرض محصول للبيع (للمزارعين)'
+                      : 'Submit Farmer Crop Offer'}
+                </h3>
+                <p className="text-xs text-[#052E1C]/65 mt-0.5">
+                  {isSuperAdmin
+                    ? isAr
+                      ? 'بصفتك المشرفة العليا سيتم نشر الإعلان مباشرة.'
+                      : 'As Super Admin, your listing publishes immediately.'
+                    : isAr
+                      ? 'تُحفظ جميع العروض والطلبات الجديدة بحالة (بانتظار الاعتماد) ولا تظهر للعامة إلا بعد مراجعتها واعتمادها من المشرفة العليا.'
+                      : 'All new offers and requests are saved as Pending Review and approved by Super Admin before publishing.'}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowForm(false)}
-                className="px-4 py-2 rounded-lg border border-[#052E1C]/20 text-xs font-bold cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-[#052E1C]/10 text-[#052E1C]/70 cursor-pointer"
+                aria-label={isAr ? 'إغلاق النموذج' : 'Close form'}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {submitError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-300 text-xs font-bold text-red-800">
+                {submitError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#052E1C]/80">
+                  {isAr ? 'نوع الإعلان' : 'Listing Type'}
+                </label>
+                <select
+                  value={listingType}
+                  onChange={(e) => setListingType(e.target.value as 'supply_harvest' | 'factory_demand')}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm font-semibold text-[#052E1C]"
+                >
+                  <option value="supply_harvest">
+                    {isAr ? 'عروض المزارعين (للبيع)' : 'Farmer Offer (For Sale)'}
+                  </option>
+                  {canPostMerchantDemand && (
+                    <option value="factory_demand">
+                      {isAr ? 'بوابة التجار (مطلوب للشراء)' : 'Merchant Buy Request'}
+                    </option>
+                  )}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#052E1C]/80">
+                  {listingType === 'factory_demand'
+                    ? isAr
+                      ? 'اسم التاجر / المؤسسة التجارية *'
+                      : 'Merchant / Business Name *'
+                    : isAr
+                      ? 'اسم المزارع / المزرعة *'
+                      : 'Farmer / Farm Name *'}
+                </label>
+                <input
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  value={sellerName}
+                  onChange={(e) => setSellerName(e.target.value)}
+                  placeholder={
+                    listingType === 'factory_demand'
+                      ? isAr
+                        ? 'مثال: مؤسسة الشام لتجارة الخضار'
+                        : 'e.g. Al-Sham Produce Trading'
+                      : isAr
+                        ? 'مثال: مزرعة الساحل الخضراء'
+                        : 'e.g. Green Coast Farm'
+                  }
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#052E1C]/80">
+                  {isAr ? 'المحافظة (14 محافظة) *' : 'Governorate *'}
+                </label>
+                <select
+                  value={governorateId}
+                  onChange={(e) => setGovernorateId(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm font-semibold text-[#052E1C]"
+                >
+                  {SYRIA_GOVERNORATES.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {isAr ? g.nameAr : g.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#052E1C]/80">
+                  {listingType === 'factory_demand'
+                    ? isAr
+                      ? 'المحصول المطلوب *'
+                      : 'Requested Crop *'
+                    : isAr
+                      ? 'اسم المحصول *'
+                      : 'Crop Name *'}
+                </label>
+                <select
+                  value={crop}
+                  onChange={(e) => setCrop(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm font-semibold text-[#052E1C]"
+                >
+                  {EXCHANGE_CROPS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {isAr ? c.ar : c.en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {listingType === 'supply_harvest' && (
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[#052E1C]/80">
+                    {isAr ? 'درجة الجودة *' : 'Quality Grade *'}
+                  </label>
+                  <select
+                    value={qualityGrade}
+                    onChange={(e) => setQualityGrade(e.target.value as 'grade_1' | 'grade_2')}
+                    className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm font-semibold text-[#052E1C]"
+                  >
+                    <option value="grade_1">{isAr ? 'نخب أول' : 'Grade 1'}</option>
+                    <option value="grade_2">{isAr ? 'نخب ثاني' : 'Grade 2'}</option>
+                  </select>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#052E1C]/80">
+                  {listingType === 'factory_demand'
+                    ? isAr
+                      ? 'الكمية المطلوبة *'
+                      : 'Requested Quantity *'
+                    : isAr
+                      ? 'الكمية المتوفرة *'
+                      : 'Available Quantity *'}
+                </label>
+                <input
+                  required
+                  maxLength={80}
+                  value={quantityLabel}
+                  onChange={(e) => setQuantityLabel(e.target.value)}
+                  placeholder={isAr ? 'مثال: 5 طن أو 800 كغ' : 'e.g. 5 Tons or 800 kg'}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#052E1C]/80">
+                  {listingType === 'factory_demand'
+                    ? isAr
+                      ? 'السعر المقترح (ل.س / كغ - اختياري)'
+                      : 'Proposed Price (SYP/kg - optional)'
+                    : isAr
+                      ? 'السعر المطلوب (ل.س / كغ) *'
+                      : 'Asking Price (SYP / kg) *'}
+                </label>
+                <input
+                  required={listingType !== 'factory_demand'}
+                  type="number"
+                  min={1}
+                  max={100000000}
+                  step="any"
+                  value={pricePerKgSyp}
+                  onChange={(e) => setPricePerKgSyp(e.target.value)}
+                  placeholder={isAr ? 'مثال: 6500' : 'e.g. 6500'}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm font-mono-tabular"
+                />
+              </div>
+
+              {listingType === 'factory_demand' && (
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[#052E1C]/80">
+                    {isAr ? 'شروط الدفع' : 'Payment Terms'}
+                  </label>
+                  <input
+                    maxLength={120}
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value)}
+                    placeholder={isAr ? 'مثال: نقداً عند التسليم / حسب الفرز' : 'e.g. Cash on delivery'}
+                    className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#052E1C]/80">
+                  {isAr ? 'رقم واتساب للتواصل *' : 'WhatsApp Phone *'}
+                </label>
+                <input
+                  required
+                  type="tel"
+                  maxLength={32}
+                  value={whatsappPhone}
+                  onChange={(e) => setWhatsappPhone(e.target.value)}
+                  placeholder={isAr ? 'مثال: 0944123456' : 'e.g. +963944123456'}
+                  dir="ltr"
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm font-mono-tabular text-start"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-[#052E1C]/80">
+                  {isAr ? 'موعد التسليم / الجني' : 'Delivery Window'}
+                </label>
+                <input
+                  maxLength={80}
+                  value={harvestWindow}
+                  onChange={(e) => setHarvestWindow(e.target.value)}
+                  placeholder={isAr ? 'مثال: متاح فوراً / خلال أسبوع' : 'e.g. Ready now'}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm"
+                />
+              </div>
+
+              <div className="space-y-1 sm:col-span-2 lg:col-span-3">
+                <label className="text-xs font-bold text-[#052E1C]/80">
+                  {isAr ? 'ملاحظات التعبئة والمواصفات' : 'Packaging & Specs Notes'}
+                </label>
+                <input
+                  maxLength={400}
+                  value={notesAr}
+                  onChange={(e) => setNotesAr(e.target.value)}
+                  placeholder={isAr ? 'مثال: قطف يومي · صناديق بلاستيكية وزن 18 كغ' : 'e.g. Freshly picked in 18kg crates'}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm"
+                />
+              </div>
+            </div>
+
+            {/* Auto-Compressed Product Photo (<200 KB) */}
+            <div className="p-4 rounded-xl bg-white border border-dashed border-emerald-700/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                {imageDataUrl ? (
+                  <div className="relative w-20 h-20 rounded-xl overflow-hidden border border-[#052E1C]/15 shrink-0">
+                    <img
+                      src={imageDataUrl}
+                      alt={isAr ? 'معاينة صورة المنتج' : 'Product preview'}
+                      className="w-full h-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImageDataUrl('');
+                        setImageSizeKb(null);
+                      }}
+                      className="absolute top-1 end-1 w-5 h-5 rounded-full bg-[#052E1C]/80 text-white flex items-center justify-center cursor-pointer"
+                      aria-label={isAr ? 'إزالة الصورة' : 'Remove photo'}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="w-16 h-16 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                    {compressingImage ? (
+                      <Loader2 className="w-6 h-6 text-emerald-700 animate-spin" />
+                    ) : (
+                      <ImagePlus className="w-6 h-6 text-emerald-700" />
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <p className="text-sm font-bold text-[#052E1C]">
+                    {isAr
+                      ? 'صورة المنتج (اختياري — تُضغط تلقائياً لأقل من 200 كيلوبايت)'
+                      : 'Product photo (optional — auto-compressed under 200 KB)'}
+                  </p>
+                  <p className="text-xs text-[#052E1C]/65 mt-0.5">
+                    {isAr
+                      ? 'يتم ضغط الصورة داخل المتصفح مع الحفاظ على وضوحها لتسريع التصفح على الهاتف.'
+                      : 'Compressed in-browser while keeping sharpness for fast mobile loading.'}
+                  </p>
+                  {imageSizeKb !== null && (
+                    <p className="mt-1.5 text-xs font-bold text-emerald-700 flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5" />
+                      <span>
+                        {isAr
+                          ? `تم الضغط بنجاح (${imageSizeKb} كيلوبايت)`
+                          : `Compressed (${imageSizeKb} KB)`}
+                      </span>
+                    </p>
+                  )}
+                  {imageError && (
+                    <p className="mt-1.5 text-xs font-bold text-red-700">{imageError}</p>
+                  )}
+                </div>
+              </div>
+
+              <label className="px-4 py-2.5 rounded-lg bg-[#052E1C] hover:bg-[#0B3B24] text-white text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1.5 shrink-0">
+                <ImagePlus className="w-4 h-4" />
+                <span>
+                  {compressingImage
+                    ? isAr
+                      ? 'جاري الضغط...'
+                      : 'Compressing...'
+                    : imageDataUrl
+                      ? isAr
+                        ? 'تغيير الصورة'
+                        : 'Change Photo'
+                      : isAr
+                        ? 'رفع صورة المنتج'
+                        : 'Upload Photo'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/*"
+                  onChange={(e) => void handleImageChange(e)}
+                  disabled={compressingImage}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowForm(false)}
+                className="px-4 py-2.5 rounded-lg border border-[#052E1C]/20 bg-white text-xs font-bold text-[#052E1C] cursor-pointer"
               >
                 {isAr ? 'إلغاء' : 'Cancel'}
               </button>
               <button
                 type="submit"
-                disabled={submitting}
-                className="px-5 py-2 rounded-lg gloss-emerald text-white text-xs font-bold cursor-pointer"
+                disabled={submitting || compressingImage}
+                className="px-6 py-2.5 rounded-lg gloss-emerald text-white text-xs font-extrabold cursor-pointer disabled:opacity-60"
               >
                 {submitting
                   ? isAr
-                    ? 'جاري الحفظ...'
-                    : 'Saving...'
-                  : isAr
-                    ? 'نشر العرض'
-                    : 'Submit Listing'}
+                    ? 'جاري الإرسال...'
+                    : 'Submitting...'
+                  : isSuperAdmin
+                    ? isAr
+                      ? 'اعتماد ونشر فوري'
+                      : 'Publish Immediately'
+                    : isAr
+                      ? 'إرسال للمراجعة والاعتماد'
+                      : 'Submit for Review'}
               </button>
             </div>
           </form>
         )}
 
-        {/* Listings Grid */}
-        {filtered.length === 0 ? (
-          <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-8 text-center">
-            <PackageCheck className="w-8 h-8 text-emerald-700 mx-auto mb-2" />
-            <p className="text-sm font-bold text-[#052E1C]">
-              {isAr
-                ? 'لا توجد عروض سوقية معتمدة حالياً ضمن هذا التصنيف.'
-                : 'No approved market listings in this category yet.'}
-            </p>
-            <p className="text-xs text-[#052E1C]/65 mt-1">
-              {isAr
-                ? 'أضف أول عرض محصول أو طلب شراء مصنع عبر الزر أعلاه.'
-                : 'Add the first harvest supply or factory procurement order above.'}
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filtered.map((item) => {
-              const gov = getGovernorateById(item.governorateId);
-              const cropMeta = CROP_LABELS[item.crop as keyof typeof CROP_LABELS];
-              const isDemand = item.listingType === 'factory_demand';
-              return (
-                <div
-                  key={item.id}
-                  className="bg-white border border-[#052E1C]/10 rounded-2xl p-5 flex flex-col justify-between hover:border-emerald-600/40 transition-colors"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 text-xs mb-2">
-                      <span className="font-bold text-emerald-800 flex items-center gap-1.5">
-                        {isDemand ? (
-                          <Factory className="w-3.5 h-3.5" />
-                        ) : (
-                          <Sprout className="w-3.5 h-3.5" />
-                        )}
-                        {isDemand
-                          ? isAr
-                            ? 'طلب مصنع / تاجر'
-                            : 'Factory / Buyer Demand'
-                          : isAr
-                            ? 'عرض محصول مباشر'
-                            : 'Direct Farm Supply'}
-                      </span>
-                      <span className="text-[#052E1C]/60">
-                        {isAr ? gov.nameAr : gov.nameEn}
-                      </span>
-                    </div>
+        {/* TAB 1: DAILY PRICE BOARD (14 GOVERNORATES) */}
+        {activeTab === 'prices' && (
+          <div className="bg-[#FBF9F5] border border-[#052E1C]/12 rounded-2xl overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-[#052E1C]/10 bg-white">
+              <h3 className="text-base sm:text-lg font-extrabold text-[#052E1C]">
+                {isAr
+                  ? 'نشرة الأسعار المرجعية اليومية (14 محافظة سورية)'
+                  : 'Daily Benchmark Reference Prices (14 Governorates)'}
+              </h3>
+              <p className="text-xs text-[#052E1C]/65 mt-0.5">
+                {isAr
+                  ? 'تمييز فوري بين السعر الاسترشادي الرسمي (المُدخل من المشرفة العليا) ومتوسط أسعار عروض المزارعين المعتمدة (محسوب تلقائياً).'
+                  : 'Distinguishes official benchmark prices set by Admin from real-time averages computed from approved farmer listings.'}
+              </p>
+            </div>
 
-                    <h3 className="text-lg font-extrabold text-[#052E1C]">
-                      {cropMeta ? (isAr ? cropMeta.ar : cropMeta.en) : item.crop} ·{' '}
-                      <span className="font-mono-tabular">{item.quantityTons}</span>{' '}
-                      {isAr ? 'طن' : 'Tons'}
-                    </h3>
-                    <p className="text-xs font-semibold text-[#052E1C]/75 mt-1">
-                      {item.sellerName} · {item.pricePerTon}
-                    </p>
-                    <p className="text-xs text-[#052E1C]/70 mt-2.5 leading-relaxed">
-                      {isAr ? item.notesAr : item.notesEn}
-                    </p>
-                  </div>
-
-                  <div className="mt-4 pt-3.5 border-t border-[#052E1C]/10 flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-[#052E1C]/60">
-                      {item.harvestWindow}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onStartMarketChat(item)}
-                      className="px-3.5 py-2 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="bg-[#052E1C]/5 text-[#052E1C]/80 text-xs font-bold border-b border-[#052E1C]/10">
+                    <th className="py-3 px-4 text-start">{isAr ? 'المحصول الأساسي' : 'Crop'}</th>
+                    <th className="py-3 px-4 text-start">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-[#052E1C]" />
+                        {isAr ? 'السعر الاسترشادي الرسمي' : 'Official Benchmark'}
+                      </span>
+                    </th>
+                    <th className="py-3 px-4 text-start">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-emerald-600" />
+                        {isAr ? 'متوسط أسعار عروض المزارعين' : 'Approved Farmer Avg'}
+                      </span>
+                    </th>
+                    <th className="py-3 px-4 text-center">{isAr ? 'عدد العروض' : 'Offers'}</th>
+                    <th className="py-3 px-4 text-start">{isAr ? 'الفارق السعري' : 'Spread'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#052E1C]/8 bg-white">
+                  {priceBoardRows.map((row) => (
+                    <tr
+                      key={row.cropId}
+                      onClick={() => {
+                        setCropFilter(row.cropId);
+                        setActiveTab('offers');
+                      }}
+                      className="cursor-pointer transition-colors hover:bg-emerald-50/50"
                     >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      <span>{isAr ? 'شات التفاوض الموجه' : 'Guided Trade Chat'}</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                      <td className="py-3.5 px-4 font-bold text-[#052E1C]">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: row.meta.accentHex }}
+                          />
+                          <span>{isAr ? row.meta.ar : row.meta.en}</span>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 font-mono-tabular">
+                        {row.officialAvg !== null ? (
+                          <div className="flex flex-col">
+                            <span className="font-extrabold text-[#052E1C]">
+                              {formatSypPrice(row.officialAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
+                            </span>
+                            <span className="text-[11px] text-[#052E1C]/55">
+                              {isAr ? 'رسمي · إدارة المنصة' : 'Official · Admin'}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-[#052E1C]/45">
+                            {isAr ? 'قيد التحديث الرسمي' : 'Pending update'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono-tabular">
+                        {row.farmerAvg !== null ? (
+                          <div className="flex flex-col">
+                            <span className="font-extrabold text-emerald-700">
+                              {formatSypPrice(row.farmerAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
+                            </span>
+                            <span className="text-[11px] text-emerald-700/75">
+                              {isAr ? 'محسوب تلقائياً من السوق' : 'Auto-calculated'}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-[#052E1C]/45">
+                            {isAr ? 'لا عروض مسعّرة بعد' : 'No priced offers yet'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-center font-mono-tabular font-bold text-[#052E1C]">
+                        {row.farmerCount}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {row.diffPct !== null ? (
+                          <span
+                            className={`inline-flex items-center gap-1 text-xs font-bold font-mono-tabular ${
+                              row.diffPct <= 0 ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {row.diffPct <= 0 ? (
+                              <TrendingDown className="w-3.5 h-3.5" />
+                            ) : (
+                              <TrendingUp className="w-3.5 h-3.5" />
+                            )}
+                            {row.diffPct > 0 ? `+${row.diffPct}%` : `${row.diffPct}%`}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-[#052E1C]/40">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="px-4 py-2.5 bg-[#052E1C]/[0.03] border-t border-[#052E1C]/8 text-[11px] text-[#052E1C]/65">
+              {isAr
+                ? 'اضغط على أي صف محصول للانتقال مباشرة إلى تبويب «عروض المزارعين (للبيع)» ومشاهدة العروض المتوفرة منه.'
+                : 'Click any crop row to jump directly to matching Farmer Offers.'}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: FARMER OFFERS (FOR SALE) */}
+        {activeTab === 'offers' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={cropFilter}
+                  onChange={(e) => setCropFilter(e.target.value)}
+                  className="h-9 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs font-bold text-[#052E1C]"
+                >
+                  <option value="all">{isAr ? 'جميع المحاصيل' : 'All Crops'}</option>
+                  {EXCHANGE_CROPS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {isAr ? c.ar : c.en}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-xs font-semibold text-[#052E1C]/65 font-mono-tabular">
+                  {isAr
+                    ? `${farmerOffers.length} عرض معتمد للبيع`
+                    : `${farmerOffers.length} approved offers`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleOpenForm('supply_harvest')}
+                className="px-3.5 py-2 rounded-lg gloss-emerald text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{isAr ? 'أضف عرض محصولك' : 'Post Your Offer'}</span>
+              </button>
+            </div>
+
+            {farmerOffers.length === 0 ? (
+              <div className="bg-[#FBF9F5] border border-[#052E1C]/10 rounded-2xl p-10 text-center">
+                <PackageCheck className="w-9 h-9 text-emerald-700 mx-auto mb-2.5" />
+                <p className="text-sm font-extrabold text-[#052E1C]">
+                  {isAr
+                    ? 'لا توجد عروض مزارعين معتمدة مطابقة لخيارات التصفية الحالية.'
+                    : 'No approved farmer offers match the selected filters.'}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {farmerOffers.map(renderListingCard)}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: MERCHANT PORTAL (WANTED TO BUY) */}
+        {activeTab === 'merchants' && (
+          <div className="space-y-4">
+            <div className="p-4 rounded-xl bg-amber-50/75 border border-amber-300/70 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs text-[#052E1C]">
+                <BadgeCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                <p className="leading-relaxed font-semibold">
+                  {canPostMerchantDemand
+                    ? isAr
+                      ? 'حسابك مؤهل لنشر طلبات الشراء بالجملة في بوابة التجار. يُحفظ كل طلب بحالة «بانتظار الاعتماد» وتراجعه المشرفة العليا قبل عرضه للمزارعين.'
+                      : 'Your account can submit wholesale buy requests. All new requests are reviewed by Super Admin before publishing.'
+                    : isAr
+                      ? 'نشر طلبات الشراء بالجملة متاح للتجار المعتمدين فقط. إذا كنت تاجراً أو مشترياً بالجملة، اختر دور «تاجر زراعي / مشتري بالجملة» عند التسجيل ليُعتمد حسابك من الإدارة.'
+                      : 'Posting wholesale buy requests is exclusive to approved Wholesale Merchants.'}
+                </p>
+              </div>
+              {canPostMerchantDemand ? (
+                <button
+                  type="button"
+                  onClick={() => handleOpenForm('factory_demand')}
+                  className="px-4 py-2 rounded-lg bg-[#052E1C] text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Store className="w-4 h-4" />
+                  <span>{isAr ? 'نشر طلب شراء جديد' : 'New Buy Request'}</span>
+                </button>
+              ) : !user ? (
+                <button
+                  type="button"
+                  onClick={onRequireSignIn}
+                  className="px-3.5 py-2 rounded-lg bg-[#052E1C] text-white text-xs font-bold cursor-pointer shrink-0"
+                >
+                  {isAr ? 'تسجيل حساب تاجر' : 'Register as Merchant'}
+                </button>
+              ) : null}
+            </div>
+
+            {merchantRequests.length === 0 ? (
+              <div className="bg-[#FBF9F5] border border-[#052E1C]/10 rounded-2xl p-10 text-center">
+                <Store className="w-9 h-9 text-[#052E1C]/60 mx-auto mb-2.5" />
+                <p className="text-sm font-extrabold text-[#052E1C]">
+                  {isAr
+                    ? 'لا توجد طلبات شراء معتمدة من التجار حالياً ضمن هذا الفلتر.'
+                    : 'No approved merchant buy requests match the selected filters.'}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {merchantRequests.map(renderListingCard)}
+              </div>
+            )}
           </div>
         )}
       </div>

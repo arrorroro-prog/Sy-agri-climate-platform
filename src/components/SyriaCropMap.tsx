@@ -1142,9 +1142,13 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                               ? isAr
                                 ? 'مهندس زراعي معتمد'
                                 : 'Approved Agri Engineer'
-                              : isAr
-                                ? 'مزارع معتمد'
-                                : 'Approved Farmer'}
+                              : selectedMarker.entityType === 'merchant'
+                                ? isAr
+                                  ? 'تاجر زراعي معتمد'
+                                  : 'Approved Wholesale Merchant'
+                                : isAr
+                                  ? 'مزارع معتمد'
+                                  : 'Approved Farmer'}
                         </span>
                         <span className="font-mono-tabular text-[#052E1C]/60">
                           {selectedMarker.lat.toFixed(3)}, {selectedMarker.lng.toFixed(3)}
@@ -1186,8 +1190,8 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                     {govMarkers.length === 0 ? (
                       <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 text-xs text-[#052E1C]/70 leading-relaxed">
                         {isAr
-                          ? 'لا توجد علامات معتمدة بعد في هذه المحافظة وفق الفلتر الحالي. عند تسجيل مزارع أو صيدلية زراعية واعتمادها من المشرفة العليا، يظهر موقعها هنا تلقائياً.'
-                          : 'No approved pins in this governorate for the current filter yet. Newly approved farms and agricultural pharmacies appear here automatically.'}
+                          ? 'لا توجد علامات معتمدة بعد في هذه المحافظة وفق الفلتر الحالي. عند تسجيل مزارع أو صيدلية زراعية أو تاجر واعتمادهم من المشرفة العليا، يظهر موقعهم هنا تلقائياً.'
+                          : 'No approved pins in this governorate for the current filter yet. Newly approved farms, pharmacies, and merchants appear here automatically.'}
                       </div>
                     ) : (
                       <div className="space-y-2.5 max-h-56 overflow-y-auto pe-1">
@@ -1214,9 +1218,13 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                                     ? isAr
                                       ? 'مهندس'
                                       : 'Engineer'
-                                    : isAr
-                                      ? 'مزرعة'
-                                      : 'Farm'}
+                                    : m.entityType === 'merchant'
+                                      ? isAr
+                                        ? 'تاجر'
+                                        : 'Merchant'
+                                      : isAr
+                                        ? 'مزرعة'
+                                        : 'Farm'}
                               </span>
                             </div>
                             <div className="mt-1 flex items-center gap-1.5 text-xs text-[#052E1C]/70">

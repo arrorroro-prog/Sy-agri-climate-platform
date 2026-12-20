@@ -38,6 +38,7 @@ import {
   Sun,
   Trash2,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -47,6 +48,7 @@ import {
   FinancialRecord,
   Language,
   MarketListingRecord,
+  ReferencePriceRecord,
   RegistrationRecord,
   UserProfileRecord,
   VisitorFeedbackRecord,
@@ -66,6 +68,7 @@ import {
 } from '../utils/visitorAnalytics';
 import { AdminActivityChart } from './AdminActivityChart';
 import { AdminFinanceTab } from './AdminFinanceTab';
+import { AdminMarketTab } from './AdminMarketTab';
 
 interface SuperAdminConsoleProps {
   lang: Language;
@@ -75,6 +78,7 @@ interface SuperAdminConsoleProps {
   usersLoading?: boolean;
   onRefreshUsers?: () => void;
   marketListings: MarketListingRecord[];
+  referencePrices?: ReferencePriceRecord[];
   chatThreads: ChatThreadRecord[];
   dataHubConfig: DataHubConfigRecord;
   visitorSessions?: VisitorSessionRecord[];
@@ -131,6 +135,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   usersLoading = false,
   onRefreshUsers,
   marketListings,
+  referencePrices = [],
   chatThreads,
   dataHubConfig,
   visitorSessions = [],
@@ -325,6 +330,80 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   // High-res 1024x1024 Presentation QR Code
   const PRESENTATION_URL = 'https://sy-agri-climate-platform.pages.dev';
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
+
+  // Jury Presentation (?view=jury) Dark-Green QR Modal State
+  const [juryQrModalOpen, setJuryQrModalOpen] = useState<boolean>(false);
+  const [juryQrDataUrl, setJuryQrDataUrl] = useState<string>('');
+  const [juryLinkCopied, setJuryLinkCopied] = useState<boolean>(false);
+
+  const juryPresentationUrl = useMemo(() => {
+    try {
+      const cleanBase = `${window.location.origin}${window.location.pathname}`;
+      return `${cleanBase}?view=jury`;
+    } catch {
+      return `${PRESENTATION_URL}?view=jury`;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!juryQrModalOpen) return;
+    let active = true;
+    QRCode.toDataURL(juryPresentationUrl, {
+      width: 1024,
+      margin: 4,
+      errorCorrectionLevel: 'H',
+      color: {
+        dark: '#052E1C',
+        light: '#FFFFFF',
+      },
+    })
+      .then((url) => {
+        if (active) setJuryQrDataUrl(url);
+      })
+      .catch(() => {
+        // Ignore unexpected canvas error
+      });
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setJuryQrModalOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      active = false;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [juryQrModalOpen, juryPresentationUrl]);
+
+  const handleCopyJuryUrl = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(juryPresentationUrl);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = juryPresentationUrl;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setJuryLinkCopied(true);
+      window.setTimeout(() => setJuryLinkCopied(false), 3000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const handleDownloadJuryQrPng = () => {
+    if (!juryQrDataUrl) return;
+    const link = document.createElement('a');
+    link.href = juryQrDataUrl;
+    link.download = 'elso-jury-qr.png';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   // Smart Marketing Bulletin Scheduler State
   const [bulletinAudience, setBulletinAudience] = useState<
@@ -653,25 +732,6 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     }
   };
 
-  const handleToggleMarketApproval = async (item: MarketListingRecord) => {
-    try {
-      await updateDoc(doc(db, 'marketListings', item.id), {
-        isApproved: !item.isApproved,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `marketListings/${item.id}`);
-    }
-  };
-
-  const handleDeleteMarketListing = async (id: string) => {
-    try {
-      await deleteDoc(doc(db, 'marketListings', id));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `marketListings/${id}`);
-    }
-  };
-
   const handleSendBroadcastAlert = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -773,7 +833,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                 ? 'اعتماد المزارعين والصيدليات وإدارة البيانات الوطنية'
                 : 'Farmer & Pharmacy Approvals & Data Governance'}
             </h2>
-            <div className="mt-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <a
                 href="?view=jury"
                 target="_blank"
@@ -785,6 +845,14 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                   {isAr ? 'فتح عرض لجنة التحكيم (?view=jury)' : 'Open Jury View (?view=jury)'}
                 </span>
               </a>
+              <button
+                type="button"
+                onClick={() => setJuryQrModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white text-[11px] font-bold transition-colors cursor-pointer"
+              >
+                <QrCode className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span>{isAr ? 'رمز QR للعرض' : 'Presentation QR'}</span>
+              </button>
             </div>
           </div>
 
@@ -1401,9 +1469,13 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                               ? isAr
                                 ? 'مهندس زراعي'
                                 : 'Agri Engineer'
-                              : isAr
-                                ? 'مزارع'
-                                : 'Farmer'}
+                              : reg.entityType === 'merchant'
+                                ? isAr
+                                  ? 'تاجر زراعي / مشتري بالجملة'
+                                  : 'Wholesale Merchant'
+                                : isAr
+                                  ? 'مزارع'
+                                  : 'Farmer'}
                         </td>
                         <td className="py-3 px-3">
                           {isAr ? g.nameAr : g.nameEn} · {reg.localityAddress}
@@ -1565,42 +1637,14 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           </div>
         )}
 
-        {/* TAB: MARKET MODERATION */}
+        {/* TAB: MARKET MODERATION & OFFICIAL REFERENCE PRICES */}
         {tab === 'market' && (
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-3">
-            {marketListings.map((item) => (
-              <div
-                key={item.id}
-                className="p-4 rounded-xl bg-white/5 border border-white/10 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div>
-                  <div className="font-bold text-sm">
-                    {item.sellerName} · {item.crop} ({item.quantityTons} {isAr ? 'طن' : 'T'})
-                  </div>
-                  <div className="text-xs text-white/70">
-                    {item.pricePerTon} · {item.isApproved ? (isAr ? 'منشور' : 'Approved') : (isAr ? 'بانتظار الموافقة' : 'Pending')}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleMarketApproval(item)}
-                    className="px-3 py-1.5 rounded-lg gloss-emerald text-xs font-bold cursor-pointer"
-                  >
-                    {item.isApproved ? (isAr ? 'إخفاء' : 'Unpublish') : (isAr ? 'اعتماد ونشر' : 'Approve')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteMarketListing(item.id)}
-                    className="p-2 rounded-lg bg-red-500/20 text-red-200 cursor-pointer"
-                    aria-label="Delete"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+          <AdminMarketTab
+            lang={lang}
+            marketListings={marketListings}
+            referencePrices={referencePrices}
+            onStatusMessage={(msg) => setStatusMsg(msg)}
+          />
         )}
 
         {/* TAB: BROADCAST ALERTS */}
@@ -2063,6 +2107,120 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Jury Presentation Dark-Green QR Code Modal */}
+      {juryQrModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="jury-qr-modal-title"
+          dir={isAr ? 'rtl' : 'ltr'}
+          className="fixed inset-0 z-[120] bg-[#041D12]/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setJuryQrModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-[#FBF9F5] border border-emerald-500/35 shadow-2xl overflow-hidden text-[#052E1C]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="deep-forest-surface text-white px-5 py-4 border-b border-emerald-500/30 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/35 flex items-center justify-center shrink-0">
+                  <QrCode className="w-5 h-5 text-emerald-300" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="jury-qr-modal-title"
+                    className="text-sm sm:text-base font-extrabold text-white truncate"
+                  >
+                    {isAr ? 'رمز QR لعرض لجنة التحكيم' : 'Jury Presentation QR Code'}
+                  </h3>
+                  <p className="text-[11px] text-emerald-200/85 truncate">
+                    {isAr
+                      ? 'دقة عالية جاهزة للإدراج في العرض التقديمي'
+                      : 'High-resolution PNG ready for presentation slides'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setJuryQrModalOpen(false)}
+                aria-label={isAr ? 'إغلاق النافذة' : 'Close modal'}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-colors shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-5 sm:p-6 space-y-4 flex flex-col items-center">
+              <div className="w-60 h-60 sm:w-64 sm:h-64 rounded-2xl bg-white border border-[#052E1C]/12 shadow-sm p-3 flex items-center justify-center">
+                {juryQrDataUrl ? (
+                  <img
+                    src={juryQrDataUrl}
+                    alt={`QR Code — ${juryPresentationUrl}`}
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <QrCode className="w-16 h-16 text-[#052E1C]/40" />
+                )}
+              </div>
+
+              <div className="w-full rounded-xl bg-white border border-[#052E1C]/12 px-3 py-2 text-center">
+                <div className="text-[10px] font-bold text-emerald-800 mb-0.5">
+                  {isAr ? 'الرابط المباشر للجنة التحكيم' : 'Direct Jury View URL'}
+                </div>
+                <div
+                  dir="ltr"
+                  className="text-[11px] font-mono-tabular text-[#052E1C]/85 break-all select-all"
+                >
+                  {juryPresentationUrl}
+                </div>
+              </div>
+
+              <div className="w-full text-[11px] text-[#052E1C]/60 font-mono-tabular text-center">
+                1024 × 1024 PNG · #052E1C / #FFFFFF · elso-jury-qr.png
+              </div>
+
+              <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyJuryUrl()}
+                  className="min-h-[42px] px-4 py-2 rounded-xl border border-[#052E1C]/15 bg-white hover:bg-[#F3EFE6] text-[#052E1C] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  {juryLinkCopied ? (
+                    <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+                  ) : (
+                    <Copy className="w-4 h-4 text-emerald-700 shrink-0" />
+                  )}
+                  <span>
+                    {juryLinkCopied
+                      ? isAr
+                        ? 'تم نسخ الرابط!'
+                        : 'Link Copied!'
+                      : isAr
+                        ? 'نسخ الرابط المباشر'
+                        : 'Copy Direct Link'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadJuryQrPng}
+                  disabled={!juryQrDataUrl}
+                  className="min-h-[42px] px-4 py-2 rounded-xl gloss-emerald text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-sm hover:opacity-95"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isAr ? 'تحميل رمز QR كصورة (PNG)' : 'Download QR (PNG)'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };
