@@ -5,6 +5,8 @@ import {
   BadgeCheck,
   CheckCircle2,
   Clock,
+  ExternalLink,
+  FileSpreadsheet,
   MapPin,
   MessageCircle,
   Scale,
@@ -18,16 +20,20 @@ import { Language, MarketListingRecord, ReferencePriceRecord } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import {
   EXCHANGE_CROPS,
+  buildReferencePriceDocId,
   formatSypPrice,
   getExchangeCropMeta,
+  getSuggestedRegions,
 } from '../data/marketCrops';
-import { OperationType, db, handleFirestoreError } from '../firebase';
+import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl } from '../utils/imageCompress';
 
 interface AdminMarketTabProps {
   lang: Language;
   marketListings: MarketListingRecord[];
   referencePrices: ReferencePriceRecord[];
+  marketPricesCsvUrl?: string;
+  onSaveMarketPricesCsvUrl?: (url: string) => Promise<void>;
   onStatusMessage: (msg: string) => void;
 }
 
@@ -43,17 +49,52 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   lang,
   marketListings,
   referencePrices,
+  marketPricesCsvUrl = '',
+  onSaveMarketPricesCsvUrl,
   onStatusMessage,
 }) => {
   const isAr = lang === 'ar';
+  const [csvUrlDraft, setCsvUrlDraft] = useState(marketPricesCsvUrl);
+  const [savingCsvUrl, setSavingCsvUrl] = useState(false);
+  const [csvUrlError, setCsvUrlError] = useState('');
+
+  React.useEffect(() => {
+    setCsvUrlDraft(marketPricesCsvUrl);
+  }, [marketPricesCsvUrl]);
+
+  const handleSaveCsvLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveMarketPricesCsvUrl) return;
+    setCsvUrlError('');
+    const trimmed = csvUrlDraft.trim();
+    if (trimmed && !/^https:\/\//i.test(trimmed)) {
+      setCsvUrlError(
+        isAr
+          ? 'يرجى إدخال رابط HTTPS صالح (مثال: رابط النشر على الويب CSV من Google Sheets).'
+          : 'Please enter a valid HTTPS Google Sheets CSV URL.'
+      );
+      return;
+    }
+    setSavingCsvUrl(true);
+    try {
+      await onSaveMarketPricesCsvUrl(trimmed);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'appSettings/dataHub');
+    } finally {
+      setSavingCsvUrl(false);
+    }
+  };
   const [priceGov, setPriceGov] = useState('latakia');
-  const [priceCrop, setPriceCrop] = useState('tomatoes');
+  const [priceRegion, setPriceRegion] = useState('');
+  const [priceCrop, setPriceCrop] = useState('tomatoes_greenhouse');
+  const [customCropName, setCustomCropName] = useState('');
   const [officialPrice, setOfficialPrice] = useState('');
   const [priceDate, setPriceDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [savingPrice, setSavingPrice] = useState(false);
   const [priceError, setPriceError] = useState('');
   const [previewImg, setPreviewImg] = useState<{ src: string; title: string } | null>(null);
   const [busyListingId, setBusyListingId] = useState<string | null>(null);
+  const suggestedRegions = useMemo(() => getSuggestedRegions(priceGov), [priceGov]);
 
   const formatRefDate = (rp: ReferencePriceRecord): string => {
     if (rp.priceDate && /^\d{4}-\d{2}-\d{2}$/.test(rp.priceDate)) return rp.priceDate;
@@ -98,26 +139,40 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
       );
       return;
     }
+    const finalCrop =
+      priceCrop === 'other' ? sanitizeText(customCropName, 80) : sanitizeText(priceCrop, 80);
+    if (finalCrop.length < 2) {
+      setPriceError(
+        isAr
+          ? 'يرجى كتابة اسم المحصول يدوياً (حرفان على الأقل).'
+          : 'Please enter a crop name (at least 2 characters).'
+      );
+      return;
+    }
+    const cleanRegion = sanitizeText(priceRegion, 80);
     const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(priceDate)
       ? priceDate
       : new Date().toISOString().slice(0, 10);
-    const priceId = `${priceGov}_${priceCrop}`;
+    const priceId = buildReferencePriceDocId(priceGov, finalCrop, cleanRegion);
     setSavingPrice(true);
     try {
       await setDoc(doc(db, 'referencePrices', priceId), {
         governorateId: priceGov,
-        crop: priceCrop,
+        crop: finalCrop,
         officialPriceSypKg: Math.round(num),
         priceDate: cleanDate,
+        regionName: cleanRegion,
         updatedAt: serverTimestamp(),
       });
       setOfficialPrice('');
+      if (priceCrop === 'other') setCustomCropName('');
       const govName = isAr ? getGovernorateById(priceGov).nameAr : getGovernorateById(priceGov).nameEn;
-      const cropName = isAr ? getExchangeCropMeta(priceCrop).ar : getExchangeCropMeta(priceCrop).en;
+      const cropName = isAr ? getExchangeCropMeta(finalCrop).ar : getExchangeCropMeta(finalCrop).en;
+      const locLabel = cleanRegion ? `${govName} — ${cleanRegion}` : govName;
       onStatusMessage(
         isAr
-          ? `تم حفظ السعر الاسترشادي الرسمي لـ ${cropName} في ${govName}: ${Math.round(num).toLocaleString('en-US')} ل.س/كغ.`
-          : `Saved official price for ${cropName} in ${govName}: ${Math.round(num).toLocaleString('en-US')} SYP/kg.`
+          ? `تم حفظ السعر الاسترشادي الرسمي لـ ${cropName} في ${locLabel}: ${Math.round(num).toLocaleString('en-US')} ل.س/كغ.`
+          : `Saved official price for ${cropName} in ${locLabel}: ${Math.round(num).toLocaleString('en-US')} SYP/kg.`
       );
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `referencePrices/${priceId}`);
@@ -200,6 +255,76 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Google Sheets CSV Auto-Sync Settings Card */}
+      {onSaveMarketPricesCsvUrl && (
+        <div className="bg-emerald-500/10 border border-emerald-400/35 rounded-2xl p-5 space-y-3.5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-base font-extrabold text-white flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span>
+                  {isAr
+                    ? 'ربط جدول أسعار المحاصيل (Google Sheets CSV)'
+                    : 'Link Crop Prices Sheet (Google Sheets CSV)'}
+                </span>
+              </h3>
+              <p className="text-xs text-white/75 mt-0.5 leading-relaxed">
+                {isAr
+                  ? 'انشر جدولك في Google Sheets عبر: ملف ← مشاركة ← النشر على الويب ← CSV، ثم الصق الرابط هنا لتتحدّث نشرة الأسعار اليومية في البورصة تلقائياً.'
+                  : 'Publish your Google Sheet as CSV (File → Share → Publish to web → CSV) and paste the link here for automatic live updates.'}
+              </p>
+            </div>
+            {marketPricesCsvUrl && (
+              <a
+                href={marketPricesCsvUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-emerald-200"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>{isAr ? 'فتح رابط CSV' : 'Open CSV'}</span>
+              </a>
+            )}
+          </div>
+
+          <form onSubmit={(e) => void handleSaveCsvLink(e)} className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="url"
+              dir="ltr"
+              maxLength={500}
+              value={csvUrlDraft}
+              onChange={(e) => setCsvUrlDraft(e.target.value)}
+              placeholder="https://docs.google.com/spreadsheets/d/.../pub?output=csv"
+              aria-label={isAr ? 'رابط جدول أسعار المحاصيل (Google Sheets CSV)' : 'Google Sheets CSV URL'}
+              className="flex-1 h-10 px-3 rounded-lg bg-[#042316] border border-emerald-400/40 text-xs font-mono-tabular text-white placeholder:text-white/40"
+            />
+            <button
+              type="submit"
+              disabled={savingCsvUrl}
+              className="h-10 px-5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-[#052E1C] text-xs font-extrabold cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              {savingCsvUrl
+                ? isAr
+                  ? 'جاري الحفظ...'
+                  : 'Saving...'
+                : isAr
+                  ? 'حفظ الرابط وتفعيله'
+                  : 'Save & Sync URL'}
+            </button>
+          </form>
+
+          {csvUrlError && (
+            <p className="text-xs font-bold text-red-300">{csvUrlError}</p>
+          )}
+
+          <p className="text-[11px] text-emerald-100/80 leading-relaxed">
+            {isAr
+              ? 'ترتيب الأعمدة الثمانية المدعوم تلقائياً: (1) المحافظة · (2) المنطقة / الصنف · (3) المحصول · (4) السعر الأدنى (ل.س جديدة) · (5) السعر الأعلى (ل.س جديدة) · (6) وحدة القياس · (7) ملاحظات الجودة والطن · (8) تاريخ التحديث.'
+              : 'Expected 8 columns: Governorate, Region/Variety, Crop, Min Price, Max Price, Unit, Quality Notes, Updated Date.'}
+          </p>
+        </div>
+      )}
+
       {/* Official Reference Prices Manager */}
       <div className="bg-white/5 border border-white/15 rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -225,11 +350,14 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
 
         <form
           onSubmit={handleSaveOfficialPrice}
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
         >
           <select
             value={priceGov}
-            onChange={(e) => setPriceGov(e.target.value)}
+            onChange={(e) => {
+              setPriceGov(e.target.value);
+              setPriceRegion('');
+            }}
             aria-label={isAr ? 'المحافظة' : 'Governorate'}
             className="h-10 px-3 rounded-lg bg-[#042316] border border-white/20 text-sm text-white font-semibold"
           >
@@ -239,6 +367,28 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
               </option>
             ))}
           </select>
+
+          <div>
+            <input
+              type="text"
+              list="admin-region-suggestions"
+              maxLength={80}
+              value={priceRegion}
+              onChange={(e) => setPriceRegion(e.target.value)}
+              placeholder={
+                isAr
+                  ? 'المنطقة / الريف (مثال: بانياس، جبلة، سهل الغاب)'
+                  : 'District / Area (optional)'
+              }
+              aria-label={isAr ? 'المنطقة / الريف' : 'District / Area'}
+              className="w-full h-10 px-3 rounded-lg bg-[#042316] border border-white/20 text-sm text-white placeholder:text-white/40"
+            />
+            <datalist id="admin-region-suggestions">
+              {suggestedRegions.map((reg) => (
+                <option key={reg} value={reg} />
+              ))}
+            </datalist>
+          </div>
 
           <select
             value={priceCrop}
@@ -252,6 +402,20 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
               </option>
             ))}
           </select>
+
+          {priceCrop === 'other' && (
+            <input
+              required
+              type="text"
+              minLength={2}
+              maxLength={80}
+              value={customCropName}
+              onChange={(e) => setCustomCropName(e.target.value)}
+              placeholder={isAr ? 'اكتب اسم المحصول يدوياً *' : 'Enter custom crop name *'}
+              aria-label={isAr ? 'اسم المحصول المخصص' : 'Custom crop name'}
+              className="h-10 px-3 rounded-lg bg-[#042316] border border-amber-400/50 text-sm text-white placeholder:text-white/45"
+            />
+          )}
 
           <input
             required
@@ -299,7 +463,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
             <table className="w-full text-xs">
               <thead className="bg-white/5 text-white/70">
                 <tr>
-                  <th className="py-2.5 px-3 text-start">{isAr ? 'المحافظة' : 'Governorate'}</th>
+                  <th className="py-2.5 px-3 text-start">{isAr ? 'المحافظة / المنطقة' : 'Gov / District'}</th>
                   <th className="py-2.5 px-3 text-start">{isAr ? 'المحصول' : 'Crop'}</th>
                   <th className="py-2.5 px-3 text-start">{isAr ? 'السعر الرسمي (ل.س/كغ)' : 'Official (SYP/kg)'}</th>
                   <th className="py-2.5 px-3 text-start">{isAr ? 'تاريخ التحديث' : 'Updated'}</th>
@@ -314,6 +478,9 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                     <tr key={rp.id} className="hover:bg-white/5">
                       <td className="py-2.5 px-3 font-bold text-white">
                         {isAr ? gov.nameAr : gov.nameEn}
+                        {rp.regionName ? (
+                          <span className="text-emerald-200/85 font-semibold"> — {rp.regionName}</span>
+                        ) : null}
                       </td>
                       <td className="py-2.5 px-3 text-emerald-200 font-semibold">
                         {isAr ? meta.ar : meta.en}
@@ -486,6 +653,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                         <span className="inline-flex items-center gap-1 text-white/70">
                           <MapPin className="w-3 h-3" />
                           {isAr ? gov.nameAr : gov.nameEn}
+                          {item.regionName ? ` — ${item.regionName}` : ''}
                         </span>
                         {gradeText && (
                           <span className="inline-flex items-center gap-1 text-white/80">

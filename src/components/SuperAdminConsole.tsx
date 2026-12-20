@@ -323,9 +323,16 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   const [tableauUrl, setTableauUrl] = useState(dataHubConfig.tableauUrl || '');
   const [lookerUrl, setLookerUrl] = useState(dataHubConfig.lookerStudioUrl || '');
   const [sheetsUrl, setSheetsUrl] = useState(dataHubConfig.googleSheetsCsvUrl || '');
+  const [marketPricesCsvUrl, setMarketPricesCsvUrl] = useState(
+    dataHubConfig.marketPricesCsvUrl || ''
+  );
   const [colabUrl, setColabUrl] = useState(dataHubConfig.colabNotebookUrl || '');
   const [notesAr, setNotesAr] = useState(dataHubConfig.notesAr || '');
   const [notesEn, setNotesEn] = useState(dataHubConfig.notesEn || '');
+
+  useEffect(() => {
+    setMarketPricesCsvUrl(dataHubConfig.marketPricesCsvUrl || '');
+  }, [dataHubConfig.marketPricesCsvUrl]);
 
   // High-res 1024x1024 Presentation QR Code
   const PRESENTATION_URL = 'https://sy-agri-climate-platform.pages.dev';
@@ -768,6 +775,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         tableauUrl: sanitizeText(tableauUrl, 500),
         lookerStudioUrl: sanitizeText(lookerUrl, 500),
         googleSheetsCsvUrl: sanitizeText(sheetsUrl, 500),
+        marketPricesCsvUrl: sanitizeText(marketPricesCsvUrl, 500),
         colabNotebookUrl: sanitizeText(colabUrl, 500),
         notesAr: sanitizeText(notesAr || 'تكامل مباشر مع مركز البيانات', 500),
         notesEn: sanitizeText(notesEn || 'Direct Data Hub integration', 500),
@@ -777,6 +785,31 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'appSettings/dataHub');
     }
+  };
+
+  const handleSaveMarketPricesCsvUrl = async (nextUrl: string) => {
+    const cleanUrl = sanitizeText(nextUrl, 500);
+    await setDoc(doc(db, 'appSettings', 'dataHub'), {
+      isPublic: true,
+      tableauUrl: sanitizeText(tableauUrl || dataHubConfig.tableauUrl || '', 500),
+      lookerStudioUrl: sanitizeText(lookerUrl || dataHubConfig.lookerStudioUrl || '', 500),
+      googleSheetsCsvUrl: sanitizeText(sheetsUrl || dataHubConfig.googleSheetsCsvUrl || '', 500),
+      marketPricesCsvUrl: cleanUrl,
+      colabNotebookUrl: sanitizeText(colabUrl || dataHubConfig.colabNotebookUrl || '', 500),
+      notesAr: sanitizeText(notesAr || dataHubConfig.notesAr || 'تكامل مباشر مع مركز البيانات', 500),
+      notesEn: sanitizeText(notesEn || dataHubConfig.notesEn || 'Direct Data Hub integration', 500),
+      updatedAt: serverTimestamp(),
+    });
+    setMarketPricesCsvUrl(cleanUrl);
+    setStatusMsg(
+      cleanUrl
+        ? isAr
+          ? 'تم حفظ رابط جدول أسعار المحاصيل (Google Sheets CSV) وتفعيله فوراً في البورصة.'
+          : 'Saved Google Sheets Crop Prices CSV URL and activated live sync.'
+        : isAr
+          ? 'تم إلغاء ربط رابط Google Sheets والعودة للأسعار المسجلة في المنصة.'
+          : 'Cleared Google Sheets CSV URL.'
+    );
   };
 
   const pendingCount = registrations.filter((r) => r.status === 'pending').length;
@@ -1643,6 +1676,8 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             lang={lang}
             marketListings={marketListings}
             referencePrices={referencePrices}
+            marketPricesCsvUrl={marketPricesCsvUrl}
+            onSaveMarketPricesCsvUrl={handleSaveMarketPricesCsvUrl}
             onStatusMessage={(msg) => setStatusMsg(msg)}
           />
         )}
@@ -1738,6 +1773,27 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                 placeholder="https://docs.google.com/spreadsheets/.../pub?output=csv"
                 className="w-full h-10 px-3 rounded-lg bg-[#042316] border border-white/20 text-xs font-mono-tabular text-white"
               />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-bold text-amber-200 mb-1">
+                {isAr
+                  ? 'رابط جدول أسعار المحاصيل (Google Sheets CSV)'
+                  : 'Crop Prices Sheet URL (Google Sheets CSV)'}
+              </label>
+              <input
+                type="url"
+                dir="ltr"
+                maxLength={500}
+                value={marketPricesCsvUrl}
+                onChange={(e) => setMarketPricesCsvUrl(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/.../pub?output=csv"
+                className="w-full h-10 px-3 rounded-lg bg-[#042316] border border-amber-400/45 text-xs font-mono-tabular text-white"
+              />
+              <p className="text-[11px] text-white/60 mt-1">
+                {isAr
+                  ? 'الأعمدة الثمانية: المحافظة، المنطقة / الصنف، المحصول، السعر الأدنى (ل.س جديدة)، السعر الأعلى (ل.س جديدة)، وحدة القياس، ملاحظات الجودة والطن، تاريخ التحديث.'
+                  : '8 columns: Governorate, Region/Variety, Crop, Min Price, Max Price, Unit, Quality Notes, Updated Date.'}
+              </p>
             </div>
             <div>
               <label className="block text-xs text-emerald-200 mb-1">Google Colab Notebook URL</label>

@@ -106,6 +106,7 @@ const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   tableauUrl: '',
   lookerStudioUrl: '',
   googleSheetsCsvUrl: '',
+  marketPricesCsvUrl: '',
   colabNotebookUrl: '',
   notesAr:
     'يدعم مركز البيانات التحديث التلقائي من نماذج Google Colab وربط جداول Google Sheets وتضمين تقارير Looker Studio و Tableau.',
@@ -2036,6 +2037,7 @@ function MainPlatform() {
                     approvedRole={approvedRole}
                     listings={marketListings}
                     referencePrices={referencePrices}
+                    marketPricesCsvUrl={dataHubConfig.marketPricesCsvUrl || ''}
                     onRequireSignIn={handleSignIn}
                     onStartMarketChat={(listing) =>
                       openGuidedChat(

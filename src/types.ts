@@ -168,6 +168,7 @@ export interface MarketListingRecord {
   isFeatured?: boolean;
   isMerchantVerified?: boolean;
   paymentMethod?: string;
+  regionName?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -178,6 +179,7 @@ export interface ReferencePriceRecord {
   crop: string;
   officialPriceSypKg: number;
   priceDate?: string;
+  regionName?: string;
   updatedAt?: unknown;
 }
 
@@ -222,6 +224,7 @@ export interface DataHubConfigRecord {
   tableauUrl: string;
   lookerStudioUrl: string;
   googleSheetsCsvUrl: string;
+  marketPricesCsvUrl?: string;
   colabNotebookUrl: string;
   notesAr: string;
   notesEn: string;
