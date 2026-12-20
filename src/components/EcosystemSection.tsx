@@ -86,6 +86,7 @@ interface EcosystemSectionProps {
   onUnlockFarmProfile?: (profile: UnlockedFarmProfile) => void;
   onRegistrationSubmitted?: () => void;
   onRequireSignIn: () => void;
+  onOpenPrivacyPolicy?: () => void;
   onOpenChatTopic: (topic: 'agronomy' | 'support', subject: string, targetUid?: string) => void;
   embedded?: boolean;
 }
@@ -106,6 +107,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   onUnlockFarmProfile,
   onRegistrationSubmitted,
   onRequireSignIn,
+  onOpenPrivacyPolicy,
   onOpenChatTopic,
   embedded = false,
 }) => {
@@ -887,18 +889,29 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-4">
-                <span className="text-xs text-[#052E1C]/65">
-                  {entityType === 'farmer'
-                    ? user
-                      ? `${isAr ? 'مسجل كـ' : 'Signed in as'} ${user.email}`
-                      : isAr
-                        ? 'تسجيل فوري للمزارعين لتفعيل التقدير الذكي والتنبيهات'
-                        : 'Instant farm registration to unlock ELSO sizing & smart alerts'
-                    : user
-                      ? `${isAr ? 'مسجل كـ' : 'Signed in as'} ${user.email}`
-                      : isAr
-                        ? 'يتطلب تسجيل الدخول بحساب Google لاعتماد الصيدلية'
-                        : 'Requires Google Sign-In for pharmacy approval'}
+                <span className="text-xs text-[#052E1C]/65 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>
+                    {entityType === 'farmer'
+                      ? user
+                        ? `${isAr ? 'مسجل كـ' : 'Signed in as'} ${user.email}`
+                        : isAr
+                          ? 'تسجيل فوري للمزارعين لتفعيل التقدير الذكي والتنبيهات'
+                          : 'Instant farm registration to unlock ELSO sizing & smart alerts'
+                      : user
+                        ? `${isAr ? 'مسجل كـ' : 'Signed in as'} ${user.email}`
+                        : isAr
+                          ? 'يتطلب تسجيل الدخول بحساب Google لاعتماد الصيدلية'
+                          : 'Requires Google Sign-In for pharmacy approval'}
+                  </span>
+                  {onOpenPrivacyPolicy && (
+                    <button
+                      type="button"
+                      onClick={onOpenPrivacyPolicy}
+                      className="font-bold text-emerald-800 hover:text-emerald-700 underline underline-offset-2 cursor-pointer"
+                    >
+                      سياسة الاستخدام والخصوصية
+                    </button>
+                  )}
                 </span>
                 <button
                   type="submit"

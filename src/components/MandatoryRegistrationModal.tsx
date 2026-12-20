@@ -33,6 +33,7 @@ interface MandatoryRegistrationModalProps {
   onRetryConnection: () => void;
   onSignOut: () => void;
   onContinue?: () => void;
+  onOpenPrivacyPolicy?: () => void;
   onSubmitted: (payload: {
     entityType: EntityType;
     fullName: string;
@@ -51,6 +52,7 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
   onRetryConnection,
   onSignOut,
   onContinue,
+  onOpenPrivacyPolicy,
   onSubmitted,
 }) => {
   const isAr = lang === 'ar';
@@ -470,6 +472,20 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                 >
                   {errorMsg}
                 </div>
+              )}
+
+              {onOpenPrivacyPolicy && (
+                <p className="text-[11px] text-[#052E1C]/75 leading-relaxed">
+                  {isAr ? 'بإرسال هذا الطلب، فإنك توافق على ' : 'By submitting, you agree to our '}
+                  <button
+                    type="button"
+                    onClick={onOpenPrivacyPolicy}
+                    className="font-bold text-emerald-800 hover:text-emerald-700 underline underline-offset-2 cursor-pointer"
+                  >
+                    سياسة الاستخدام والخصوصية
+                  </button>
+                  .
+                </p>
               )}
 
               <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">

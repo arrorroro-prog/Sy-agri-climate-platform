@@ -90,6 +90,7 @@ import { SolarCompassCard } from './components/SolarCompassCard';
 import { ShareLinksBundle, ShareSummaryBar } from './components/ShareSummaryBar';
 import { FarmerFeedbackCard } from './components/FarmerFeedbackCard';
 import { MandatoryRegistrationModal } from './components/MandatoryRegistrationModal';
+import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 
 const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   isPublic: true,
@@ -239,8 +240,9 @@ function MainPlatform() {
   });
   const initialNotifLoadRef = useRef(true);
 
-  // Guided Chat Drawer State
+  // Guided Chat Drawer & Privacy Policy Modal State
   const [chatOpen, setChatOpen] = useState(false);
+  const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
   const [chatPrefillTopic, setChatPrefillTopic] = useState<'agronomy' | 'market' | 'support'>(
     'agronomy'
   );
@@ -1718,6 +1720,7 @@ function MainPlatform() {
                     }}
                     onRegistrationSubmitted={() => recordVisitorAction('registration')}
                     onRequireSignIn={handleSignIn}
+                    onOpenPrivacyPolicy={() => setPrivacyPolicyOpen(true)}
                     onOpenChatTopic={(topic, subject, targetUid) =>
                       openGuidedChat(topic, subject, targetUid || 'support_admin')
                     }
@@ -1859,6 +1862,13 @@ function MainPlatform() {
                       : 'Data & Requests'}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setPrivacyPolicyOpen(true)}
+                className="font-semibold text-emerald-800 hover:text-emerald-700 underline underline-offset-2 cursor-pointer"
+              >
+                سياسة الاستخدام والخصوصية
+              </button>
             </div>
             <div className="flex flex-wrap items-center gap-4">
               <a
@@ -1944,6 +1954,7 @@ function MainPlatform() {
           }}
           onSignOut={() => void handleSignOutToFarmer()}
           onContinue={() => setAwaitingPostSubmitAck(false)}
+          onOpenPrivacyPolicy={() => setPrivacyPolicyOpen(true)}
           onSubmitted={(payload) => {
             setAwaitingPostSubmitAck(true);
             setSelectedGovId(payload.governorateId);
@@ -1955,6 +1966,11 @@ function MainPlatform() {
           }}
         />
       )}
+
+      <PrivacyPolicyModal
+        isOpen={privacyPolicyOpen}
+        onClose={() => setPrivacyPolicyOpen(false)}
+      />
     </div>
   );
 }
