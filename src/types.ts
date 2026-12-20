@@ -303,3 +303,23 @@ export interface FinancialRecord {
   updatedAt?: unknown;
 }
 
+export interface JurySnapshotRecord {
+  totalVisitors: number;
+  totalUsers: number;
+  totalRegistrations: number;
+  totalSolarCalcs: number;
+  totalIrrigationCalcs: number;
+  totalFeedbackCount: number;
+  totalMarketCount: number;
+  roleFarmers: number;
+  roleEngineers: number;
+  rolePharmacies: number;
+  estimatedSolarKw: number;
+  estimatedWaterSavingPct: number;
+  estimatedFuelSavingPct: number;
+  estimatedDunams: number;
+  govCounts: Record<string, number>;
+  updatedAt?: unknown;
+}
+
+

@@ -23,6 +23,7 @@ import {
   Database,
   Download,
   Droplets,
+  ExternalLink,
   Globe,
   MapPin,
   MessageSquareText,
@@ -772,6 +773,19 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                 ? 'اعتماد المزارعين والصيدليات وإدارة البيانات الوطنية'
                 : 'Farmer & Pharmacy Approvals & Data Governance'}
             </h2>
+            <div className="mt-2">
+              <a
+                href="?view=jury"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-emerald-200 text-[11px] font-bold transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {isAr ? 'فتح عرض لجنة التحكيم (?view=jury)' : 'Open Jury View (?view=jury)'}
+                </span>
+              </a>
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-1.5 bg-white/10 p-1 rounded-xl">

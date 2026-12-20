@@ -98,6 +98,7 @@ import { MandatoryRegistrationModal } from './components/MandatoryRegistrationMo
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { RegistrationCtaBanner } from './components/RegistrationCtaBanner';
 import { PartnerPackagesModal } from './components/PartnerPackagesModal';
+import { JuryPresentationView } from './components/JuryPresentationView';
 
 const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   isPublic: true,
@@ -126,6 +127,13 @@ function getDamascusDayKey(date = new Date()): string {
 
 function MainPlatform() {
   const [lang, setLang] = useState<Language>('ar');
+  const [isJuryView, setIsJuryView] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('view') === 'jury';
+    } catch {
+      return false;
+    }
+  });
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [activeMainTab, setActiveMainTab] = useState<MainTabId>('overview');
@@ -189,6 +197,7 @@ function MainPlatform() {
   const [visitorFeedback, setVisitorFeedback] = useState<VisitorFeedbackRecord[]>([]);
   const loginSyncedUidRef = useRef<string | null>(null);
   const hasMarkedCompletedUidRef = useRef<string | null>(null);
+  const jurySnapshotSigRef = useRef<string>('');
   const [lastNewVisitorEvent, setLastNewVisitorEvent] = useState<{
     governorateId: string;
     arrivedAtMs: number;
@@ -1033,6 +1042,83 @@ function MainPlatform() {
     };
   }, [authReady, isSuperAdmin, firestoreOnline]);
 
+  // Auto-publish strictly anonymized zero-PII aggregates to /publicStats/jurySnapshot (Super Admin only)
+  useEffect(() => {
+    if (!authReady || !isSuperAdmin || firestoreOnline !== true) return;
+
+    const govCounts: Record<string, number> = {};
+    for (const s of visitorSessions) {
+      if (SYRIA_GOVERNORATES.some((g) => g.id === s.governorateId)) {
+        govCounts[s.governorateId] = (govCounts[s.governorateId] || 0) + 1;
+      }
+    }
+    for (const r of allRegistrations) {
+      if (SYRIA_GOVERNORATES.some((g) => g.id === r.governorateId)) {
+        govCounts[r.governorateId] = (govCounts[r.governorateId] || 0) + 1;
+      }
+    }
+
+    let roleFarmers = 0;
+    let roleEngineers = 0;
+    let rolePharmacies = 0;
+    let totalDunams = 0;
+    for (const r of allRegistrations) {
+      if (r.entityType === 'farmer') roleFarmers += 1;
+      else if (r.entityType === 'engineer') roleEngineers += 1;
+      else if (r.entityType === 'pharmacy') rolePharmacies += 1;
+      totalDunams += Number(r.areaDunams) || 0;
+    }
+
+    let totalSolarCalcs = 0;
+    let totalIrrigationCalcs = 0;
+    for (const s of visitorSessions) {
+      if (s.calculatedSolar) totalSolarCalcs += 1;
+      if (s.calculatedIrrigation) totalIrrigationCalcs += 1;
+    }
+
+    const estimatedDunams = Math.round(totalDunams);
+    const estimatedSolarKw = Number((estimatedDunams * 0.45 + totalSolarCalcs * 7.5).toFixed(1));
+    const totalMarketCount = allMarketListings.filter((m) => m.isApproved).length;
+
+    const payload = {
+      totalVisitors: visitorSessions.length,
+      totalUsers: registeredUsers.length,
+      totalRegistrations: allRegistrations.length,
+      totalSolarCalcs,
+      totalIrrigationCalcs,
+      totalFeedbackCount: visitorFeedback.length,
+      totalMarketCount,
+      roleFarmers,
+      roleEngineers,
+      rolePharmacies,
+      estimatedSolarKw,
+      estimatedWaterSavingPct: 38,
+      estimatedFuelSavingPct: 76,
+      estimatedDunams,
+      govCounts,
+    };
+
+    const sig = JSON.stringify(payload);
+    if (jurySnapshotSigRef.current === sig) return;
+    jurySnapshotSigRef.current = sig;
+
+    setDoc(doc(db, 'publicStats', 'jurySnapshot'), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {
+      // Non-blocking background sync
+    });
+  }, [
+    authReady,
+    isSuperAdmin,
+    firestoreOnline,
+    visitorSessions,
+    registeredUsers,
+    allRegistrations,
+    visitorFeedback,
+    allMarketListings,
+  ]);
+
   const handleRefreshRegisteredUsers = async () => {
     if (!isSuperAdmin || firestoreOnline !== true) return;
     setUsersLoading(true);
@@ -1397,6 +1483,24 @@ function MainPlatform() {
       : activeMainTab === 'climate'
         ? 'climate'
         : 'none';
+
+  if (isJuryView) {
+    return (
+      <JuryPresentationView
+        lang={lang}
+        onExitJury={() => {
+          setIsJuryView(false);
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('view');
+            window.history.replaceState({}, '', url.toString());
+          } catch {
+            // Ignore history error
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#052E1C]">

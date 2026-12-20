@@ -11,6 +11,7 @@
 8. **Admin Identity Anti-Spoofing**: Non-admin users cannot set `senderRole: 'admin'` on `chatThreads/{threadId}/messages` or submit a forged `ownerEmail` differing from `request.auth.token.email` on `registrations`.
 9. **User Directory Privacy**: `users/{userId}` allows a verified user to `get`, `create`, and `update` strictly their own record matching `request.auth.uid` and `request.auth.token.email` (with immutable `createdAt`, `uid`, `email`); `list` and `delete` are strictly restricted to `isSuperAdmin()`.
 10. **Confidential Financial Records Isolation**: `financialRecords/{recordId}` is strictly isolated to `isSuperAdmin()` (`a.r.r.orroro@gmail.com` with `email_verified == true`) for all operations (`get`, `list`, `create`, `update`, `delete`), with strict schema validation and non-negative numeric bounds.
+11. **Public Jury Snapshot Zero-PII Guarantee**: `publicStats/jurySnapshot` allows public `get` strictly for aggregated numeric metrics (no emails, names, phones, UIDs, or financial records), blocks `list`, and restricts all writes (`create`, `update`, `delete`) exclusively to `isSuperAdmin()`.
 
 ## 2. Dirty Dozen Attack Payloads (Must Return PERMISSION_DENIED)
 1. **Unverified Admin Email Spoof**: Token with `email: 'a.r.r.orroro@gmail.com'`, `email_verified: false` attempts to update `registrations/{id}` to `status: 'approved'`.
@@ -30,3 +31,4 @@
 15. **Admin Impersonation in Chat & Registrations**: Non-admin user attempts to create a chat message with `senderRole: 'admin'` or a registration with `ownerEmail: 'a.r.r.orroro@gmail.com'`.
 16. **User Directory Scraping & Email Spoofing**: Non-admin user attempts `list` on `users`, reads/writes another user's `users/{otherUid}`, or creates `users/{theirUid}` with a forged email or backdated `createdAt`.
 17. **Confidential Financial Ledger Access**: Any unauthenticated visitor or verified non-admin user attempts `get`, `list`, `create`, `update`, or `delete` on `financialRecords/{recordId}`, or injects negative amounts/shadow fields.
+18. **Jury Snapshot Tampering**: Non-admin user attempts to overwrite `publicStats/jurySnapshot` or list `publicStats`, or injects PII fields into the snapshot.

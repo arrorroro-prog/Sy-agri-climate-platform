@@ -333,6 +333,39 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidJurySnapshot(data) {
+      return data.keys().hasAll([
+          'totalVisitors', 'totalUsers', 'totalRegistrations',
+          'totalSolarCalcs', 'totalIrrigationCalcs', 'totalFeedbackCount', 'totalMarketCount',
+          'roleFarmers', 'roleEngineers', 'rolePharmacies',
+          'estimatedSolarKw', 'estimatedWaterSavingPct', 'estimatedFuelSavingPct',
+          'estimatedDunams', 'govCounts', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'totalVisitors', 'totalUsers', 'totalRegistrations',
+          'totalSolarCalcs', 'totalIrrigationCalcs', 'totalFeedbackCount', 'totalMarketCount',
+          'roleFarmers', 'roleEngineers', 'rolePharmacies',
+          'estimatedSolarKw', 'estimatedWaterSavingPct', 'estimatedFuelSavingPct',
+          'estimatedDunams', 'govCounts', 'updatedAt'
+        ])
+        && data.totalVisitors is int && data.totalVisitors >= 0
+        && data.totalUsers is int && data.totalUsers >= 0
+        && data.totalRegistrations is int && data.totalRegistrations >= 0
+        && data.totalSolarCalcs is int && data.totalSolarCalcs >= 0
+        && data.totalIrrigationCalcs is int && data.totalIrrigationCalcs >= 0
+        && data.totalFeedbackCount is int && data.totalFeedbackCount >= 0
+        && data.totalMarketCount is int && data.totalMarketCount >= 0
+        && data.roleFarmers is int && data.roleFarmers >= 0
+        && data.roleEngineers is int && data.roleEngineers >= 0
+        && data.rolePharmacies is int && data.rolePharmacies >= 0
+        && (data.estimatedSolarKw is int || data.estimatedSolarKw is float) && data.estimatedSolarKw >= 0
+        && (data.estimatedWaterSavingPct is int || data.estimatedWaterSavingPct is float) && data.estimatedWaterSavingPct >= 0 && data.estimatedWaterSavingPct <= 100
+        && (data.estimatedFuelSavingPct is int || data.estimatedFuelSavingPct is float) && data.estimatedFuelSavingPct >= 0 && data.estimatedFuelSavingPct <= 100
+        && (data.estimatedDunams is int || data.estimatedDunams is float) && data.estimatedDunams >= 0
+        && data.govCounts is map && data.govCounts.size() <= 14
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Registrations (PII Protected: Owner or Super Admin only)
@@ -667,6 +700,20 @@ service cloud.firestore {
         && isValidId(recordId)
         && isValidFinancialRecord(incoming())
         && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 13. Public Aggregated Jury Snapshot (Zero-PII public read; Super Admin write only)
+    match /publicStats/{docId} {
+      allow get: if isValidId(docId) && docId == 'jurySnapshot';
+      allow list: if false;
+
+      allow create, update: if isSuperAdmin()
+        && isValidId(docId)
+        && docId == 'jurySnapshot'
+        && isValidJurySnapshot(incoming())
         && incoming().updatedAt == request.time;
 
       allow delete: if isSuperAdmin();

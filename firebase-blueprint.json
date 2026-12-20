@@ -373,6 +373,47 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "JurySnapshot": {
+      "title": "JurySnapshot",
+      "description": "Public read-only, zero-PII aggregated statistics snapshot displayed exclusively in the ?view=jury presentation screen.",
+      "type": "object",
+      "properties": {
+        "totalVisitors": { "type": "integer", "minimum": 0 },
+        "totalUsers": { "type": "integer", "minimum": 0 },
+        "totalRegistrations": { "type": "integer", "minimum": 0 },
+        "totalSolarCalcs": { "type": "integer", "minimum": 0 },
+        "totalIrrigationCalcs": { "type": "integer", "minimum": 0 },
+        "totalFeedbackCount": { "type": "integer", "minimum": 0 },
+        "totalMarketCount": { "type": "integer", "minimum": 0 },
+        "roleFarmers": { "type": "integer", "minimum": 0 },
+        "roleEngineers": { "type": "integer", "minimum": 0 },
+        "rolePharmacies": { "type": "integer", "minimum": 0 },
+        "estimatedSolarKw": { "type": "number", "minimum": 0 },
+        "estimatedWaterSavingPct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "estimatedFuelSavingPct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "estimatedDunams": { "type": "number", "minimum": 0 },
+        "govCounts": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "totalVisitors",
+        "totalUsers",
+        "totalRegistrations",
+        "totalSolarCalcs",
+        "totalIrrigationCalcs",
+        "totalFeedbackCount",
+        "totalMarketCount",
+        "roleFarmers",
+        "roleEngineers",
+        "rolePharmacies",
+        "estimatedSolarKw",
+        "estimatedWaterSavingPct",
+        "estimatedFuelSavingPct",
+        "estimatedDunams",
+        "govCounts",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -427,6 +468,10 @@
     "/financialRecords/{recordId}": {
       "schema": { "$ref": "#/entities/FinancialRecord" },
       "description": "Confidential financial ledger strictly restricted to Super Admin read/write/delete."
+    },
+    "/publicStats/{docId}": {
+      "schema": { "$ref": "#/entities/JurySnapshot" },
+      "description": "Public read-only zero-PII aggregated snapshot for the Jury presentation view (Super Admin writes only)."
     }
   }
 }
