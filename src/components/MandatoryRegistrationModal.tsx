@@ -1,0 +1,509 @@
+import React, { useState } from 'react';
+import { User } from 'firebase/auth';
+import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import {
+  CheckCircle2,
+  ClipboardCheck,
+  Loader2,
+  LogOut,
+  MapPin,
+  Phone,
+  ShieldAlert,
+  Sprout,
+  Stethoscope,
+  UserCheck,
+  User as UserIcon,
+} from 'lucide-react';
+import { EntityType, Language, UnlockedFarmProfile } from '../types';
+import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
+import {
+  OperationType,
+  clampSyriaLatLng,
+  db,
+  handleFirestoreError,
+  sanitizeText,
+} from '../firebase';
+
+interface MandatoryRegistrationModalProps {
+  lang: Language;
+  user: User;
+  defaultGovernorateId: string;
+  firestoreOnline: boolean | null;
+  checkingExisting: boolean;
+  onRetryConnection: () => void;
+  onSignOut: () => void;
+  onContinue?: () => void;
+  onSubmitted: (payload: {
+    entityType: EntityType;
+    fullName: string;
+    phone: string;
+    governorateId: string;
+    unlockedFarmerProfile?: UnlockedFarmProfile;
+  }) => void;
+}
+
+export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProps> = ({
+  lang,
+  user,
+  defaultGovernorateId,
+  firestoreOnline,
+  checkingExisting,
+  onRetryConnection,
+  onSignOut,
+  onContinue,
+  onSubmitted,
+}) => {
+  const isAr = lang === 'ar';
+
+  const [fullName, setFullName] = useState(user.displayName?.trim() || '');
+  const [governorateId, setGovernorateId] = useState(
+    defaultGovernorateId || 'damascus'
+  );
+  const [phone, setPhone] = useState('');
+  const [entityType, setEntityType] = useState<EntityType>('farmer');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [submittedState, setSubmittedState] = useState<{
+    entityType: EntityType;
+    fullName: string;
+  } | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+
+    const cleanName = sanitizeText(fullName, 120);
+    const cleanPhone = sanitizeText(phone, 32);
+    if (cleanName.length < 2) {
+      setErrorMsg(
+        isAr
+          ? 'يرجى إدخال الاسم الكامل (حرفان على الأقل).'
+          : 'Please enter your full name (at least 2 characters).'
+      );
+      return;
+    }
+    if (cleanPhone.length < 6) {
+      setErrorMsg(
+        isAr
+          ? 'يرجى إدخال رقم هاتف أو واتساب صحيح.'
+          : 'Please enter a valid phone or WhatsApp number.'
+      );
+      return;
+    }
+    if (!user.email || !user.emailVerified) {
+      setErrorMsg(
+        isAr
+          ? 'يتطلب التسجيل بريداً إلكترونياً موثقاً من Google.'
+          : 'A verified Google email address is required to register.'
+      );
+      return;
+    }
+    if (firestoreOnline !== true) {
+      setErrorMsg(
+        isAr
+          ? 'قاعدة البيانات السحابية غير متاحة حالياً. اضغط إعادة المحاولة أدناه.'
+          : 'Cloud database is currently unavailable. Please retry below.'
+      );
+      return;
+    }
+
+    const gov = getGovernorateById(governorateId);
+    const safeCoords = clampSyriaLatLng(gov.lat, gov.lng);
+    const specialtyLabel =
+      entityType === 'farmer'
+        ? isAr
+          ? 'زراعة عامة'
+          : 'General Farming'
+        : entityType === 'engineer'
+          ? isAr
+            ? 'مهندس زراعي'
+            : 'Agricultural Engineer'
+          : isAr
+            ? 'صيدلية زراعية'
+            : 'Agricultural Pharmacy';
+
+    const localityLabel = sanitizeText(
+      isAr ? `مركز محافظة ${gov.nameAr}` : `${gov.nameEn} Center`,
+      200
+    );
+
+    setSubmitting(true);
+    try {
+      await addDoc(collection(db, 'registrations'), {
+        ownerUid: user.uid,
+        ownerEmail: sanitizeText(user.email, 160),
+        entityType,
+        fullName: cleanName,
+        phone: cleanPhone,
+        governorateId: gov.id,
+        localityAddress: localityLabel,
+        cropOrSpecialty: sanitizeText(specialtyLabel, 80),
+        season: 'all',
+        areaDunams: 0,
+        irrigationSystem: entityType === 'farmer' ? 'drip' : 'advisory',
+        lat: safeCoords.lat,
+        lng: safeCoords.lng,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      const unlockedFarmerProfile: UnlockedFarmProfile | undefined =
+        entityType === 'farmer'
+          ? {
+              fullName: cleanName,
+              phone: cleanPhone,
+              governorateId: gov.id,
+              localityAddress: localityLabel,
+              cropOrSpecialty: 'olives',
+              season: 'all',
+              areaDunams: 0,
+              irrigationSystem: 'drip',
+              wellDepth: 40,
+              savedToCloud: true,
+              submittedAtIso: new Date().toISOString(),
+            }
+          : undefined;
+
+      setSubmittedState({ entityType, fullName: cleanName });
+      onSubmitted({
+        entityType,
+        fullName: cleanName,
+        phone: cleanPhone,
+        governorateId: gov.id,
+        unlockedFarmerProfile,
+      });
+    } catch (error) {
+      setErrorMsg(
+        isAr
+          ? 'تعذّر حفظ بيانات التسجيل حالياً. يرجى المحاولة مرة أخرى.'
+          : 'Could not save your registration right now. Please try again.'
+      );
+      try {
+        handleFirestoreError(error, OperationType.CREATE, 'registrations');
+      } catch {
+        // Error logged by handleFirestoreError; keep inline feedback visible inside modal
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const roleOptions: {
+    id: EntityType;
+    labelAr: string;
+    labelEn: string;
+    hintAr: string;
+    hintEn: string;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      id: 'farmer',
+      labelAr: 'مزارع',
+      labelEn: 'Farmer',
+      hintAr: 'إدارة المزرعة والري والطاقة',
+      hintEn: 'Farm, irrigation & solar sizing',
+      icon: <Sprout className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'engineer',
+      labelAr: 'مهندس زراعي',
+      labelEn: 'Agri Engineer',
+      hintAr: 'الاستشارات والتوجيه الفني',
+      hintEn: 'Consultations & field advisory',
+      icon: <UserCheck className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'pharmacy',
+      labelAr: 'صيدلية زراعية',
+      labelEn: 'Agri Pharmacy',
+      hintAr: 'النشرات الوقائية والمستلزمات',
+      hintEn: 'Preventive bulletins & supplies',
+      icon: <Stethoscope className="w-4 h-4 shrink-0" />,
+    },
+  ];
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="mandatory-registration-title"
+      className="fixed inset-0 z-[100] bg-[#052E1C]/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+    >
+      <div className="w-full max-w-lg rounded-2xl bg-[#FBF9F5] border border-emerald-500/30 shadow-2xl overflow-hidden text-[#052E1C]">
+        {/* Header (no close button — strictly mandatory) */}
+        <div className="deep-forest-surface text-white px-6 py-5 border-b border-emerald-500/30">
+          <div className="flex items-center gap-2 text-xs font-bold text-emerald-300 mb-1">
+            <ClipboardCheck className="w-4 h-4 shrink-0" />
+            <span>
+              {isAr ? 'تسجيل حساب جديد · إلزامي' : 'New Account Onboarding · Required'}
+            </span>
+          </div>
+          <h2
+            id="mandatory-registration-title"
+            className="text-lg sm:text-xl font-extrabold text-white"
+          >
+            {isAr
+              ? 'إكمال بيانات التسجيل للمتابعة'
+              : 'Complete Your Registration to Continue'}
+          </h2>
+          <p className="text-xs text-white/80 mt-1 break-all font-mono-tabular">
+            {user.email}
+          </p>
+        </div>
+
+        {/* Body */}
+        <div className="p-6">
+          {checkingExisting ? (
+            <div className="py-10 flex flex-col items-center justify-center text-center gap-3">
+              <Loader2 className="w-7 h-7 text-emerald-700 animate-spin" />
+              <p className="text-sm font-bold text-[#052E1C]">
+                {isAr
+                  ? 'جاري التحقق من حالة تسجيل حسابك...'
+                  : 'Checking your registration status...'}
+              </p>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="mt-2 px-4 py-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
+              </button>
+            </div>
+          ) : firestoreOnline === false ? (
+            <div className="py-6 space-y-4 text-center">
+              <ShieldAlert className="w-9 h-9 text-amber-600 mx-auto" />
+              <p className="text-sm font-bold text-[#052E1C]">
+                {isAr
+                  ? 'تعذّر الاتصال بقاعدة البيانات للتحقق من سجل حسابك.'
+                  : 'Unable to reach the cloud database to verify your registration record.'}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={onRetryConnection}
+                  className="px-4 py-2 rounded-xl gloss-emerald text-white text-xs font-bold cursor-pointer"
+                >
+                  {isAr ? 'إعادة المحاولة' : 'Retry Connection'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="px-4 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                </button>
+              </div>
+            </div>
+          ) : submittedState ? (
+            <div className="py-4 space-y-4 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-7 h-7" />
+              </div>
+              <h3 className="text-base font-extrabold text-[#052E1C]">
+                {isAr
+                  ? 'تم استلام طلبك وهو قيد المراجعة'
+                  : 'Your registration request has been received and is under review'}
+              </h3>
+              <p className="text-xs sm:text-sm text-[#052E1C]/80 leading-relaxed">
+                {submittedState.entityType === 'farmer'
+                  ? isAr
+                    ? `شكراً لك ${submittedState.fullName}. تم إرسال طلبك إلى لوحة المشرفة العليا لتثبيته على الخريطة، كما فُعّلت لك أدوات المزارع.`
+                    : `Thank you, ${submittedState.fullName}. Your request is in the approval queue and farmer tools are now enabled.`
+                  : isAr
+                    ? `شكراً لك ${submittedState.fullName}. سيظهر طلبك في تبويب طلبات الاعتماد لدى المشرفة العليا، وستتفعّل صلاحياتك الكاملة فور الموافقة.`
+                    : `Thank you, ${submittedState.fullName}. Your request is now visible in the admin approvals queue for review.`}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                {onContinue && (
+                  <button
+                    type="button"
+                    onClick={onContinue}
+                    className="px-4 py-2 rounded-xl gloss-emerald text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>
+                      {submittedState.entityType === 'farmer'
+                        ? isAr
+                          ? 'متابعة إلى المنصة'
+                          : 'Continue to Platform'
+                        : isAr
+                          ? 'تصفح التوقعات والحاسبة'
+                          : 'Browse Forecasts & Calculator'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="px-4 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <p className="text-xs text-[#052E1C]/75 leading-relaxed">
+                {isAr
+                  ? 'يرجى إكمال بيانات حسابك لإرسال طلبك إلى الإدارة وتفعيل الوصول إلى تبويبات المنصة.'
+                  : 'Please complete your account details to submit your registration request and continue using the platform.'}
+              </p>
+
+              {/* Full Name */}
+              <div>
+                <label
+                  htmlFor="reg-modal-fullname"
+                  className="block text-xs font-bold text-[#052E1C] mb-1.5"
+                >
+                  {isAr ? 'الاسم الكامل *' : 'Full Name *'}
+                </label>
+                <div className="relative">
+                  <UserIcon className="w-4 h-4 text-[#052E1C]/45 absolute top-3 start-3 pointer-events-none" />
+                  <input
+                    id="reg-modal-fullname"
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder={isAr ? 'مثال: أحمد محمود العلي' : 'e.g. Ahmad Al-Ali'}
+                    className="w-full h-10 ps-9 pe-3 rounded-xl border border-[#052E1C]/20 bg-white text-sm text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+                  />
+                </div>
+              </div>
+
+              {/* Governorate */}
+              <div>
+                <label
+                  htmlFor="reg-modal-gov"
+                  className="block text-xs font-bold text-[#052E1C] mb-1.5"
+                >
+                  {isAr ? 'المحافظة *' : 'Governorate *'}
+                </label>
+                <div className="relative">
+                  <MapPin className="w-4 h-4 text-emerald-700 absolute top-3 start-3 pointer-events-none" />
+                  <select
+                    id="reg-modal-gov"
+                    required
+                    value={governorateId}
+                    onChange={(e) => setGovernorateId(e.target.value)}
+                    className="w-full h-10 ps-9 pe-3 rounded-xl border border-[#052E1C]/20 bg-white text-sm font-semibold text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+                  >
+                    {SYRIA_GOVERNORATES.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {isAr ? g.nameAr : g.nameEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Phone / WhatsApp */}
+              <div>
+                <label
+                  htmlFor="reg-modal-phone"
+                  className="block text-xs font-bold text-[#052E1C] mb-1.5"
+                >
+                  {isAr ? 'رقم الهاتف / واتساب *' : 'Phone / WhatsApp *'}
+                </label>
+                <div className="relative">
+                  <Phone className="w-4 h-4 text-[#052E1C]/45 absolute top-3 start-3 pointer-events-none" />
+                  <input
+                    id="reg-modal-phone"
+                    type="tel"
+                    required
+                    minLength={6}
+                    maxLength={32}
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+963 9XX XXX XXX"
+                    className="w-full h-10 ps-9 pe-3 rounded-xl border border-[#052E1C]/20 bg-white text-sm font-mono-tabular text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+                  />
+                </div>
+              </div>
+
+              {/* Account Type */}
+              <div>
+                <span className="block text-xs font-bold text-[#052E1C] mb-1.5">
+                  {isAr ? 'نوع الحساب *' : 'Account Type *'}
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {roleOptions.map((opt) => {
+                    const selected = entityType === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setEntityType(opt.id)}
+                        className={`p-3 rounded-xl border text-start transition-all cursor-pointer flex flex-col gap-1 ${
+                          selected
+                            ? 'gloss-emerald text-white border-emerald-700 shadow-sm'
+                            : 'bg-white border-[#052E1C]/15 text-[#052E1C] hover:border-emerald-600/50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                          {opt.icon}
+                          <span>{isAr ? opt.labelAr : opt.labelEn}</span>
+                        </div>
+                        <span
+                          className={`text-[10px] leading-snug ${
+                            selected ? 'text-white/85' : 'text-[#052E1C]/65'
+                          }`}
+                        >
+                          {isAr ? opt.hintAr : opt.hintEn}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-800"
+                >
+                  {errorMsg}
+                </div>
+              )}
+
+              <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex-1 min-h-[42px] px-5 py-2.5 rounded-xl gloss-emerald text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shadow-sm"
+                >
+                  {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>
+                    {submitting
+                      ? isAr
+                        ? 'جاري الإرسال...'
+                        : 'Submitting...'
+                      : isAr
+                        ? 'إرسال'
+                        : 'Submit'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  disabled={submitting}
+                  className="min-h-[42px] px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

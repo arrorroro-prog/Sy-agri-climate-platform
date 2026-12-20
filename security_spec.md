@@ -8,6 +8,7 @@
 5. **Temporal Integrity & Immutability**: `createdAt` and `ownerUid`/`creatorUid`/`senderUid` cannot be forged or mutated after creation.
 6. **Anonymous Visitor Radar Privacy**: `visitorSessions/{sessionId}` stores zero PII (only random `sessionId`, `governorateId`, `dayKey`, normalized `trafficSource`/`referrerHost`, boolean engagement flags, `lastAction`, `visitedAt`, `lastSeenAt`); `trafficSource`, `referrerHost`, and `visitedAt` are immutable after creation; reads (`get`, `list`) and `delete` are strictly restricted to `isSuperAdmin()`.
 7. **Anonymous Visitor Feedback Integrity**: `visitorFeedback/{feedbackId}` allows one-time anonymous `create` bound to `feedbackId == sessionId` with `rating` strictly `1..5` integer, optional `note` bounded to 400 chars, valid Syrian `governorateId`, and `createdAt == request.time`; all reads (`get`, `list`), `update`, and `delete` are strictly restricted to `isSuperAdmin()`.
+8. **Admin Identity Anti-Spoofing**: Non-admin users cannot set `senderRole: 'admin'` on `chatThreads/{threadId}/messages` or submit a forged `ownerEmail` differing from `request.auth.token.email` on `registrations`.
 
 ## 2. Dirty Dozen Attack Payloads (Must Return PERMISSION_DENIED)
 1. **Unverified Admin Email Spoof**: Token with `email: 'a.r.r.orroro@gmail.com'`, `email_verified: false` attempts to update `registrations/{id}` to `status: 'approved'`.
@@ -24,3 +25,4 @@
 12. **DataHub Hijack**: Non-admin attempts to overwrite `appSettings/dataHub` with malicious `tableauUrl`.
 13. **Visitor Radar Scraping & Injection**: Unauthenticated or non-admin user attempts `get`/`list`/`delete` on `visitorSessions`, writes an unknown `governorateId` or `trafficSource`, injects extra PII fields, or mutates `visitedAt`/`trafficSource`.
 14. **Feedback Abuse & Scraping**: Unauthenticated or non-admin user attempts `get`/`list` on `visitorFeedback`, submits `rating: 6` or `rating: 0`, overwrites an existing session's feedback (`update`), or injects shadow fields.
+15. **Admin Impersonation in Chat & Registrations**: Non-admin user attempts to create a chat message with `senderRole: 'admin'` or a registration with `ownerEmail: 'a.r.r.orroro@gmail.com'`.

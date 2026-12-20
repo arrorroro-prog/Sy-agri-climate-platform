@@ -160,7 +160,7 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
   }, [selectedGov.nameEn, summaryRefreshTrigger]);
 
   const handleSaveForecastToSupabase = async () => {
-    if (forecast.length === 0) return;
+    if (userRole !== 'admin' || forecast.length === 0) return;
     setSavingSupabase(true);
     setSupabaseFeedback(null);
     const issuedAt = new Date().toISOString().slice(0, 10);

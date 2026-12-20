@@ -11,7 +11,7 @@ export type MainTabId =
 export type CropType = 'citrus' | 'olives' | 'wheat' | 'cotton' | 'vegetables';
 export type SeasonType = 'spring' | 'summer' | 'autumn' | 'winter' | 'all';
 export type IrrigationSystem = 'drip' | 'sprinkler' | 'surface' | 'solar_pump' | 'advisory';
-export type EntityType = 'farmer' | 'pharmacy';
+export type EntityType = 'farmer' | 'engineer' | 'pharmacy';
 export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
 
 export interface LocalConsultationRequest {

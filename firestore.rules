@@ -57,7 +57,7 @@ service cloud.firestore {
         ])
         && isValidId(data.ownerUid)
         && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
-        && data.entityType in ['farmer', 'pharmacy']
+        && data.entityType in ['farmer', 'engineer', 'pharmacy']
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
         && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
@@ -86,7 +86,7 @@ service cloud.firestore {
         ])
         && isValidId(data.registrationId)
         && isValidId(data.ownerUid)
-        && data.entityType in ['farmer', 'pharmacy']
+        && data.entityType in ['farmer', 'engineer', 'pharmacy']
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
         && data.localityAddress is string && data.localityAddress.size() >= 2 && data.localityAddress.size() <= 200
@@ -105,7 +105,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && data.keys().hasOnly(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && isValidId(data.uid)
-        && data.role in ['farmer', 'pharmacy']
+        && data.role in ['farmer', 'engineer', 'pharmacy']
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
         && data.grantedAt is timestamp;
@@ -306,7 +306,11 @@ service cloud.firestore {
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isSuperAdmin() || incoming().status == 'pending');
+        && (isSuperAdmin() || incoming().status == 'pending')
+        && (
+          isSuperAdmin() ||
+          (request.auth.token.email != null && incoming().ownerEmail.lower() == request.auth.token.email.lower())
+        );
 
       allow update: if isVerified()
         && isValidId(regId)
@@ -491,6 +495,7 @@ service cloud.firestore {
           && isValidChatMessage(incoming())
           && incoming().senderUid == request.auth.uid
           && incoming().createdAt == request.time
+          && (incoming().senderRole != 'admin' || isSuperAdmin())
           && exists(/databases/$(database)/documents/chatThreads/$(threadId))
           && (
             isSuperAdmin() ||

@@ -130,7 +130,9 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
 
   const govEngineers = mapMarkers.filter(
-    (m) => m.entityType === 'pharmacy' && m.governorateId === govId
+    (m) =>
+      (m.entityType === 'pharmacy' || m.entityType === 'engineer') &&
+      m.governorateId === govId
   );
 
   const handleStartGuidedConversation = async (e: React.FormEvent) => {

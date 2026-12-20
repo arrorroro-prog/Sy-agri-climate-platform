@@ -78,7 +78,7 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
   summaryRefreshTrigger = 0,
   onSupabaseSynced,
   embedded = false,
-  isAdmin = true,
+  isAdmin = false,
 }) => {
   const isAr = lang === 'ar';
   const [activeEmbed, setActiveEmbed] = useState<
@@ -240,7 +240,7 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
   }, [summaryRefreshTrigger]);
 
   const handleSaveToSupabase = async () => {
-    if (archiveDays.length === 0) return;
+    if (!isAdmin || archiveDays.length === 0) return;
     setSavingSupabase(true);
     setSupabaseFeedback(null);
     const issuedAt = new Date().toISOString().slice(0, 10);
@@ -289,6 +289,7 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
   };
 
   const handleSyncDecemberBaseline = async () => {
+    if (!isAdmin) return;
     const years = [2021, 2022, 2023, 2024, 2025];
     const targetGov = selectedArchiveGov;
     setSyncingDecBaseline(true);

@@ -89,6 +89,7 @@ import { SeasonalYieldCard } from './components/SeasonalYieldCard';
 import { SolarCompassCard } from './components/SolarCompassCard';
 import { ShareLinksBundle, ShareSummaryBar } from './components/ShareSummaryBar';
 import { FarmerFeedbackCard } from './components/FarmerFeedbackCard';
+import { MandatoryRegistrationModal } from './components/MandatoryRegistrationModal';
 
 const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   isPublic: true,
@@ -165,6 +166,8 @@ function MainPlatform() {
 
   // User-scoped collections
   const [myRegistrations, setMyRegistrations] = useState<RegistrationRecord[]>([]);
+  const [myRegsLoadedUid, setMyRegsLoadedUid] = useState<string | null>(null);
+  const [awaitingPostSubmitAck, setAwaitingPostSubmitAck] = useState(false);
   const [approvedRole, setApprovedRole] = useState<ApprovedRoleRecord | null>(null);
   const [chatThreads, setChatThreads] = useState<ChatThreadRecord[]>([]);
 
@@ -270,13 +273,49 @@ function MainPlatform() {
   const pendingRoleTargetRef = useRef<PlatformRole | null>(null);
   const [roleNotice, setRoleNotice] = useState<string>('');
 
+  const hasApprovedEngineerOrPharmacy =
+    approvedRole?.role === 'engineer' || approvedRole?.role === 'pharmacy';
+
   const activeRole: PlatformRole = useMemo(() => {
     if (!user) return 'farmer';
     if (requestedRole === 'admin' && isSuperAdmin) return 'admin';
-    if (requestedRole === 'farmer') return 'farmer';
     if (isSuperAdmin && requestedRole === 'admin') return 'admin';
+    if (requestedRole === 'farmer') return 'farmer';
+    if (
+      !isSuperAdmin &&
+      !hasApprovedEngineerOrPharmacy &&
+      myRegistrations.some((r) => r.entityType === 'farmer') &&
+      !myRegistrations.some(
+        (r) => r.entityType === 'engineer' || r.entityType === 'pharmacy'
+      )
+    ) {
+      return 'farmer';
+    }
     return 'engineer';
-  }, [user, requestedRole, isSuperAdmin]);
+  }, [user, requestedRole, isSuperAdmin, hasApprovedEngineerOrPharmacy, myRegistrations]);
+
+  // Firestore network readiness state
+  const [firestoreOnline, setFirestoreOnline] = useState<boolean | null>(null);
+
+  const checkingMyRegistration =
+    authReady && Boolean(user) && !isSuperAdmin && firestoreOnline === true && myRegsLoadedUid !== user?.uid;
+
+  const requiresMandatoryRegistration =
+    authReady &&
+    Boolean(user) &&
+    !isSuperAdmin &&
+    (firestoreOnline !== true ||
+      myRegsLoadedUid !== user?.uid ||
+      myRegistrations.length === 0 ||
+      awaitingPostSubmitAck);
+
+  const hasPendingRegistration =
+    Boolean(user) &&
+    !isSuperAdmin &&
+    myRegsLoadedUid === user?.uid &&
+    myRegistrations.length > 0 &&
+    !approvedRole &&
+    myRegistrations.every((r) => r.status === 'pending');
 
   const [unlockedFarmProfile, setUnlockedFarmProfile] = useState<UnlockedFarmProfile | null>(
     () => {
@@ -326,6 +365,8 @@ function MainPlatform() {
 
       if (!currentUser) {
         setRequestedRole('farmer');
+        setMyRegsLoadedUid(null);
+        setAwaitingPostSubmitAck(false);
         pendingRoleTargetRef.current = null;
         return;
       }
@@ -370,9 +411,6 @@ function MainPlatform() {
       cancelled = true;
     };
   }, [selectedGov]);
-
-  // Firestore network readiness state
-  const [firestoreOnline, setFirestoreOnline] = useState<boolean | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -505,14 +543,16 @@ function MainPlatform() {
   useEffect(() => {
     if (!authReady || !user?.uid || firestoreOnline !== true) {
       setMyRegistrations([]);
+      setMyRegsLoadedUid(null);
       setApprovedRole(null);
       setChatThreads([]);
       return;
     }
 
+    const activeUid = user.uid;
     const myRegQuery = query(
       collection(db, 'registrations'),
-      where('ownerUid', '==', user.uid),
+      where('ownerUid', '==', activeUid),
       limit(20)
     );
     const unsubMyReg = onSnapshot(
@@ -524,8 +564,12 @@ function MainPlatform() {
             ...(d.data() as Omit<RegistrationRecord, 'id'>),
           }))
         );
+        setMyRegsLoadedUid(activeUid);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'registrations')
+      (err) => {
+        setMyRegsLoadedUid(activeUid);
+        handleFirestoreError(err, OperationType.LIST, 'registrations');
+      }
     );
 
     const unsubRole = onSnapshot(
@@ -991,6 +1035,10 @@ function MainPlatform() {
   };
 
   const navigateToTab = (tab: MainTabId, sectionId?: string) => {
+    if (requiresMandatoryRegistration) {
+      setActiveMainTab('overview');
+      return;
+    }
     setActiveMainTab(tab);
     if (sectionId) {
       window.setTimeout(() => {
@@ -1043,6 +1091,9 @@ function MainPlatform() {
     setRoleNotice('');
     pendingRoleTargetRef.current = null;
     setRequestedRole('farmer');
+    setAwaitingPostSubmitAck(false);
+    setMyRegsLoadedUid(null);
+    setChatOpen(false);
     await logoutUser();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1147,21 +1198,29 @@ function MainPlatform() {
       },
       {
         id: 'data_admin',
-        labelAr: 'البيانات والإدارة',
-        labelEn: 'Data & Admin',
+        labelAr: activeRole === 'admin' && isSuperAdmin ? 'البيانات والإدارة' : 'البيانات والاستشارات',
+        labelEn: activeRole === 'admin' && isSuperAdmin ? 'Data & Admin' : 'Data & Requests',
         icon: <Database className="w-4 h-4 shrink-0" />,
       },
     ];
     return activeRole === 'farmer'
       ? allTabs.filter((tab) => tab.id !== 'data_admin')
       : allTabs;
-  }, [activeRole]);
+  }, [activeRole, isSuperAdmin]);
 
   useEffect(() => {
     if (activeRole === 'farmer' && activeMainTab === 'data_admin') {
       setActiveMainTab('overview');
     }
-  }, [activeRole, activeMainTab]);
+    if (requiresMandatoryRegistration) {
+      if (activeMainTab !== 'overview') {
+        setActiveMainTab('overview');
+      }
+      if (chatOpen) {
+        setChatOpen(false);
+      }
+    }
+  }, [activeRole, activeMainTab, requiresMandatoryRegistration, chatOpen]);
 
   const climateViewScope: 'overview' | 'climate' | 'none' =
     activeMainTab === 'overview'
@@ -1172,6 +1231,12 @@ function MainPlatform() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#052E1C]">
+      <div
+        className={`flex flex-col flex-1 ${
+          requiresMandatoryRegistration ? 'pointer-events-none select-none' : ''
+        }`}
+        aria-hidden={requiresMandatoryRegistration ? true : undefined}
+      >
       <TopHeader
         lang={lang}
         onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
@@ -1204,8 +1269,19 @@ function MainPlatform() {
       />
 
       <main className="flex-1 bg-gradient-to-b from-[#F3EFE6]/45 to-[#FBF9F5]">
+        {hasPendingRegistration && !requiresMandatoryRegistration && (
+          <div className="bg-amber-50 border-b border-amber-200">
+            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-amber-900">
+              <span>
+                {lang === 'ar'
+                  ? 'طلب تسجيلك تم استلامه وهو قيد المراجعة من المشرفة العليا.'
+                  : 'Your registration request has been received and is currently under review by the admin.'}
+              </span>
+            </div>
+          </div>
+        )}
         {/* Role Context Strip (Engineer / Super Admin) */}
-        {activeRole === 'engineer' && user && (
+        {activeRole === 'engineer' && user && !requiresMandatoryRegistration && (
           <div className="bg-white border-b border-[#052E1C]/10">
             <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
@@ -1443,20 +1519,20 @@ function MainPlatform() {
                 onRiskMetricsChange={setRiskMetrics}
                 onOpenAdvisorySection={() =>
                   navigateToTab(
-                    activeRole === 'admin' ? 'data_admin' : 'market',
-                    activeRole === 'admin' ? 'super-admin-section' : 'ecosystem-section'
+                    activeRole === 'admin' && isSuperAdmin ? 'data_admin' : 'market',
+                    activeRole === 'admin' && isSuperAdmin ? 'super-admin-section' : 'ecosystem-section'
                   )
                 }
                 onOpenFarmerPortal={() =>
                   navigateToTab(
-                    activeRole === 'admin' ? 'data_admin' : 'market',
-                    activeRole === 'admin' ? 'super-admin-section' : 'ecosystem-section'
+                    activeRole === 'admin' && isSuperAdmin ? 'data_admin' : 'market',
+                    activeRole === 'admin' && isSuperAdmin ? 'super-admin-section' : 'ecosystem-section'
                   )
                 }
                 onRequestEngineerConsult={() =>
                   openGuidedChat(
-                    activeRole === 'admin' ? 'support' : 'agronomy',
-                    activeRole === 'admin'
+                    activeRole === 'admin' && isSuperAdmin ? 'support' : 'agronomy',
+                    activeRole === 'admin' && isSuperAdmin
                       ? lang === 'ar'
                         ? 'مراجعة الإدارة'
                         : 'Admin Review'
@@ -1774,7 +1850,13 @@ function MainPlatform() {
                   onClick={() => navigateToTab('data_admin', 'datahub-section')}
                   className="hover:text-[#052E1C] cursor-pointer"
                 >
-                  {lang === 'ar' ? 'البيانات والإدارة' : 'Data & Admin'}
+                  {lang === 'ar'
+                    ? activeRole === 'admin' && isSuperAdmin
+                      ? 'البيانات والإدارة'
+                      : 'البيانات والاستشارات'
+                    : activeRole === 'admin' && isSuperAdmin
+                      ? 'Data & Admin'
+                      : 'Data & Requests'}
                 </button>
               )}
             </div>
@@ -1826,26 +1908,53 @@ function MainPlatform() {
           </button>
         </div>
       )}
+      </div>
 
-      <GuidedChatDrawer
-        lang={lang}
-        isOpen={chatOpen}
-        onClose={() => {
-          setChatOpen(false);
-          setChatInitialThreadId(null);
-        }}
-        user={user}
-        isSuperAdmin={isSuperAdmin}
-        onRequireSignIn={handleSignIn}
-        prefillTopic={chatPrefillTopic}
-        prefillSubject={chatPrefillSubject}
-        prefillTargetUid={chatPrefillTargetUid}
-        selectedGovId={selectedGovId}
-        threads={chatThreads}
-        mapMarkers={mapMarkers}
-        initialThreadId={chatInitialThreadId}
-        onSubmitLocalConsultation={handleSubmitLocalConsultation}
-      />
+      {!requiresMandatoryRegistration && (
+        <GuidedChatDrawer
+          lang={lang}
+          isOpen={chatOpen}
+          onClose={() => {
+            setChatOpen(false);
+            setChatInitialThreadId(null);
+          }}
+          user={user}
+          isSuperAdmin={isSuperAdmin}
+          onRequireSignIn={handleSignIn}
+          prefillTopic={chatPrefillTopic}
+          prefillSubject={chatPrefillSubject}
+          prefillTargetUid={chatPrefillTargetUid}
+          selectedGovId={selectedGovId}
+          threads={chatThreads}
+          mapMarkers={mapMarkers}
+          initialThreadId={chatInitialThreadId}
+          onSubmitLocalConsultation={handleSubmitLocalConsultation}
+        />
+      )}
+
+      {requiresMandatoryRegistration && user && (
+        <MandatoryRegistrationModal
+          lang={lang}
+          user={user}
+          defaultGovernorateId={selectedGovId}
+          firestoreOnline={firestoreOnline}
+          checkingExisting={checkingMyRegistration}
+          onRetryConnection={() => {
+            void retryFirestoreConnection().then((ok) => setFirestoreOnline(ok));
+          }}
+          onSignOut={() => void handleSignOutToFarmer()}
+          onContinue={() => setAwaitingPostSubmitAck(false)}
+          onSubmitted={(payload) => {
+            setAwaitingPostSubmitAck(true);
+            setSelectedGovId(payload.governorateId);
+            recordVisitorAction('registration');
+            if (payload.entityType === 'farmer' && payload.unlockedFarmerProfile) {
+              setUnlockedFarmProfile(payload.unlockedFarmerProfile);
+              setRequestedRole('farmer');
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

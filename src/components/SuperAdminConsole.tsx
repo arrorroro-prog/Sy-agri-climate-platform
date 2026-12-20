@@ -1322,9 +1322,13 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                             ? isAr
                               ? 'صيدلية زراعية'
                               : 'Pharmacy'
-                            : isAr
-                              ? 'مزارع'
-                              : 'Farmer'}
+                            : reg.entityType === 'engineer'
+                              ? isAr
+                                ? 'مهندس زراعي'
+                                : 'Agri Engineer'
+                              : isAr
+                                ? 'مزارع'
+                                : 'Farmer'}
                         </td>
                         <td className="py-3 px-3">
                           {isAr ? g.nameAr : g.nameEn} · {reg.localityAddress}

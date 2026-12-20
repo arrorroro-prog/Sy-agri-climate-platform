@@ -1138,9 +1138,13 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                             ? isAr
                               ? 'صيدلية زراعية معتمدة'
                               : 'Approved Agri Pharmacy'
-                            : isAr
-                              ? 'مزارع معتمد'
-                              : 'Approved Farmer'}
+                            : selectedMarker.entityType === 'engineer'
+                              ? isAr
+                                ? 'مهندس زراعي معتمد'
+                                : 'Approved Agri Engineer'
+                              : isAr
+                                ? 'مزارع معتمد'
+                                : 'Approved Farmer'}
                         </span>
                         <span className="font-mono-tabular text-[#052E1C]/60">
                           {selectedMarker.lat.toFixed(3)}, {selectedMarker.lng.toFixed(3)}
@@ -1206,9 +1210,13 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                                   ? isAr
                                     ? 'صيدلية'
                                     : 'Pharmacy'
-                                  : isAr
-                                    ? 'مزرعة'
-                                    : 'Farm'}
+                                  : m.entityType === 'engineer'
+                                    ? isAr
+                                      ? 'مهندس'
+                                      : 'Engineer'
+                                    : isAr
+                                      ? 'مزرعة'
+                                      : 'Farm'}
                               </span>
                             </div>
                             <div className="mt-1 flex items-center gap-1.5 text-xs text-[#052E1C]/70">
