@@ -192,6 +192,39 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMarketOrder(data) {
+      return data.keys().hasAll([
+          'listingId', 'sellerName', 'sellerPhone', 'crop', 'governorateId',
+          'regionName', 'buyerName', 'buyerPhone', 'quantityValue', 'quantityUnit',
+          'quantityKg', 'unitPriceSypKg', 'estimatedTotalSyp', 'notes', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'listingId', 'sellerName', 'sellerPhone', 'crop', 'governorateId',
+          'regionName', 'buyerName', 'buyerPhone', 'quantityValue', 'quantityUnit',
+          'quantityKg', 'unitPriceSypKg', 'estimatedTotalSyp', 'notes', 'status', 'createdAt'
+        ])
+        && data.listingId is string && data.listingId.size() >= 1 && data.listingId.size() <= 128
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 120
+        && data.sellerPhone is string && data.sellerPhone.size() <= 32
+        && data.crop is string && data.crop.size() >= 1 && data.crop.size() <= 80
+        && data.governorateId is string
+        && data.governorateId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && data.regionName is string && data.regionName.size() <= 80
+        && data.buyerName is string && data.buyerName.size() >= 2 && data.buyerName.size() <= 120
+        && data.buyerPhone is string && data.buyerPhone.size() <= 32
+        && (data.quantityValue is int || data.quantityValue is float) && data.quantityValue > 0 && data.quantityValue <= 1000000
+        && data.quantityUnit in ['kg', 'ton']
+        && (data.quantityKg is int || data.quantityKg is float) && data.quantityKg > 0 && data.quantityKg <= 100000000
+        && (data.unitPriceSypKg is int || data.unitPriceSypKg is float) && data.unitPriceSypKg >= 0 && data.unitPriceSypKg <= 100000000
+        && (data.estimatedTotalSyp is int || data.estimatedTotalSyp is float) && data.estimatedTotalSyp >= 0 && data.estimatedTotalSyp <= 100000000000
+        && data.notes is string && data.notes.size() <= 300
+        && data.status in ['new', 'contacted', 'completed']
+        && data.createdAt is timestamp;
+    }
+
     function isValidChatThread(data) {
       return data.keys().hasAll([
           'creatorUid', 'targetOwnerUid', 'visitorName', 'visitorPhone',
@@ -765,6 +798,23 @@ service cloud.firestore {
         && isValidId(priceId)
         && isValidReferencePrice(incoming())
         && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 15. Crop Exchange Quantity Reservation Notifications (Public create; Super Admin read/manage only — PII protected)
+    match /marketOrders/{orderId} {
+      allow get, list: if isSuperAdmin();
+
+      allow create: if isValidId(orderId)
+        && isValidMarketOrder(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(orderId)
+        && isValidMarketOrder(incoming())
+        && incoming().createdAt == existing().createdAt;
 
       allow delete: if isSuperAdmin();
     }

@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   MapPin,
   MessageCircle,
+  Package,
   Scale,
   Sprout,
   Star,
@@ -16,7 +17,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { Language, MarketListingRecord, ReferencePriceRecord } from '../types';
+import {
+  Language,
+  MarketListingRecord,
+  MarketOrderRecord,
+  MarketOrderStatus,
+  ReferencePriceRecord,
+} from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import {
   EXCHANGE_CROPS,
@@ -32,6 +39,7 @@ interface AdminMarketTabProps {
   lang: Language;
   marketListings: MarketListingRecord[];
   referencePrices: ReferencePriceRecord[];
+  marketOrders?: MarketOrderRecord[];
   marketPricesCsvUrl?: string;
   onSaveMarketPricesCsvUrl?: (url: string) => Promise<void>;
   onStatusMessage: (msg: string) => void;
@@ -49,11 +57,71 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   lang,
   marketListings,
   referencePrices,
+  marketOrders = [],
   marketPricesCsvUrl = '',
   onSaveMarketPricesCsvUrl,
   onStatusMessage,
 }) => {
   const isAr = lang === 'ar';
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+
+  const sortedOrders = useMemo(() => {
+    const toMs = (val: unknown): number => {
+      if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+        return (val as { toMillis: () => number }).toMillis();
+      }
+      return 0;
+    };
+    return [...marketOrders].sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+  }, [marketOrders]);
+
+  const newOrdersCount = useMemo(
+    () => marketOrders.filter((o) => o.status === 'new').length,
+    [marketOrders]
+  );
+
+  const totalEstimatedDealsSyp = useMemo(
+    () => marketOrders.reduce((sum, o) => sum + (Number(o.estimatedTotalSyp) || 0), 0),
+    [marketOrders]
+  );
+
+  const handleUpdateOrderStatus = async (order: MarketOrderRecord, nextStatus: MarketOrderStatus) => {
+    setBusyOrderId(order.id);
+    try {
+      await updateDoc(doc(db, 'marketOrders', order.id), {
+        status: nextStatus,
+      });
+      const label =
+        nextStatus === 'new'
+          ? isAr ? 'جديد' : 'New'
+          : nextStatus === 'contacted'
+            ? isAr ? 'تم التواصل' : 'Contacted'
+            : isAr ? 'مكتمل' : 'Completed';
+      onStatusMessage(
+        isAr
+          ? `تم تحديث حالة حجز "${order.buyerName}" إلى: ${label}.`
+          : `Updated order from "${order.buyerName}" to ${label}.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `marketOrders/${order.id}`);
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleDeleteOrder = async (order: MarketOrderRecord) => {
+    setBusyOrderId(order.id);
+    try {
+      await deleteDoc(doc(db, 'marketOrders', order.id));
+      onStatusMessage(
+        isAr ? `تم حذف سجل حجز "${order.buyerName}".` : `Deleted order from "${order.buyerName}".`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `marketOrders/${order.id}`);
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
   const [csvUrlDraft, setCsvUrlDraft] = useState(marketPricesCsvUrl);
   const [savingCsvUrl, setSavingCsvUrl] = useState(false);
   const [csvUrlError, setCsvUrlError] = useState('');
@@ -255,6 +323,182 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Live Quantity Reservation Notifications (Deal Flow Proof) */}
+      <div className="bg-amber-500/10 border border-amber-400/35 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-extrabold text-white flex items-center gap-2">
+              <Package className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>
+                {isAr
+                  ? 'إشعارات حجوزات الكميات والصفقات'
+                  : 'Quantity Reservation Notifications & Deals'}
+              </span>
+              {newOrdersCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-400 text-[#052E1C] text-[11px] font-extrabold font-mono-tabular">
+                  {isAr ? `${newOrdersCount} جديد` : `${newOrdersCount} new`}
+                </span>
+              )}
+            </h3>
+            <p className="text-xs text-white/70 mt-0.5">
+              {isAr
+                ? 'سجل فوري محمي للمشرفة العليا يوثّق طلبات الحجز المرسلة عبر زر «احجز كمية 📦» لإثبات حركة الصفقات على المنصة.'
+                : 'Super Admin-only ledger tracking quantity reservations sent through the exchange.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs font-mono-tabular font-bold">
+            <span className="text-white/85">
+              {isAr ? `${sortedOrders.length} طلب حجز` : `${sortedOrders.length} orders`}
+            </span>
+            {totalEstimatedDealsSyp > 0 && (
+              <span className="text-amber-200">
+                {isAr
+                  ? `قيمة تقديرية: ${formatSypPrice(totalEstimatedDealsSyp, true)}`
+                  : `Est. Volume: ${formatSypPrice(totalEstimatedDealsSyp, false)}`}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {sortedOrders.length === 0 ? (
+          <div className="p-6 text-center rounded-xl bg-white/5 border border-white/10 text-xs text-white/65">
+            {isAr
+              ? 'لا توجد طلبات حجز كميات مسجلة بعد. ستظهر هنا فوراً عند تأكيد أي مشترٍ لحجز كمية.'
+              : 'No quantity reservations recorded yet.'}
+          </div>
+        ) : (
+          <div className="space-y-2.5 max-h-[380px] overflow-y-auto pe-1">
+            {sortedOrders.map((order) => {
+              const cropMeta = getExchangeCropMeta(order.crop);
+              const gov = getGovernorateById(order.governorateId);
+              const qtyText =
+                order.quantityUnit === 'ton'
+                  ? `${order.quantityValue} ${isAr ? 'طن' : 'T'}`
+                  : `${order.quantityValue.toLocaleString('en-US')} ${isAr ? 'كغ' : 'kg'}`;
+              const isBusyOrder = busyOrderId === order.id;
+              const sellerWa = order.sellerPhone
+                ? buildWhatsAppUrl(
+                    order.sellerPhone,
+                    `مرحباً ${order.sellerName}، متابعة من إدارة المنصة بخصوص طلب الحجز من المشتري ${order.buyerName} (${qtyText} ${cropMeta.ar}).`
+                  )
+                : null;
+              const buyerWa = order.buyerPhone
+                ? buildWhatsAppUrl(
+                    order.buyerPhone,
+                    `مرحباً ${order.buyerName}، متابعة من إدارة المنصة بخصوص حجزكم (${qtyText} ${cropMeta.ar}) من ${order.sellerName}.`
+                  )
+                : null;
+
+              return (
+                <div
+                  key={order.id}
+                  className={`p-3.5 rounded-xl border flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+                    order.status === 'new'
+                      ? 'bg-amber-400/15 border-amber-300/50'
+                      : 'bg-white/5 border-white/12'
+                  }`}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-extrabold text-white text-sm">
+                        {order.buyerName}
+                      </span>
+                      <span className="text-white/60">←</span>
+                      <span className="font-bold text-emerald-200">{order.sellerName}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          order.status === 'new'
+                            ? 'bg-amber-400 text-[#052E1C]'
+                            : order.status === 'contacted'
+                              ? 'bg-sky-500/25 text-sky-200 border border-sky-400/35'
+                              : 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/35'
+                        }`}
+                      >
+                        {order.status === 'new'
+                          ? isAr ? 'جديد' : 'New'
+                          : order.status === 'contacted'
+                            ? isAr ? 'تم التواصل' : 'Contacted'
+                            : isAr ? 'مكتمل' : 'Completed'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/80">
+                      <span className="font-bold text-amber-200">
+                        {isAr ? cropMeta.ar : cropMeta.en} ({qtyText})
+                      </span>
+                      <span className="font-mono-tabular font-bold text-emerald-300">
+                        {order.estimatedTotalSyp > 0
+                          ? formatSypPrice(order.estimatedTotalSyp, isAr)
+                          : isAr ? 'حسب الاتفاق' : 'Negotiable'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-white/65">
+                        <MapPin className="w-3 h-3" />
+                        {isAr ? gov.nameAr : gov.nameEn}
+                        {order.regionName ? ` — ${order.regionName}` : ''}
+                      </span>
+                    </div>
+
+                    {(order.buyerPhone || order.notes) && (
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-white/65">
+                        {order.buyerPhone && <span dir="ltr" className="font-mono-tabular">{order.buyerPhone}</span>}
+                        {order.notes && <span>{order.notes}</span>}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {buyerWa && (
+                      <a
+                        href={buyerWa}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1"
+                      >
+                        <MessageCircle className="w-3 h-3" />
+                        <span>{isAr ? 'مشتري' : 'Buyer'}</span>
+                      </a>
+                    )}
+                    {sellerWa && (
+                      <a
+                        href={sellerWa}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                      >
+                        <MessageCircle className="w-3 h-3" />
+                        <span>{isAr ? 'مزارع' : 'Seller'}</span>
+                      </a>
+                    )}
+                    <select
+                      disabled={isBusyOrder}
+                      value={order.status}
+                      onChange={(e) =>
+                        void handleUpdateOrderStatus(order, e.target.value as MarketOrderStatus)
+                      }
+                      aria-label={isAr ? 'تحديث حالة الطلب' : 'Order status'}
+                      className="h-7 px-2 rounded-lg bg-[#042316] border border-white/20 text-[11px] font-bold text-white cursor-pointer"
+                    >
+                      <option value="new">{isAr ? 'جديد' : 'New'}</option>
+                      <option value="contacted">{isAr ? 'تم التواصل' : 'Contacted'}</option>
+                      <option value="completed">{isAr ? 'مكتمل' : 'Completed'}</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={isBusyOrder}
+                      onClick={() => void handleDeleteOrder(order)}
+                      className="p-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-200 cursor-pointer disabled:opacity-60"
+                      aria-label={isAr ? 'حذف الحجز' : 'Delete order'}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Google Sheets CSV Auto-Sync Settings Card */}
       {onSaveMarketPricesCsvUrl && (
         <div className="bg-emerald-500/10 border border-emerald-400/35 rounded-2xl p-5 space-y-3.5">

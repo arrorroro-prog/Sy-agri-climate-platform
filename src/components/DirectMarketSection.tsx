@@ -13,6 +13,7 @@ import {
   MapPin,
   MessageCircle,
   MessageSquare,
+  Package,
   PackageCheck,
   Plus,
   RefreshCw,
@@ -44,6 +45,7 @@ import {
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl, compressMarketImage } from '../utils/imageCompress';
 import { useArabicTts } from '../utils/arabicTts';
+import { ReserveQuantityModal } from './ReserveQuantityModal';
 import {
   SheetMarketPriceRow,
   cropsRoughlyMatch,
@@ -109,6 +111,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const [cropFilter, setCropFilter] = useState<string>('all');
   const [sheetCropFilter, setSheetCropFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
+  const [reserveTarget, setReserveTarget] = useState<MarketListingRecord | null>(null);
 
   // Live Google Sheets CSV sync state
   const normalizedCsvUrl = useMemo(
@@ -885,6 +888,16 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                 </button>
               );
             })()}
+            {!isDemand && (
+              <button
+                type="button"
+                onClick={() => setReserveTarget(item)}
+                className="w-full px-3.5 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
+              >
+                <Package className="w-4 h-4 shrink-0" />
+                <span>{isAr ? 'احجز كمية 📦' : 'Reserve Quantity 📦'}</span>
+              </button>
+            )}
             <div className="flex flex-col sm:flex-row gap-2">
               {waUrl ? (
                 <a
@@ -2076,6 +2089,15 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           </div>
         )}
       </div>
+
+      {reserveTarget && (
+        <ReserveQuantityModal
+          lang={lang}
+          listing={reserveTarget}
+          defaultBuyerName={approvedRole?.displayName || user?.displayName || ''}
+          onClose={() => setReserveTarget(null)}
+        />
+      )}
     </section>
   );
 };

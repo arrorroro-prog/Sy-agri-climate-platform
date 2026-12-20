@@ -48,6 +48,7 @@ import {
   FinancialRecord,
   Language,
   MarketListingRecord,
+  MarketOrderRecord,
   ReferencePriceRecord,
   RegistrationRecord,
   UserProfileRecord,
@@ -79,6 +80,7 @@ interface SuperAdminConsoleProps {
   onRefreshUsers?: () => void;
   marketListings: MarketListingRecord[];
   referencePrices?: ReferencePriceRecord[];
+  marketOrders?: MarketOrderRecord[];
   chatThreads: ChatThreadRecord[];
   dataHubConfig: DataHubConfigRecord;
   visitorSessions?: VisitorSessionRecord[];
@@ -136,6 +138,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   onRefreshUsers,
   marketListings,
   referencePrices = [],
+  marketOrders = [],
   chatThreads,
   dataHubConfig,
   visitorSessions = [],
@@ -922,11 +925,16 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             <button
               type="button"
               onClick={() => setTab('market')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 ${
                 tab === 'market' ? 'gloss-emerald text-white' : 'text-white/75'
               }`}
             >
-              {isAr ? 'إدارة البورصة والأسعار' : 'Exchange & Prices'}
+              <span>{isAr ? 'إدارة البورصة والأسعار' : 'Exchange & Prices'}</span>
+              {marketOrders.filter((o) => o.status === 'new').length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-[#052E1C] text-[10px] font-extrabold font-mono-tabular">
+                  {marketOrders.filter((o) => o.status === 'new').length}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -1676,6 +1684,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             lang={lang}
             marketListings={marketListings}
             referencePrices={referencePrices}
+            marketOrders={marketOrders}
             marketPricesCsvUrl={marketPricesCsvUrl}
             onSaveMarketPricesCsvUrl={handleSaveMarketPricesCsvUrl}
             onStatusMessage={(msg) => setStatusMsg(msg)}

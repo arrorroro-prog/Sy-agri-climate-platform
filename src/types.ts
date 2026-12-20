@@ -183,6 +183,28 @@ export interface ReferencePriceRecord {
   updatedAt?: unknown;
 }
 
+export type MarketOrderStatus = 'new' | 'contacted' | 'completed';
+
+export interface MarketOrderRecord {
+  id: string;
+  listingId: string;
+  sellerName: string;
+  sellerPhone: string;
+  crop: string;
+  governorateId: string;
+  regionName: string;
+  buyerName: string;
+  buyerPhone: string;
+  quantityValue: number;
+  quantityUnit: 'kg' | 'ton';
+  quantityKg: number;
+  unitPriceSypKg: number;
+  estimatedTotalSyp: number;
+  notes: string;
+  status: MarketOrderStatus;
+  createdAt?: unknown;
+}
+
 export interface ChatThreadRecord {
   id: string;
   creatorUid: string;

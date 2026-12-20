@@ -36,6 +36,7 @@ import {
   MainTabId,
   MapMarkerRecord,
   MarketListingRecord,
+  MarketOrderRecord,
   NotificationRecord,
   PlatformRole,
   ReferencePriceRecord,
@@ -193,6 +194,7 @@ function MainPlatform() {
   // Super Admin collections (strictly populated ONLY when isSuperAdmin is true)
   const [allRegistrations, setAllRegistrations] = useState<RegistrationRecord[]>([]);
   const [allMarketListings, setAllMarketListings] = useState<MarketListingRecord[]>([]);
+  const [marketOrders, setMarketOrders] = useState<MarketOrderRecord[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<UserProfileRecord[]>([]);
   const [financialRecords, setFinancialRecords] = useState<FinancialRecord[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
@@ -933,6 +935,7 @@ function MainPlatform() {
     if (!authReady || !isSuperAdmin || firestoreOnline !== true) {
       setAllRegistrations([]);
       setAllMarketListings([]);
+      setMarketOrders([]);
       setRegisteredUsers([]);
       setFinancialRecords([]);
       setVisitorSessions([]);
@@ -1049,6 +1052,19 @@ function MainPlatform() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'financialRecords(admin)')
     );
 
+    const unsubMarketOrders = onSnapshot(
+      query(collection(db, 'marketOrders'), limit(200)),
+      (snap) => {
+        setMarketOrders(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<MarketOrderRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'marketOrders(admin)')
+    );
+
     return () => {
       unsubAllReg();
       unsubAllMarket();
@@ -1056,6 +1072,7 @@ function MainPlatform() {
       unsubFeedback();
       unsubUsers();
       unsubFinance();
+      unsubMarketOrders();
     };
   }, [authReady, isSuperAdmin, firestoreOnline]);
 
@@ -2064,6 +2081,7 @@ function MainPlatform() {
                       onRefreshUsers={() => void handleRefreshRegisteredUsers()}
                       marketListings={allMarketListings}
                       referencePrices={referencePrices}
+                      marketOrders={marketOrders}
                       chatThreads={chatThreads}
                       dataHubConfig={dataHubConfig}
                       visitorSessions={visitorSessions}

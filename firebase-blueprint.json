@@ -189,6 +189,47 @@
       },
       "required": ["governorateId", "crop", "officialPriceSypKg", "updatedAt"]
     },
+    "MarketOrder": {
+      "title": "MarketOrder",
+      "description": "Buyer quantity reservation request logged for Super Admin deal-flow monitoring (PII restricted to Super Admin read/update/delete).",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sellerPhone": { "type": "string", "maxLength": 32 },
+        "crop": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "governorateId": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "regionName": { "type": "string", "maxLength": 80 },
+        "buyerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "buyerPhone": { "type": "string", "maxLength": 32 },
+        "quantityValue": { "type": "number", "minimum": 0.1, "maximum": 1000000 },
+        "quantityUnit": { "type": "string", "enum": ["kg", "ton"] },
+        "quantityKg": { "type": "number", "minimum": 0.1, "maximum": 100000000 },
+        "unitPriceSypKg": { "type": "number", "minimum": 0, "maximum": 100000000 },
+        "estimatedTotalSyp": { "type": "number", "minimum": 0, "maximum": 100000000000 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["new", "contacted", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "listingId",
+        "sellerName",
+        "sellerPhone",
+        "crop",
+        "governorateId",
+        "regionName",
+        "buyerName",
+        "buyerPhone",
+        "quantityValue",
+        "quantityUnit",
+        "quantityKg",
+        "unitPriceSypKg",
+        "estimatedTotalSyp",
+        "notes",
+        "status",
+        "createdAt"
+      ]
+    },
     "ChatThread": {
       "title": "ChatThread",
       "description": "Guided internal chat thread requiring visitor name and phone number before messaging.",
@@ -501,6 +542,10 @@
     "/referencePrices/{priceId}": {
       "schema": { "$ref": "#/entities/ReferencePrice" },
       "description": "Public official benchmark crop prices per governorate (Super Admin write only)."
+    },
+    "/marketOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/MarketOrder" },
+      "description": "Quantity reservation notifications submitted by buyers (public create; Super Admin read/manage only)."
     }
   }
 }
