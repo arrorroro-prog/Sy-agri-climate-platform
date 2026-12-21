@@ -18,6 +18,7 @@ import {
   Sunrise,
   Sunset,
   Handshake,
+  ChevronDown,
 } from 'lucide-react';
 import { GovernorateInfo, Language, MainTabId, NotificationRecord, PlatformRole } from '../types';
 import { getGovernorateById } from '../data/syriaData';
@@ -148,6 +149,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onOpenPackages,
 }) => {
   const [notifOpen, setNotifOpen] = useState(false);
+  const [staffMenuOpen, setStaffMenuOpen] = useState(false);
   const [now, setNow] = useState<Date>(() => new Date());
   const [clockSoundEnabled, setClockSoundEnabled] = useState(false); // Muted by default
   const [hourlyChimeOnly, setHourlyChimeOnly] = useState(false);
@@ -578,7 +580,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </button>
           )}
 
-          {/* Auth / Logout CTA */}
+          {/* Auth / Two-Tier Staff Login Dropdown */}
           {user ? (
             <button
               type="button"
@@ -589,14 +591,78 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="h-10 px-3.5 sm:px-4 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 hover:opacity-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span>{isAr ? 'دخول المهندس / الإدارة' : 'Engineer / Admin Sign In'}</span>
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setStaffMenuOpen((prev) => !prev)}
+                aria-expanded={staffMenuOpen}
+                className="h-10 px-3.5 sm:px-4 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 hover:opacity-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>{isAr ? 'دخول المهندس / الإدارة' : 'Staff / Admin Sign In'}</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-85" />
+              </button>
+
+              {staffMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setStaffMenuOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="absolute end-0 mt-2 w-72 bg-white border border-[#052E1C]/15 rounded-xl shadow-xl overflow-hidden z-50">
+                    <div className="px-4 py-2.5 bg-[#052E1C] text-white text-xs font-bold">
+                      {isAr ? 'اختر مستوى الدخول لفريق العمل' : 'Select Staff Access Level'}
+                    </div>
+                    <div className="p-2 space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStaffMenuOpen(false);
+                          onSwitchRole('admin');
+                        }}
+                        className="w-full text-start p-3 rounded-lg hover:bg-emerald-50 border border-transparent hover:border-emerald-200 transition-colors cursor-pointer flex items-start gap-2.5"
+                      >
+                        <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="text-xs font-extrabold text-[#052E1C]">
+                            {isAr ? 'حساب الإدارة العليا (Super Admin)' : 'Super Admin Account'}
+                          </div>
+                          <div className="text-[11px] text-[#052E1C]/65 mt-0.5">
+                            {isAr
+                              ? 'التوثيق، تحديد العمولات، الاعتماد النهائي، والمالية'
+                              : 'Verification, commissions, final approvals & finance'}
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStaffMenuOpen(false);
+                          onSwitchRole('data_entry');
+                        }}
+                        className="w-full text-start p-3 rounded-lg hover:bg-[#FBF9F5] border border-transparent hover:border-[#052E1C]/15 transition-colors cursor-pointer flex items-start gap-2.5"
+                      >
+                        <UserCheck className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="text-xs font-extrabold text-[#052E1C]">
+                            {isAr
+                              ? 'حساب موظف إدخال البيانات (Data Entry)'
+                              : 'Data Entry Staff Account'}
+                          </div>
+                          <div className="text-[11px] text-[#052E1C]/65 mt-0.5">
+                            {isAr
+                              ? 'إدخال بيانات الشركاء فقط (المرحلة 1: تسجيل)'
+                              : 'Partner data entry only (Stage 1: Registration)'}
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
           )}
 
         </div>
@@ -634,6 +700,19 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               >
                 <Sprout className="w-3.5 h-3.5" />
                 <span>{isAr ? 'مزارع (farmer)' : 'Farmer (farmer)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSwitchRole('data_entry')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  activeRole === 'data_entry'
+                    ? 'bg-sky-700 text-white shadow-sm'
+                    : 'bg-[#FBF9F5] border border-[#052E1C]/15 text-[#052E1C]/80 hover:border-sky-600'
+                }`}
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>{isAr ? 'إدخال بيانات (data_entry)' : 'Data Entry'}</span>
               </button>
 
               <button

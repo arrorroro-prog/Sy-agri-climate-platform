@@ -8,6 +8,7 @@ import {
   getDocs,
   limit,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -37,11 +38,14 @@ import {
   Star,
   Sun,
   Trash2,
+  UserCheck,
+  UserMinus,
   Users,
   X,
   XCircle,
 } from 'lucide-react';
 import {
+  ApprovedRoleRecord,
   ChatThreadRecord,
   DailyClimatePoint,
   DataHubConfigRecord,
@@ -50,6 +54,9 @@ import {
   Language,
   MarketListingRecord,
   MarketOrderRecord,
+  PartnerCommissionRecord,
+  PartnerJoinRequestRecord,
+  PartnerJoinRequestStatus,
   ReferencePriceRecord,
   RegistrationRecord,
   UserProfileRecord,
@@ -81,6 +88,9 @@ interface SuperAdminConsoleProps {
   registrations: RegistrationRecord[];
   registeredUsers?: UserProfileRecord[];
   financialRecords?: FinancialRecord[];
+  partnerCommissions?: PartnerCommissionRecord[];
+  partnerJoinRequests?: PartnerJoinRequestRecord[];
+  allApprovedRoles?: ApprovedRoleRecord[];
   elsoLeads?: ElsoLeadRecord[];
   usersLoading?: boolean;
   onRefreshUsers?: () => void;
@@ -140,6 +150,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   registrations,
   registeredUsers = [],
   financialRecords = [],
+  partnerCommissions = [],
+  partnerJoinRequests = [],
+  allApprovedRoles = [],
   elsoLeads = [],
   usersLoading = false,
   onRefreshUsers,
@@ -157,9 +170,21 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 }) => {
   const isAr = lang === 'ar';
   const [tab, setTab] = useState<
-    'registrations' | 'users' | 'elso' | 'finance' | 'market' | 'alerts' | 'datahub' | 'chats'
+    | 'registrations'
+    | 'join_requests'
+    | 'users'
+    | 'elso'
+    | 'finance'
+    | 'market'
+    | 'alerts'
+    | 'datahub'
+    | 'chats'
   >('registrations');
   const [statusMsg, setStatusMsg] = useState('');
+  const [commissionDrafts, setCommissionDrafts] = useState<Record<string, string>>({});
+  const [verifyingRegId, setVerifyingRegId] = useState<string | null>(null);
+  const [approvingRegId, setApprovingRegId] = useState<string | null>(null);
+  const [staffUpdatingUid, setStaffUpdatingUid] = useState<string | null>(null);
   const [radarAlertActive, setRadarAlertActive] = useState(false);
   const [confirmResetVisits, setConfirmResetVisits] = useState(false);
   const [resettingVisits, setResettingVisits] = useState(false);
@@ -705,87 +730,208 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     document.body.removeChild(link);
   };
 
-  const handleApproveRegistration = async (reg: RegistrationRecord) => {
-    const batch = writeBatch(db);
-    const regRef = doc(db, 'registrations', reg.id);
-    const markerRef = doc(db, 'mapMarkers', reg.id);
-    const roleRef = doc(db, 'approvedRoles', reg.ownerUid);
-    const notifRef = doc(collection(db, 'notifications'));
+  const commissionByRegId = useMemo(() => {
+    const map = new Map<string, PartnerCommissionRecord>();
+    for (const c of partnerCommissions) {
+      map.set(c.registrationId || c.id, c);
+    }
+    return map;
+  }, [partnerCommissions]);
 
-    batch.update(regRef, {
-      status: 'approved',
-      updatedAt: serverTimestamp(),
-    });
+  const approvedRoleByUid = useMemo(() => {
+    const map = new Map<string, ApprovedRoleRecord>();
+    for (const r of allApprovedRoles) {
+      map.set(r.uid, r);
+    }
+    return map;
+  }, [allApprovedRoles]);
 
-    batch.set(markerRef, {
-      registrationId: reg.id,
-      ownerUid: reg.ownerUid,
-      entityType: reg.entityType,
-      displayName: sanitizeText(reg.fullName, 120),
-      governorateId: reg.governorateId,
-      localityAddress: sanitizeText(reg.localityAddress, 200),
-      crop: sanitizeText(reg.cropOrSpecialty, 80),
-      season: reg.season,
-      irrigationSystem: reg.irrigationSystem,
-      areaDunams: reg.areaDunams,
-      lat: reg.lat,
-      lng: reg.lng,
-      isActive: true,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    batch.set(roleRef, {
-      uid: reg.ownerUid,
-      role: reg.entityType,
-      displayName: sanitizeText(reg.fullName, 120),
-      governorateId: reg.governorateId,
-      grantedAt: serverTimestamp(),
-    });
-
-    if (reg.entityType === 'solar_provider') {
-      const solarRef = doc(db, 'solarProviders', reg.id);
-      batch.set(solarRef, {
-        registrationId: reg.id,
-        ownerUid: reg.ownerUid,
-        displayName: sanitizeText(reg.fullName, 120),
-        governorateId: reg.governorateId,
-        localityAddress: sanitizeText(reg.localityAddress, 200),
-        specialty: sanitizeText(
-          reg.cropOrSpecialty && reg.cropOrSpecialty.length >= 2
-            ? reg.cropOrSpecialty
-            : 'تنفيذ منظومات طاقة شمسية زراعية',
-          80
-        ),
-        phone: sanitizeText(reg.phone, 32),
-        isActive: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+  const handleVerifyRegistration = async (reg: RegistrationRecord) => {
+    const rawDraft = commissionDrafts[reg.id] ?? String(commissionByRegId.get(reg.id)?.commissionPct ?? '');
+    const parsedPct = Number(rawDraft);
+    if (rawDraft.trim() === '' || !Number.isFinite(parsedPct) || parsedPct < 0 || parsedPct > 100) {
+      setStatusMsg(
+        isAr
+          ? 'يرجى إدخال نسبة العمولة المتفق عليها (من 0 إلى 100%) قبل التوثيق.'
+          : 'Please enter an agreed commission rate (0–100%) before verifying.'
+      );
+      return;
     }
 
-    const gov = getGovernorateById(reg.governorateId);
-    batch.set(notifRef, {
-      recipientUid: reg.ownerUid,
-      isBroadcast: true,
-      severity: 'success',
-      governorateId: reg.governorateId,
-      titleAr: `اعتماد موقع جديد في ${gov.nameAr}`,
-      titleEn: `New Approved Pin in ${gov.nameEn}`,
-      bodyAr: `تم اعتماد ${reg.fullName} (${reg.localityAddress}) وإضافته تلقائياً على خريطة سوريا.`,
-      bodyEn: `${reg.fullName} (${reg.localityAddress}) has been approved and added to the Syria map.`,
-      createdAt: serverTimestamp(),
-    });
-
+    setVerifyingRegId(reg.id);
     try {
+      const commRef = doc(db, 'partnerCommissions', reg.id);
+      const regRef = doc(db, 'registrations', reg.id);
+      const batch = writeBatch(db);
+      batch.set(commRef, {
+        registrationId: reg.id,
+        partnerCode: sanitizeText(reg.partnerCode || '', 32),
+        commissionPct: Number(parsedPct.toFixed(2)),
+        notes: sanitizeText(commissionByRegId.get(reg.id)?.notes || '', 300),
+        updatedAt: serverTimestamp(),
+      });
+      if (reg.status !== 'approved') {
+        batch.update(regRef, {
+          status: 'verified',
+          verifiedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.update(regRef, {
+          updatedAt: serverTimestamp(),
+        });
+      }
       await batch.commit();
       setStatusMsg(
         isAr
-          ? `تم اعتماد ${reg.fullName} وإظهار موقعه على الخريطة فوراً.`
-          : `Approved ${reg.fullName} and published marker to the Syria map.`
+          ? `تم توثيق ملف ${reg.fullName} وحفظ نسبة العمولة السرية (${parsedPct.toFixed(2)}%) للإدارة العليا فقط.`
+          : `Verified ${reg.fullName} and stored confidential commission (${parsedPct.toFixed(2)}%).`
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, 'registrations/mapMarkers/approvedRoles');
+      handleFirestoreError(error, OperationType.WRITE, 'registrations/partnerCommissions');
+    } finally {
+      setVerifyingRegId(null);
+    }
+  };
+
+  const handleApproveRegistration = async (reg: RegistrationRecord) => {
+    setApprovingRegId(reg.id);
+    const regRef = doc(db, 'registrations', reg.id);
+    const markerRef = doc(db, 'mapMarkers', reg.id);
+    const counterRef = doc(db, 'counters', 'partnerCodeSeq');
+    const commRef = doc(db, 'partnerCommissions', reg.id);
+    const roleRef = doc(db, 'approvedRoles', reg.ownerUid);
+    const notifRef = doc(collection(db, 'notifications'));
+    const existingRole = approvedRoleByUid.get(reg.ownerUid);
+    const isStaffEnteredSelf =
+      (Boolean(reg.enteredByUid) && reg.enteredByUid === reg.ownerUid) ||
+      existingRole?.role === 'data_entry';
+
+    try {
+      const issuedCode = await runTransaction(db, async (tx) => {
+        const counterSnap = await tx.get(counterRef);
+        const commSnap = await tx.get(commRef);
+
+        let partnerCode = reg.partnerCode || '';
+        if (!partnerCode) {
+          const nextSeq = counterSnap.exists()
+            ? Number((counterSnap.data() as { seq?: number }).seq || 0) + 1
+            : 1;
+          tx.set(counterRef, { seq: nextSeq });
+          partnerCode = `ELSO-${String(nextSeq).padStart(3, '0')}`;
+        }
+
+        tx.update(regRef, {
+          status: 'approved',
+          partnerCode,
+          approvedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        const draftStr = commissionDrafts[reg.id];
+        const parsedDraft = draftStr !== undefined && draftStr.trim() !== '' ? Number(draftStr) : null;
+        if (commSnap.exists()) {
+          const prev = commSnap.data() as Omit<PartnerCommissionRecord, 'id'>;
+          tx.set(commRef, {
+            registrationId: reg.id,
+            partnerCode,
+            commissionPct:
+              parsedDraft !== null && Number.isFinite(parsedDraft) && parsedDraft >= 0 && parsedDraft <= 100
+                ? Number(parsedDraft.toFixed(2))
+                : prev.commissionPct,
+            notes: sanitizeText(prev.notes || '', 300),
+            updatedAt: serverTimestamp(),
+          });
+        } else if (
+          parsedDraft !== null &&
+          Number.isFinite(parsedDraft) &&
+          parsedDraft >= 0 &&
+          parsedDraft <= 100
+        ) {
+          tx.set(commRef, {
+            registrationId: reg.id,
+            partnerCode,
+            commissionPct: Number(parsedDraft.toFixed(2)),
+            notes: '',
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        tx.set(markerRef, {
+          registrationId: reg.id,
+          ownerUid: reg.ownerUid,
+          entityType: reg.entityType,
+          displayName: sanitizeText(reg.fullName, 120),
+          governorateId: reg.governorateId,
+          localityAddress: sanitizeText(reg.localityAddress, 200),
+          crop: sanitizeText(reg.cropOrSpecialty, 80),
+          season: reg.season,
+          irrigationSystem: reg.irrigationSystem,
+          areaDunams: reg.areaDunams,
+          lat: reg.lat,
+          lng: reg.lng,
+          isActive: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        // CRITICAL: Never overwrite a data_entry staff member's RBAC role when approving a partner they entered!
+        if (!isStaffEnteredSelf) {
+          tx.set(roleRef, {
+            uid: reg.ownerUid,
+            role: reg.entityType,
+            displayName: sanitizeText(reg.fullName, 120),
+            governorateId: reg.governorateId,
+            grantedAt: serverTimestamp(),
+          });
+        }
+
+        if (reg.entityType === 'solar_provider') {
+          const solarRef = doc(db, 'solarProviders', reg.id);
+          tx.set(solarRef, {
+            registrationId: reg.id,
+            ownerUid: reg.ownerUid,
+            displayName: sanitizeText(reg.fullName, 120),
+            governorateId: reg.governorateId,
+            localityAddress: sanitizeText(reg.localityAddress, 200),
+            specialty: sanitizeText(
+              reg.cropOrSpecialty && reg.cropOrSpecialty.length >= 2
+                ? reg.cropOrSpecialty
+                : 'تنفيذ منظومات طاقة شمسية زراعية',
+              80
+            ),
+            phone: sanitizeText(reg.phone, 32),
+            isActive: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const gov = getGovernorateById(reg.governorateId);
+        tx.set(notifRef, {
+          recipientUid: reg.ownerUid,
+          isBroadcast: true,
+          severity: 'success',
+          governorateId: reg.governorateId,
+          titleAr: `اعتماد شريك جديد (${partnerCode}) في ${gov.nameAr}`,
+          titleEn: `New Approved Partner (${partnerCode}) in ${gov.nameEn}`,
+          bodyAr: `تم اعتماد ${reg.fullName} (${reg.localityAddress}) برمز ${partnerCode} ونشره على المنصة.`,
+          bodyEn: `${reg.fullName} (${reg.localityAddress}) approved with code ${partnerCode} and published.`,
+          createdAt: serverTimestamp(),
+        });
+
+        return partnerCode;
+      });
+
+      setStatusMsg(
+        isAr
+          ? `تم الاعتماد النهائي لـ ${reg.fullName} وإصدار رمز الشريك الرسمي ${issuedCode} ونشره على المنصة.`
+          : `Final approval complete for ${reg.fullName} — issued partner code ${issuedCode}.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'registrations/counters/mapMarkers');
+    } finally {
+      setApprovingRegId(null);
     }
   };
 
@@ -800,6 +946,69 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       setStatusMsg(isAr ? `تم رفض طلب ${reg.fullName}.` : `Rejected ${reg.fullName}.`);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `registrations/${reg.id}`);
+    }
+  };
+
+  const handleUpdateJoinRequestStatus = async (
+    req: PartnerJoinRequestRecord,
+    nextStatus: PartnerJoinRequestStatus
+  ) => {
+    try {
+      await updateDoc(doc(db, 'partnerJoinRequests', req.id), {
+        status: nextStatus,
+      });
+      setStatusMsg(
+        isAr
+          ? `تم تحديث حالة طلب الانضمام السريع لـ ${req.fullName}.`
+          : `Updated join request status for ${req.fullName}.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `partnerJoinRequests/${req.id}`);
+    }
+  };
+
+  const handleDeleteJoinRequest = async (req: PartnerJoinRequestRecord) => {
+    try {
+      await deleteDoc(doc(db, 'partnerJoinRequests', req.id));
+      setStatusMsg(
+        isAr ? `تم حذف طلب ${req.fullName}.` : `Deleted join request for ${req.fullName}.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `partnerJoinRequests/${req.id}`);
+    }
+  };
+
+  const handleToggleDataEntryRole = async (u: UserProfileRecord) => {
+    if (u.email.toLowerCase() === 'a.r.r.orroro@gmail.com') return;
+    const currentlyDataEntry = approvedRoleByUid.get(u.uid)?.role === 'data_entry';
+    setStaffUpdatingUid(u.uid);
+    try {
+      const roleRef = doc(db, 'approvedRoles', u.uid);
+      if (currentlyDataEntry) {
+        await deleteDoc(roleRef);
+        setStatusMsg(
+          isAr
+            ? `تم سحب صلاحية موظف إدخال البيانات من ${u.displayName || u.email}.`
+            : `Revoked Data Entry role from ${u.displayName || u.email}.`
+        );
+      } else {
+        await setDoc(roleRef, {
+          uid: u.uid,
+          role: 'data_entry',
+          displayName: sanitizeText(u.displayName || u.email, 120),
+          governorateId: 'damascus',
+          grantedAt: serverTimestamp(),
+        });
+        setStatusMsg(
+          isAr
+            ? `تم منح صلاحية موظف إدخال البيانات (Stage 1 فقط) لـ ${u.displayName || u.email}.`
+            : `Granted Data Entry staff role (Stage 1 only) to ${u.displayName || u.email}.`
+        );
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `approvedRoles/${u.uid}`);
+    } finally {
+      setStaffUpdatingUid(null);
     }
   };
 
@@ -928,7 +1137,11 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     }
   };
 
-  const pendingCount = registrations.filter((r) => r.status === 'pending').length;
+  const pendingCount = registrations.filter(
+    (r) => r.status === 'pending' || r.status === 'registered' || r.status === 'verified'
+  ).length;
+  const newJoinRequestsCount = partnerJoinRequests.filter((r) => r.status === 'new').length;
+  const dataEntryStaffCount = allApprovedRoles.filter((r) => r.role === 'data_entry').length;
 
   const registeredOwnerUids = useMemo(
     () => new Set(registrations.map((r) => r.ownerUid)),
@@ -1013,7 +1226,21 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                 tab === 'registrations' ? 'gloss-emerald text-white' : 'text-white/75'
               }`}
             >
-              {isAr ? `طلبات الاعتماد (${pendingCount})` : `Approvals (${pendingCount})`}
+              {isAr ? `الشركاء والتوثيق (${pendingCount})` : `Partners Pipeline (${pendingCount})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('join_requests')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 ${
+                tab === 'join_requests' ? 'gloss-emerald text-white' : 'text-white/75'
+              }`}
+            >
+              <span>{isAr ? 'طلبات الانضمام السريعة' : 'Quick-Join Leads'}</span>
+              {newJoinRequestsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-[#052E1C] text-[10px] font-extrabold font-mono-tabular">
+                  {newJoinRequestsCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -1023,8 +1250,8 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               }`}
             >
               {isAr
-                ? `المستخدمون المسجلون (${sortedRegisteredUsers.length})`
-                : `Registered Users (${sortedRegisteredUsers.length})`}
+                ? `المستخدمون والموظفون (${sortedRegisteredUsers.length})`
+                : `Users & Staff (${sortedRegisteredUsers.length})`}
             </button>
             <button
               type="button"
@@ -1600,90 +1827,192 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           </div>
         )}
 
-        {/* TAB: REGISTRATIONS APPROVAL */}
+        {/* TAB: 3-STAGE PARTNER APPROVAL PIPELINE (تسجيل -> توثيق -> اعتماد نهائي ELSO-XXX) */}
         {tab === 'registrations' && (
-          <div className="bg-white/5 border border-white/10 rounded-2xl p-5 overflow-x-auto">
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4 overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-white/80 pb-2 border-b border-white/10">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/35 text-amber-200 font-bold">
+                  {isAr ? '1. تسجيل (الموظف/الإدارة)' : '1. Registered'}
+                </span>
+                <span className="text-white/40">→</span>
+                <span className="px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/35 text-sky-200 font-bold">
+                  {isAr ? '2. توثيق + نسبة عمولة سرية %' : '2. Verified + Secret %'}
+                </span>
+                <span className="text-white/40">→</span>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 font-bold">
+                  {isAr ? '3. اعتماد نهائي + رمز ELSO-001' : '3. Approved + ELSO-001'}
+                </span>
+              </div>
+              <span className="text-[11px] text-amber-200/90 font-semibold">
+                {isAr
+                  ? 'نسب العمولة معزولة وسرية للإدارة العليا فقط ولا يراها موظف إدخال البيانات'
+                  : 'Commissions are isolated strictly for Super Admin'}
+              </span>
+            </div>
+
             {registrations.length === 0 ? (
               <p className="text-sm text-white/70">
                 {isAr ? 'لا توجد طلبات مسجلة حالياً.' : 'No registration applications yet.'}
               </p>
             ) : (
-              <table className="w-full text-start text-xs sm:text-sm border-collapse">
+              <table className="w-full text-start text-xs sm:text-sm border-collapse min-w-[920px]">
                 <thead>
                   <tr className="border-b border-white/15 text-emerald-200">
-                    <th className="py-2.5 px-3 text-start">{isAr ? 'الاسم' : 'Name'}</th>
-                    <th className="py-2.5 px-3 text-start">{isAr ? 'الدور' : 'Role'}</th>
-                    <th className="py-2.5 px-3 text-start">{isAr ? 'المحافظة والعنوان' : 'Location'}</th>
-                    <th className="py-2.5 px-3 text-start">{isAr ? 'الهاتف' : 'Phone'}</th>
-                    <th className="py-2.5 px-3 text-start">{isAr ? 'الحالة' : 'Status'}</th>
-                    <th className="py-2.5 px-3 text-end">{isAr ? 'إجراء' : 'Action'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'الشريك والرمز' : 'Partner & Code'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'الدور والمحافظة' : 'Role & Gov'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'المُدخل والتاريخ' : 'Entered By'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'المرحلة' : 'Stage'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'العمولة السرية %' : 'Secret Comm %'}</th>
+                    <th className="py-2.5 px-3 text-end">{isAr ? 'إجراءات الإدارة العليا' : 'Admin Actions'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/10">
                   {registrations.map((reg) => {
                     const g = getGovernorateById(reg.governorateId);
-                    return (
-                      <tr key={reg.id}>
-                        <td className="py-3 px-3 font-bold">
-                          <div>{reg.fullName}</div>
-                          <div className="text-[11px] text-white/60">{reg.cropOrSpecialty}</div>
-                        </td>
-                        <td className="py-3 px-3">
-                          {reg.entityType === 'pharmacy'
+                    const commRecord = commissionByRegId.get(reg.id);
+                    const commValue =
+                      commissionDrafts[reg.id] ??
+                      (commRecord ? String(commRecord.commissionPct) : '');
+                    const isVerifying = verifyingRegId === reg.id;
+                    const isApproving = approvingRegId === reg.id;
+                    const roleLabel =
+                      reg.entityType === 'pharmacy'
+                        ? isAr
+                          ? 'صيدلية زراعية'
+                          : 'Pharmacy'
+                        : reg.entityType === 'engineer'
+                          ? isAr
+                            ? 'مهندس زراعي'
+                            : 'Agri Engineer'
+                          : reg.entityType === 'merchant'
                             ? isAr
-                              ? 'صيدلية زراعية'
-                              : 'Pharmacy'
-                            : reg.entityType === 'engineer'
+                              ? 'تاجر'
+                              : 'Merchant'
+                            : reg.entityType === 'solar_provider'
                               ? isAr
-                                ? 'مهندس زراعي'
-                                : 'Agri Engineer'
-                              : reg.entityType === 'merchant'
+                                ? 'طاقة شمسية'
+                                : 'Solar Provider'
+                              : reg.entityType === 'farmland'
                                 ? isAr
-                                  ? 'تاجر زراعي / مشتري بالجملة'
-                                  : 'Wholesale Merchant'
-                                : reg.entityType === 'solar_provider'
-                                  ? isAr
-                                    ? 'شركة أو مهندس طاقة شمسية'
-                                    : 'Solar Energy Company or Engineer'
-                                  : reg.entityType === 'farmland'
-                                    ? isAr
-                                      ? 'أرض زراعية'
-                                      : 'Agricultural Land'
-                                    : isAr
-                                      ? 'مزارع'
-                                      : 'Farmer'}
+                                  ? 'أرض زراعية'
+                                  : 'Farmland'
+                                : isAr
+                                  ? 'مزارع'
+                                  : 'Farmer';
+
+                    return (
+                      <tr key={reg.id} className="align-top hover:bg-white/[0.03]">
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-white flex flex-wrap items-center gap-1.5">
+                            <span>{reg.fullName}</span>
+                            {reg.partnerCode && (
+                              <span
+                                dir="ltr"
+                                className="px-2 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-mono-tabular font-bold"
+                              >
+                                {reg.partnerCode}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-white/65 mt-0.5">
+                            {reg.cropOrSpecialty} · <span dir="ltr" className="font-mono-tabular">{reg.phone}</span>
+                          </div>
                         </td>
                         <td className="py-3 px-3">
-                          {isAr ? g.nameAr : g.nameEn} · {reg.localityAddress}
+                          <div className="font-semibold text-emerald-100">{roleLabel}</div>
+                          <div className="text-[11px] text-white/65 mt-0.5">
+                            {isAr ? g.nameAr : g.nameEn} · {reg.localityAddress}
+                          </div>
                         </td>
-                        <td className="py-3 px-3 font-mono-tabular">{reg.phone}</td>
-                        <td className="py-3 px-3 font-bold">
-                          {reg.status === 'approved'
-                            ? isAr
-                              ? 'معتمد'
-                              : 'Approved'
-                            : reg.status === 'rejected'
-                              ? isAr
-                                ? 'مرفوض'
-                                : 'Rejected'
-                              : isAr
-                                ? 'معلق'
-                                : 'Pending'}
+                        <td className="py-3 px-3 text-[11px] text-white/75">
+                          <div className="font-semibold text-white/90">
+                            {reg.enteredByName || reg.ownerEmail}
+                          </div>
+                          <div className="font-mono-tabular text-white/60 mt-0.5">
+                            {formatDamascusDateTime(reg.enteredAt || reg.createdAt, isAr)}
+                          </div>
                         </td>
-                        <td className="py-3 px-3 text-end">
-                          <div className="inline-flex items-center gap-2">
+                        <td className="py-3 px-3">
+                          {reg.status === 'approved' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold whitespace-nowrap">
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              {isAr ? '3. معتمد نهائياً' : '3. Approved'}
+                            </span>
+                          ) : reg.status === 'verified' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-bold whitespace-nowrap">
+                              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                              {isAr ? '2. موثّق' : '2. Verified'}
+                            </span>
+                          ) : reg.status === 'rejected' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-red-500/20 border border-red-400/40 text-red-200 text-[11px] font-bold whitespace-nowrap">
+                              <XCircle className="w-3.5 h-3.5 shrink-0" />
+                              {isAr ? 'مرفوض' : 'Rejected'}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-bold whitespace-nowrap">
+                              {isAr ? '1. مسجّل' : '1. Registered'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="0.5"
+                              dir="ltr"
+                              value={commValue}
+                              onChange={(e) =>
+                                setCommissionDrafts((prev) => ({
+                                  ...prev,
+                                  [reg.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="%"
+                              className="w-20 h-8 px-2 rounded-lg bg-[#042316] border border-amber-400/40 text-white text-xs font-mono-tabular focus:outline-none focus:border-amber-300"
+                            />
                             <button
                               type="button"
+                              disabled={isVerifying}
+                              onClick={() => void handleVerifyRegistration(reg)}
+                              className="h-8 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                            >
+                              {isVerifying ? '...' : isAr ? 'توثيق' : 'Verify'}
+                            </button>
+                          </div>
+                          {commRecord && (
+                            <div className="text-[10px] text-amber-200/90 mt-1 font-mono-tabular">
+                              {isAr ? `المحفوظة: ${commRecord.commissionPct}%` : `Saved: ${commRecord.commissionPct}%`}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-end">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isApproving}
                               onClick={() => void handleApproveRegistration(reg)}
-                              className="px-3 py-1.5 rounded-lg gloss-emerald text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              className="px-3 py-1.5 rounded-lg gloss-emerald disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>{isAr ? 'اعتماد' : 'Approve'}</span>
+                              <span>
+                                {isApproving
+                                  ? '...'
+                                  : reg.status === 'approved'
+                                    ? isAr
+                                      ? 'تحديث النشر'
+                                      : 'Republish'
+                                    : isAr
+                                      ? 'اعتماد نهائي'
+                                      : 'Final Approve'}
+                              </span>
                             </button>
                             <button
                               type="button"
                               onClick={() => void handleRejectRegistration(reg)}
-                              className="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              className="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <XCircle className="w-3.5 h-3.5" />
                               <span>{isAr ? 'رفض' : 'Reject'}</span>
@@ -1699,15 +2028,184 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           </div>
         )}
 
-        {/* TAB: REGISTERED GOOGLE USERS DIRECTORY */}
+        {/* TAB: PUBLIC QUICK-JOIN REQUESTS (انضم لشبكة شركاء ELSO المعتمدين) */}
+        {tab === 'join_requests' && (
+          <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4 overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+              <div>
+                <h3 className="text-base font-extrabold text-white">
+                  {isAr
+                    ? 'طلبات الانضمام السريعة من الزوار'
+                    : 'Public Quick-Join Partner Requests'}
+                </h3>
+                <p className="text-xs text-white/65 mt-0.5">
+                  {isAr
+                    ? 'طلبات تواصل مبسّطة أُرسلت من بطاقة «انضم لشبكة شركاء ELSO المعتمدين» للتواصل وإكمال التوثيق.'
+                    : 'Quick contact leads submitted via the public ELSO Partner Network card.'}
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-lg bg-amber-400/20 border border-amber-300/40 text-amber-200 text-xs font-bold font-mono-tabular">
+                {isAr
+                  ? `طلبات جديدة: ${newJoinRequestsCount} / الإجمالي: ${partnerJoinRequests.length}`
+                  : `New: ${newJoinRequestsCount} / Total: ${partnerJoinRequests.length}`}
+              </span>
+            </div>
+
+            {partnerJoinRequests.length === 0 ? (
+              <p className="text-sm text-white/70 py-4 text-center">
+                {isAr
+                  ? 'لا توجد طلبات انضمام سريعة واردة حتى الآن.'
+                  : 'No quick-join requests received yet.'}
+              </p>
+            ) : (
+              <table className="w-full text-start text-xs sm:text-sm border-collapse min-w-[720px]">
+                <thead>
+                  <tr className="border-b border-white/15 text-emerald-200">
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'الاسم' : 'Name'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'المحافظة' : 'Governorate'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'الدور المطلوب' : 'Requested Role'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'الهاتف / الواتساب' : 'Phone / WhatsApp'}</th>
+                    <th className="py-2.5 px-3 text-start">{isAr ? 'الحالة' : 'Status'}</th>
+                    <th className="py-2.5 px-3 text-end">{isAr ? 'إجراء' : 'Action'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {[...partnerJoinRequests]
+                    .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt))
+                    .map((req) => {
+                      const g = getGovernorateById(req.governorateId);
+                      const cleanWa = req.phone.replace(/[^\d]/g, '');
+                      const roleText =
+                        req.requestedRole === 'farmland'
+                          ? isAr
+                            ? 'أرض زراعية'
+                            : 'Farmland'
+                          : req.requestedRole === 'merchant'
+                            ? isAr
+                              ? 'تاجر'
+                              : 'Merchant'
+                            : req.requestedRole === 'pharmacy'
+                              ? isAr
+                                ? 'صيدلية / مهندس'
+                                : 'Pharmacy / Engineer'
+                              : req.requestedRole === 'solar_provider'
+                                ? isAr
+                                  ? 'طاقة شمسية'
+                                  : 'Solar Provider'
+                                : isAr
+                                  ? 'مزارع'
+                                  : 'Farmer';
+                      return (
+                        <tr key={req.id} className="hover:bg-white/[0.03]">
+                          <td className="py-3 px-3 font-bold text-white">
+                            <div>{req.fullName}</div>
+                            <div className="text-[10px] text-white/55 font-mono-tabular">
+                              {formatDamascusDateTime(req.createdAt, isAr)}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3">{isAr ? g.nameAr : g.nameEn}</td>
+                          <td className="py-3 px-3 font-semibold text-emerald-200">{roleText}</td>
+                          <td className="py-3 px-3 font-mono-tabular">
+                            <a
+                              href={`https://wa.me/${cleanWa}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              dir="ltr"
+                              className="text-emerald-300 hover:underline font-bold"
+                            >
+                              {req.phone}
+                            </a>
+                          </td>
+                          <td className="py-3 px-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                req.status === 'converted'
+                                  ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                                  : req.status === 'contacted'
+                                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                                    : 'bg-amber-500/20 text-amber-200 border border-amber-400/40'
+                              }`}
+                            >
+                              {req.status === 'converted'
+                                ? isAr
+                                  ? 'تم التحويل لشريك'
+                                  : 'Converted'
+                                : req.status === 'contacted'
+                                  ? isAr
+                                    ? 'تم التواصل'
+                                    : 'Contacted'
+                                  : isAr
+                                    ? 'جديد'
+                                    : 'New'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-end">
+                            <div className="inline-flex items-center gap-1.5">
+                              {req.status !== 'contacted' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleUpdateJoinRequestStatus(req, 'contacted')}
+                                  className="px-2.5 py-1 rounded-lg bg-sky-600/80 hover:bg-sky-600 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  {isAr ? 'تم التواصل' : 'Contacted'}
+                                </button>
+                              )}
+                              {req.status !== 'converted' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleUpdateJoinRequestStatus(req, 'converted')}
+                                  className="px-2.5 py-1 rounded-lg gloss-emerald text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  {isAr ? 'تم التسجيل' : 'Converted'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteJoinRequest(req)}
+                                aria-label={isAr ? 'حذف' : 'Delete'}
+                                className="p-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-200 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
+        {/* TAB: REGISTERED GOOGLE USERS DIRECTORY & DATA ENTRY STAFF RBAC */}
         {tab === 'users' && (
           <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4">
+            <div className="rounded-xl bg-sky-500/10 border border-sky-400/30 p-3.5 text-xs text-sky-100 leading-relaxed">
+              <div className="font-extrabold text-sky-200 mb-0.5 flex items-center gap-1.5">
+                <UserCheck className="w-4 h-4 shrink-0" />
+                <span>
+                  {isAr
+                    ? `إدارة موظفي إدخال البيانات (${dataEntryStaffCount} نشط)`
+                    : `Data Entry Staff Management (${dataEntryStaffCount} active)`}
+                </span>
+              </div>
+              {isAr
+                ? 'يمكنك منح أو سحب صلاحية موظف إدخال البيانات لأي حساب Google مسجّل بنقرة واحدة. يدخل الموظف عبر زر «دخول المهندس / الإدارة ← حساب موظف إدخال البيانات» ويصل فقط لنموذج التسجيل (المرحلة 1) دون رؤية المالية أو نسب العمولات أو أزرار الاعتماد النهائي.'
+                : 'Grant or revoke Data Entry staff access for any registered Google account. Staff only access Stage 1 registration and cannot view finance, commissions, or final approval controls.'}
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
                 <span className="px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-white">
                   {isAr
                     ? `الإجمالي: ${sortedRegisteredUsers.length}`
                     : `Total: ${sortedRegisteredUsers.length}`}
+                </span>
+                <span className="px-3 py-1.5 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-200">
+                  {isAr
+                    ? `موظفو إدخال بيانات: ${dataEntryStaffCount}`
+                    : `Data Entry Staff: ${dataEntryStaffCount}`}
                 </span>
                 <span className="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-200">
                   {isAr
@@ -1750,7 +2248,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               </p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-start text-xs sm:text-sm border-collapse">
+                <table className="w-full text-start text-xs sm:text-sm border-collapse min-w-[780px]">
                   <thead>
                     <tr className="border-b border-white/15 text-emerald-200">
                       <th className="py-2.5 px-3 text-start whitespace-nowrap">
@@ -1760,52 +2258,90 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                         {isAr ? 'الاسم' : 'Name'}
                       </th>
                       <th className="py-2.5 px-3 text-start whitespace-nowrap">
-                        {isAr ? 'تاريخ أول دخول' : 'First Login'}
-                      </th>
-                      <th className="py-2.5 px-3 text-start whitespace-nowrap">
                         {isAr ? 'آخر نشاط' : 'Last Activity'}
                       </th>
                       <th className="py-2.5 px-3 text-start whitespace-nowrap">
                         {isAr ? 'الحالة' : 'Status'}
                       </th>
+                      <th className="py-2.5 px-3 text-end whitespace-nowrap">
+                        {isAr ? 'صلاحية موظف إدخال بيانات' : 'Data Entry Access'}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/10">
-                    {sortedRegisteredUsers.map((u) => (
-                      <tr key={u.id} className="hover:bg-white/5 transition-colors">
-                        <td className="py-3 px-3 font-mono-tabular text-white/95 whitespace-nowrap">
-                          {u.email}
-                        </td>
-                        <td className="py-3 px-3 font-bold text-white whitespace-nowrap">
-                          {u.displayName}
-                        </td>
-                        <td className="py-3 px-3 font-mono-tabular text-xs text-white/75 whitespace-nowrap">
-                          {formatDamascusDateTime(u.createdAt, isAr)}
-                        </td>
-                        <td className="py-3 px-3 font-mono-tabular text-xs text-white/75 whitespace-nowrap">
-                          {formatDamascusDateTime(u.lastLoginAt, isAr)}
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          {u.completed ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold">
-                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                              <span>
-                                {isAr ? 'أكمل الاستمارة' : 'Registration Complete'}
+                    {sortedRegisteredUsers.map((u) => {
+                      const isAdminEmail = u.email.toLowerCase() === 'a.r.r.orroro@gmail.com';
+                      const isDataEntry = approvedRoleByUid.get(u.uid)?.role === 'data_entry';
+                      const isBusy = staffUpdatingUid === u.uid;
+                      return (
+                        <tr key={u.id} className="hover:bg-white/5 transition-colors">
+                          <td className="py-3 px-3 font-mono-tabular text-white/95 whitespace-nowrap">
+                            {u.email}
+                          </td>
+                          <td className="py-3 px-3 font-bold text-white whitespace-nowrap">
+                            {u.displayName}
+                          </td>
+                          <td className="py-3 px-3 font-mono-tabular text-xs text-white/75 whitespace-nowrap">
+                            {formatDamascusDateTime(u.lastLoginAt, isAr)}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            {isAdminEmail ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/25 border border-emerald-300/50 text-emerald-100 text-[11px] font-bold">
+                                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                                <span>{isAr ? 'إدارة عليا' : 'Super Admin'}</span>
                               </span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-bold">
-                              <Users className="w-3.5 h-3.5 shrink-0" />
-                              <span>
-                                {isAr
-                                  ? 'بانتظار إكمال الاستمارة'
-                                  : 'Awaiting Form Completion'}
+                            ) : isDataEntry ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/25 border border-sky-300/50 text-sky-100 text-[11px] font-bold">
+                                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                                <span>{isAr ? 'موظف إدخال بيانات' : 'Data Entry'}</span>
                               </span>
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                            ) : u.completed ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {isAr ? 'أكمل الاستمارة' : 'Registration Complete'}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-bold">
+                                <Users className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {isAr ? 'زائر مسجّل' : 'Registered User'}
+                                </span>
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-end whitespace-nowrap">
+                            {isAdminEmail ? (
+                              <span className="text-[11px] text-white/50">—</span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleToggleDataEntryRole(u)}
+                                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                                  isDataEntry
+                                    ? 'bg-red-500/20 hover:bg-red-500/35 text-red-200 border border-red-400/35'
+                                    : 'bg-sky-600/80 hover:bg-sky-600 text-white'
+                                }`}
+                              >
+                                {isDataEntry ? (
+                                  <>
+                                    <UserMinus className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{isAr ? 'سحب الصلاحية' : 'Revoke'}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{isAr ? 'تعيين كموظف إدخال' : 'Grant Data Entry'}</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

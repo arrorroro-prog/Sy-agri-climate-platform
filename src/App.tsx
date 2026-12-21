@@ -48,6 +48,8 @@ import {
   VisitorActionType,
   ElsoLeadRecord,
   FinancialRecord,
+  PartnerCommissionRecord,
+  PartnerJoinRequestRecord,
   VisitorFeedbackRecord,
   VisitorSessionRecord,
 } from './types';
@@ -207,6 +209,9 @@ function MainPlatform() {
   const [elsoLeads, setElsoLeads] = useState<ElsoLeadRecord[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<UserProfileRecord[]>([]);
   const [financialRecords, setFinancialRecords] = useState<FinancialRecord[]>([]);
+  const [partnerCommissions, setPartnerCommissions] = useState<PartnerCommissionRecord[]>([]);
+  const [partnerJoinRequests, setPartnerJoinRequests] = useState<PartnerJoinRequestRecord[]>([]);
+  const [allApprovedRoles, setAllApprovedRoles] = useState<ApprovedRoleRecord[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [visitorSessions, setVisitorSessions] = useState<VisitorSessionRecord[]>([]);
   const [visitorFeedback, setVisitorFeedback] = useState<VisitorFeedbackRecord[]>([]);
@@ -318,11 +323,15 @@ function MainPlatform() {
 
   const hasApprovedEngineerOrPharmacy =
     approvedRole?.role === 'engineer' || approvedRole?.role === 'pharmacy';
+  const isDataEntryRole = approvedRole?.role === 'data_entry';
 
   const activeRole: PlatformRole = useMemo(() => {
     if (!user) return 'farmer';
-    if (requestedRole === 'admin' && isSuperAdmin) return 'admin';
     if (isSuperAdmin && requestedRole === 'admin') return 'admin';
+    if (isSuperAdmin && requestedRole === 'data_entry') return 'data_entry';
+    if (isSuperAdmin && requestedRole === 'farmer') return 'farmer';
+    if (isSuperAdmin && requestedRole === 'engineer') return 'engineer';
+    if (isDataEntryRole) return 'data_entry';
     if (requestedRole === 'farmer') return 'farmer';
     if (
       !isSuperAdmin &&
@@ -335,7 +344,19 @@ function MainPlatform() {
       return 'farmer';
     }
     return 'engineer';
-  }, [user, requestedRole, isSuperAdmin, hasApprovedEngineerOrPharmacy, myRegistrations]);
+  }, [
+    user,
+    requestedRole,
+    isSuperAdmin,
+    isDataEntryRole,
+    hasApprovedEngineerOrPharmacy,
+    myRegistrations,
+  ]);
+
+  const canEnterDetailedRegistration =
+    activeRole === 'admin' && isSuperAdmin
+      ? true
+      : activeRole === 'data_entry' && (isSuperAdmin || isDataEntryRole);
 
   // Firestore network readiness state
   const [firestoreOnline, setFirestoreOnline] = useState<boolean | null>(null);
@@ -348,12 +369,19 @@ function MainPlatform() {
   }, [firestoreOnline]);
 
   const checkingMyRegistration =
-    authReady && Boolean(user) && !isSuperAdmin && firestoreOnline === true && myRegsLoadedUid !== user?.uid;
+    authReady &&
+    Boolean(user) &&
+    !isSuperAdmin &&
+    !isDataEntryRole &&
+    firestoreOnline === true &&
+    myRegsLoadedUid !== user?.uid;
 
   const requiresMandatoryRegistration =
     authReady &&
     Boolean(user) &&
     !isSuperAdmin &&
+    !isDataEntryRole &&
+    !hasApprovedEngineerOrPharmacy &&
     (firestoreOnline !== true ||
       myRegsLoadedUid !== user?.uid ||
       (myRegistrations.length === 0 && sessionSubmittedRegUid !== user?.uid) ||
@@ -431,18 +459,22 @@ function MainPlatform() {
           setRequestedRole('admin');
           setRoleNotice('');
         } else {
-          setRequestedRole('engineer');
+          setRequestedRole('farmer');
           setRoleNotice(
             langRef.current === 'ar'
-              ? 'بوابة الإدارة (admin) محصورة ببريد المشرفة المعتمد فقط. تم توجيهك لبوابة المهندس.'
-              : 'Admin portal is restricted strictly to the verified supervisor email. Routed to Engineer view.'
+              ? 'صلاحية الإدارة العليا (Super Admin) محصورة ببريد المشرفة المعتمد فقط.'
+              : 'Super Admin portal is restricted exclusively to the verified supervisor email.'
           );
         }
+      } else if (pending === 'data_entry') {
+        setRequestedRole('data_entry');
+        setActiveMainTab('market');
+        setRoleNotice('');
       } else if (pending === 'engineer') {
         setRequestedRole('engineer');
         setRoleNotice('');
       } else {
-        setRequestedRole(currentIsAdmin ? 'admin' : 'engineer');
+        setRequestedRole(currentIsAdmin ? 'admin' : 'farmer');
       }
     });
     return unsub;
@@ -999,6 +1031,9 @@ function MainPlatform() {
       setElsoLeads([]);
       setRegisteredUsers([]);
       setFinancialRecords([]);
+      setPartnerCommissions([]);
+      setPartnerJoinRequests([]);
+      setAllApprovedRoles([]);
       setVisitorSessions([]);
       setVisitorFeedback([]);
       setLastNewVisitorEvent(null);
@@ -1139,6 +1174,42 @@ function MainPlatform() {
       (err) => handleSnapshotError(err, OperationType.LIST, 'elsoLeads(admin)')
     );
 
+    const unsubCommissions = onSnapshot(
+      query(collection(db, 'partnerCommissions'), limit(200)),
+      (snap) => {
+        setPartnerCommissions(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<PartnerCommissionRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleSnapshotError(err, OperationType.LIST, 'partnerCommissions(admin)')
+    );
+
+    const unsubJoinRequests = onSnapshot(
+      query(collection(db, 'partnerJoinRequests'), limit(200)),
+      (snap) => {
+        setPartnerJoinRequests(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<PartnerJoinRequestRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleSnapshotError(err, OperationType.LIST, 'partnerJoinRequests(admin)')
+    );
+
+    const unsubApprovedRoles = onSnapshot(
+      query(collection(db, 'approvedRoles'), limit(200)),
+      (snap) => {
+        setAllApprovedRoles(
+          snap.docs.map((d) => d.data() as ApprovedRoleRecord)
+        );
+      },
+      (err) => handleSnapshotError(err, OperationType.LIST, 'approvedRoles(admin)')
+    );
+
     return () => {
       unsubAllReg();
       unsubAllMarket();
@@ -1148,6 +1219,9 @@ function MainPlatform() {
       unsubFinance();
       unsubMarketOrders();
       unsubElsoLeads();
+      unsubCommissions();
+      unsubJoinRequests();
+      unsubApprovedRoles();
     };
   }, [authReady, isSuperAdmin, firestoreOnline]);
 
@@ -1443,13 +1517,28 @@ function MainPlatform() {
     }
 
     if (targetRole === 'admin' && !isSuperAdmin) {
-      setRequestedRole('engineer');
+      setRequestedRole('farmer');
       setRoleNotice(
         lang === 'ar'
-          ? 'صلاحية الإدارة (admin) محصورة ببريد المشرفة المعتمد فقط. تبقى بوابة المهندس متاحة لك.'
-          : 'Admin view is restricted exclusively to the verified supervisor email. Engineer view remains active.'
+          ? 'صلاحية الإدارة العليا (Super Admin) محصورة ببريد المشرفة المعتمد فقط.'
+          : 'Super Admin access is restricted exclusively to the verified supervisor email.'
       );
       return;
+    }
+
+    if (targetRole === 'data_entry' && !isSuperAdmin && !isDataEntryRole) {
+      setRequestedRole('farmer');
+      setActiveMainTab('market');
+      setRoleNotice(
+        lang === 'ar'
+          ? 'هذا الحساب غير مضاف كموظف إدخال بيانات بعد. تواصل مع الإدارة العليا لتفعيل الصلاحية.'
+          : 'This account is not yet authorized as Data Entry staff. Please ask Super Admin to grant access.'
+      );
+      return;
+    }
+
+    if (targetRole === 'data_entry') {
+      setActiveMainTab('market');
     }
 
     setRequestedRole(targetRole);
@@ -1604,14 +1693,14 @@ function MainPlatform() {
         icon: <Database className="w-4 h-4 shrink-0" />,
       },
     ];
-    return activeRole === 'farmer'
+    return activeRole === 'farmer' || activeRole === 'data_entry'
       ? allTabs.filter((tab) => tab.id !== 'data_admin')
       : allTabs;
   }, [activeRole, isSuperAdmin]);
 
   useEffect(() => {
-    if (activeRole === 'farmer' && activeMainTab === 'data_admin') {
-      setActiveMainTab('overview');
+    if ((activeRole === 'farmer' || activeRole === 'data_entry') && activeMainTab === 'data_admin') {
+      setActiveMainTab(activeRole === 'data_entry' ? 'market' : 'overview');
     }
     if (requiresMandatoryRegistration) {
       if (activeMainTab !== 'overview') {
@@ -1715,7 +1804,39 @@ function MainPlatform() {
             </div>
           </div>
         )}
-        {/* Role Context Strip (Engineer / Super Admin) */}
+        {/* Role Context Strip (Data Entry / Engineer / Super Admin) */}
+        {activeRole === 'data_entry' && user && (
+          <div className="bg-sky-50 border-b border-sky-200">
+            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-sky-900">
+                <UserCheck className="w-4 h-4 shrink-0 text-sky-700" />
+                <span>
+                  {lang === 'ar'
+                    ? `وضع موظف إدخال البيانات (تسجيل فقط) — ${approvedRole?.displayName || user.displayName || user.email}`
+                    : `Data Entry Staff Mode (Stage 1 only) — ${approvedRole?.displayName || user.displayName || user.email}`}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigateToTab('market', 'ecosystem-section')}
+                  className="px-3 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold cursor-pointer"
+                >
+                  {lang === 'ar' ? 'فتح نموذج التسجيل' : 'Open Registration Form'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOutToFarmer()}
+                  className="px-3 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{lang === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {activeRole === 'engineer' && user && !requiresMandatoryRegistration && (
           <div className="bg-white border-b border-[#052E1C]/10">
             <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
@@ -2157,12 +2278,16 @@ function MainPlatform() {
                     }
                     onOpenElsoCalculator={handleOpenElsoFromRegistration}
                     embedded={true}
+                    canEnterDetailedRegistration={canEnterDetailedRegistration}
+                    isDataEntryStaff={activeRole === 'data_entry'}
+                    onStaffLoginAdmin={() => void handleSwitchRole('admin')}
+                    onStaffLoginDataEntry={() => void handleSwitchRole('data_entry')}
                   />
                 </div>
               )}
 
-              {/* TAB 6: DATA & ADMIN (البيانات والإدارة — Engineer & Super Admin only) */}
-              {activeMainTab === 'data_admin' && activeRole !== 'farmer' && (
+              {/* TAB 6: DATA & ADMIN (البيانات والإدارة — Engineer & Super Admin only; hidden from data_entry & public) */}
+              {activeMainTab === 'data_admin' && activeRole !== 'farmer' && activeRole !== 'data_entry' && (
                 <div className="space-y-5">
                   {activeRole === 'admin' && isSuperAdmin && (
                     <SuperAdminConsole
@@ -2170,6 +2295,9 @@ function MainPlatform() {
                       registrations={allRegistrations}
                       registeredUsers={registeredUsers}
                       financialRecords={financialRecords}
+                      partnerCommissions={partnerCommissions}
+                      partnerJoinRequests={partnerJoinRequests}
+                      allApprovedRoles={allApprovedRoles}
                       elsoLeads={elsoLeads}
                       usersLoading={usersLoading}
                       onRefreshUsers={() => void handleRefreshRegisteredUsers()}

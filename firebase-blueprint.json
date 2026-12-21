@@ -18,7 +18,13 @@
         "irrigationSystem": { "type": "string", "enum": ["drip", "sprinkler", "surface", "solar_pump", "advisory"] },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
-        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "status": { "type": "string", "enum": ["pending", "registered", "verified", "approved", "rejected"] },
+        "enteredByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "enteredByName": { "type": "string", "maxLength": 120 },
+        "enteredAt": { "type": "string", "format": "date-time" },
+        "partnerCode": { "type": "string", "maxLength": 32 },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "approvedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -86,7 +92,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "role": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider"] },
+        "role": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "data_entry"] },
         "displayName": { "type": "string", "maxLength": 120 },
         "governorateId": { "type": "string", "maxLength": 40 },
         "grantedAt": { "type": "string", "format": "date-time" }
@@ -649,6 +655,39 @@
     "/solarProviders/{providerId}": {
       "schema": { "$ref": "#/entities/SolarProvider" },
       "description": "Public directory of Super Admin approved solar energy companies and energy engineers with business contact buttons."
+    },
+    "/partnerCommissions/{regId}": {
+      "schema": {
+        "title": "PartnerCommission",
+        "description": "Confidential partner commission percentage strictly accessible only by Super Admin.",
+        "type": "object",
+        "properties": {
+          "registrationId": { "type": "string", "maxLength": 128 },
+          "partnerCode": { "type": "string", "maxLength": 32 },
+          "commissionPct": { "type": "number" },
+          "notes": { "type": "string", "maxLength": 300 },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["registrationId", "partnerCode", "commissionPct", "notes", "updatedAt"]
+      },
+      "description": "Super Admin only confidential partner commissions."
+    },
+    "/partnerJoinRequests/{reqId}": {
+      "schema": {
+        "title": "PartnerJoinRequest",
+        "description": "Lightweight public partner join request (public create; Super Admin read/manage only).",
+        "type": "object",
+        "properties": {
+          "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+          "governorateId": { "type": "string", "maxLength": 40 },
+          "requestedRole": { "type": "string", "enum": ["farmer", "farmland", "merchant", "pharmacy", "solar_provider"] },
+          "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
+          "status": { "type": "string", "enum": ["new", "contacted", "converted"] },
+          "createdAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["fullName", "governorateId", "requestedRole", "phone", "status", "createdAt"]
+      },
+      "description": "Public quick-join leads for ELSO partner network (Super Admin read/manage only)."
     }
   }
 }

@@ -43,6 +43,11 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/approvedRoles/$(uid)).data.role == 'merchant';
     }
 
+    function isDataEntry(uid) {
+      return exists(/databases/$(database)/documents/approvedRoles/$(uid))
+        && get(/databases/$(database)/documents/approvedRoles/$(uid)).data.role == 'data_entry';
+    }
+
     // --- Validation Blueprints ---
     function isValidRegistration(data) {
       return data.keys().hasAll([
@@ -53,7 +58,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerUid', 'ownerEmail', 'entityType', 'fullName', 'phone',
           'governorateId', 'localityAddress', 'cropOrSpecialty', 'season',
-          'areaDunams', 'irrigationSystem', 'lat', 'lng', 'status', 'createdAt', 'updatedAt'
+          'areaDunams', 'irrigationSystem', 'lat', 'lng', 'status',
+          'enteredByUid', 'enteredByName', 'enteredAt', 'partnerCode',
+          'verifiedAt', 'approvedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
         && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
@@ -68,7 +75,13 @@ service cloud.firestore {
         && data.irrigationSystem in ['drip', 'sprinkler', 'surface', 'solar_pump', 'advisory']
         && (data.lat is int || data.lat is float) && data.lat >= 32.0 && data.lat <= 37.6
         && (data.lng is int || data.lng is float) && data.lng >= 35.5 && data.lng <= 42.6
-        && data.status in ['pending', 'approved', 'rejected']
+        && data.status in ['pending', 'registered', 'verified', 'approved', 'rejected']
+        && (!('enteredByUid' in data) || isValidId(data.enteredByUid))
+        && (!('enteredByName' in data) || (data.enteredByName is string && data.enteredByName.size() >= 1 && data.enteredByName.size() <= 120))
+        && (!('enteredAt' in data) || data.enteredAt is timestamp)
+        && (!('partnerCode' in data) || (data.partnerCode is string && data.partnerCode.size() <= 32))
+        && (!('verifiedAt' in data) || data.verifiedAt is timestamp)
+        && (!('approvedAt' in data) || data.approvedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -105,7 +118,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && data.keys().hasOnly(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && isValidId(data.uid)
-        && data.role in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider']
+        && data.role in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'data_entry']
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
         && data.grantedAt is timestamp;
@@ -504,12 +517,50 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPartnerCommission(data) {
+      return data.keys().hasAll(['registrationId', 'partnerCode', 'commissionPct', 'notes', 'updatedAt'])
+        && data.keys().hasOnly(['registrationId', 'partnerCode', 'commissionPct', 'notes', 'updatedAt'])
+        && isValidId(data.registrationId)
+        && data.partnerCode is string && data.partnerCode.size() <= 32
+        && (data.commissionPct is int || data.commissionPct is float)
+        && data.commissionPct >= 0 && data.commissionPct <= 100
+        && data.notes is string && data.notes.size() <= 300
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPartnerJoinRequest(data) {
+      return data.keys().hasAll(['fullName', 'governorateId', 'requestedRole', 'phone', 'status', 'createdAt'])
+        && data.keys().hasOnly(['fullName', 'governorateId', 'requestedRole', 'phone', 'status', 'createdAt'])
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.governorateId is string
+        && data.governorateId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && data.requestedRole in ['farmer', 'farmland', 'merchant', 'pharmacy', 'solar_provider']
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
+        && data.status in ['new', 'contacted', 'converted']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPartnerCodeCounter(data) {
+      return data.keys().hasAll(['seq'])
+        && data.keys().hasOnly(['seq'])
+        && data.seq is int && data.seq >= 1;
+    }
+
     // --- Collection Rules ---
 
-    // 1. Registrations (PII Protected: Owner or Super Admin only)
+    // 1. Registrations (PII Protected: Owner, Data Entry own entries, or Super Admin only)
     match /registrations/{regId} {
-      allow get: if isSuperAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
-      allow list: if isSuperAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow get: if isSuperAdmin()
+        || (isVerified() && (
+          existing().ownerUid == request.auth.uid
+          || (isDataEntry(request.auth.uid) && existing().enteredByUid == request.auth.uid)
+        ));
+      allow list: if isSuperAdmin()
+        || (isVerified() && resource.data.ownerUid == request.auth.uid)
+        || (isVerified() && isDataEntry(request.auth.uid) && resource.data.enteredByUid == request.auth.uid);
 
       allow create: if isVerified()
         && isValidId(regId)
@@ -517,10 +568,25 @@ service cloud.firestore {
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isSuperAdmin() || incoming().status == 'pending')
         && (
-          isSuperAdmin() ||
-          (request.auth.token.email != null && incoming().ownerEmail.lower() == request.auth.token.email.lower())
+          isSuperAdmin()
+          || (
+            isDataEntry(request.auth.uid)
+            && incoming().status == 'registered'
+            && incoming().enteredByUid == request.auth.uid
+            && incoming().enteredAt == request.time
+            && !('partnerCode' in incoming())
+            && !('verifiedAt' in incoming())
+            && !('approvedAt' in incoming())
+          )
+          || (
+            incoming().status == 'pending'
+            && !('partnerCode' in incoming())
+            && !('verifiedAt' in incoming())
+            && !('approvedAt' in incoming())
+            && request.auth.token.email != null
+            && incoming().ownerEmail.lower() == request.auth.token.email.lower()
+          )
         );
 
       allow update: if isVerified()
@@ -530,8 +596,8 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          isSuperAdmin() ||
-          (
+          isSuperAdmin()
+          || (
             existing().ownerUid == request.auth.uid
             && existing().status == 'pending'
             && incoming().status == 'pending'
@@ -543,7 +609,8 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isSuperAdmin() || (isVerified() && existing().ownerUid == request.auth.uid);
+      allow delete: if isSuperAdmin()
+        || (isVerified() && existing().ownerUid == request.auth.uid && existing().status == 'pending');
     }
 
     // 2. Public Map Markers (Approved Farmers & Agricultural Pharmacies on Syria Map)
@@ -921,20 +988,37 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 17. Monotonic Sequence Counter for ELSO Referral Codes (Zero PII)
+    // 17. Monotonic Sequence Counters (elsoLeadSeq public create/inc; partnerCodeSeq strictly Super Admin)
     match /counters/{counterId} {
-      allow get: if isValidId(counterId) && counterId == 'elsoLeadSeq';
+      allow get: if (isValidId(counterId) && counterId == 'elsoLeadSeq')
+        || (isSuperAdmin() && isValidId(counterId) && counterId == 'partnerCodeSeq');
       allow list: if false;
 
-      allow create: if isValidId(counterId)
-        && counterId == 'elsoLeadSeq'
-        && isValidElsoLeadCounter(incoming())
-        && incoming().seq == 1;
+      allow create: if (
+          isValidId(counterId)
+          && counterId == 'elsoLeadSeq'
+          && isValidElsoLeadCounter(incoming())
+          && incoming().seq == 1
+        ) || (
+          isSuperAdmin()
+          && isValidId(counterId)
+          && counterId == 'partnerCodeSeq'
+          && isValidPartnerCodeCounter(incoming())
+          && incoming().seq == 1
+        );
 
-      allow update: if isValidId(counterId)
-        && counterId == 'elsoLeadSeq'
-        && isValidElsoLeadCounter(incoming())
-        && incoming().seq == existing().seq + 1;
+      allow update: if (
+          isValidId(counterId)
+          && counterId == 'elsoLeadSeq'
+          && isValidElsoLeadCounter(incoming())
+          && incoming().seq == existing().seq + 1
+        ) || (
+          isSuperAdmin()
+          && isValidId(counterId)
+          && counterId == 'partnerCodeSeq'
+          && isValidPartnerCodeCounter(incoming())
+          && incoming().seq == existing().seq + 1
+        );
 
       allow delete: if isSuperAdmin();
     }
@@ -955,6 +1039,36 @@ service cloud.firestore {
         && isValidSolarProvider(incoming())
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 19. Confidential Partner Commissions (Strictly Super Admin ONLY — isolated from data_entry staff)
+    match /partnerCommissions/{regId} {
+      allow get, list: if isSuperAdmin();
+
+      allow create, update: if isSuperAdmin()
+        && isValidId(regId)
+        && isValidPartnerCommission(incoming())
+        && incoming().registrationId == regId
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 20. Public Partner Quick-Join Requests (Public create; Super Admin read/manage only — PII protected)
+    match /partnerJoinRequests/{reqId} {
+      allow get, list: if isSuperAdmin();
+
+      allow create: if isValidId(reqId)
+        && isValidPartnerJoinRequest(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(reqId)
+        && isValidPartnerJoinRequest(incoming())
+        && incoming().createdAt == existing().createdAt;
 
       allow delete: if isSuperAdmin();
     }

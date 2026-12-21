@@ -53,6 +53,7 @@ import {
 } from '../firebase';
 import { ELSO_CLIMATE_2021_2025 } from '../data/elsoDataset';
 import { fetchGovernorateForecast, getFrostPreventiveGuidance } from '../services/climateService';
+import { PublicPartnerJoinCard } from './PublicPartnerJoinCard';
 
 const CROP_KC_MAP: Record<string, number> = {
   citrus: 0.7,
@@ -163,6 +164,10 @@ interface EcosystemSectionProps {
   onOpenChatTopic: (topic: 'agronomy' | 'support', subject: string, targetUid?: string) => void;
   onOpenElsoCalculator?: (payload: { governorateId: string; areaDunams: number }) => void;
   embedded?: boolean;
+  canEnterDetailedRegistration?: boolean;
+  isDataEntryStaff?: boolean;
+  onStaffLoginAdmin?: () => void;
+  onStaffLoginDataEntry?: () => void;
 }
 
 export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
@@ -185,6 +190,10 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   onOpenChatTopic,
   onOpenElsoCalculator,
   embedded = false,
+  canEnterDetailedRegistration = false,
+  isDataEntryStaff = false,
+  onStaffLoginAdmin,
+  onStaffLoginDataEntry,
 }) => {
   const isAr = lang === 'ar';
   const [activeTab, setActiveTab] = useState<'farmer' | 'pharmacy'>('farmer');
@@ -278,7 +287,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (entityType !== 'farmer' && !user) {
+    if (!canEnterDetailedRegistration || !user) {
       onRequireSignIn();
       return;
     }
@@ -391,10 +400,14 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
     }
 
     const path = 'registrations';
+    const enteredByName = sanitizeText(
+      approvedRole?.displayName || user.displayName || user.email || 'Staff',
+      120
+    );
     try {
       await addDoc(collection(db, path), {
-        ownerUid: user!.uid,
-        ownerEmail: sanitizeText(user!.email || 'user@syria-agri.local', 160),
+        ownerUid: user.uid,
+        ownerEmail: sanitizeText(user.email || 'user@syria-agri.local', 160),
         entityType,
         fullName: sanitizeText(fullName, 120),
         phone: sanitizeText(phone, 32),
@@ -406,7 +419,10 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         irrigationSystem: resolvedIrrigation,
         lat: coords.lat,
         lng: coords.lng,
-        status: 'pending',
+        status: 'registered',
+        enteredByUid: user.uid,
+        enteredByName,
+        enteredAt: serverTimestamp(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -415,11 +431,15 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         const cloudProfile = buildUnlockedProfile(true);
         onUnlockFarmProfile?.(cloudProfile);
         onRegistrationSubmitted?.();
+        setFullName('');
+        setPhone('');
+        setLocalityAddress('');
+        setAreaDunams('');
         setFeedback({
           type: 'ok',
           msg: isAr
-            ? 'تم تسجيل مزرعتك وحفظها بنجاح، وتفعيل التقدير الذكي (ELSO) والتنبيهات المخصصة لمزرعتك فوراً!'
-            : 'Registration saved! Your personalized ELSO Smart Estimator results and tailored alerts are now unlocked.',
+            ? 'تم تسجيل ملف الشريك بنجاح (المرحلة 1: تسجيل) وتوثيق اسم الموظف ووقت الإدخال. بانتظار التوثيق والاعتماد النهائي من الإدارة العليا.'
+            : 'Partner record saved (Stage 1: Registered) with staff audit log. Awaiting Super Admin verification & approval.',
           showElsoCta: true,
           govId: resolvedGov.id,
           areaDunams: safeArea,
@@ -433,8 +453,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         setFeedback({
           type: 'ok',
           msg: isAr
-            ? 'تم إرسال طلب التسجيل بنجاح! سيظهر موقعك على الخريطة تلقائياً فور اعتماده من المشرفة العليا.'
-            : 'Registration submitted! Your pin will appear automatically on the Syria map once approved by Super Admin.',
+            ? 'تم تسجيل ملف الشريك بنجاح (المرحلة 1: تسجيل) وتوثيق اسم الموظف ووقت الإدخال. بانتظار التوثيق وتحديد النسبة والاعتماد النهائي من الإدارة العليا.'
+            : 'Partner record saved (Stage 1: Registered) with staff audit log. Awaiting Super Admin verification & final approval.',
         });
       }
     } catch (error) {
@@ -617,10 +637,21 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
           </div>
         </div>
 
-        {/* TAB 1: FARMERS PORTAL & ENTITY REGISTRATION */}
-        {activeTab === 'farmer' && (
+        {/* TAB 1: PUBLIC QUICK-JOIN CARD OR STAFF DETAILED REGISTRATION FORM */}
+        {activeTab === 'farmer' && !canEnterDetailedRegistration && (
+          <PublicPartnerJoinCard
+            lang={lang}
+            defaultGovernorateId={selectedGov.id}
+            onStaffLoginAdmin={onStaffLoginAdmin || onRequireSignIn}
+            onStaffLoginDataEntry={onStaffLoginDataEntry || onRequireSignIn}
+            onOpenPrivacyPolicy={onOpenPrivacyPolicy}
+            signedInEmail={user && !canEnterDetailedRegistration ? user.email : null}
+          />
+        )}
+
+        {activeTab === 'farmer' && canEnterDetailedRegistration && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Registration Form */}
+            {/* Registration Form (Staff Only: Super Admin & Data Entry) */}
             <form
               onSubmit={handleRegisterSubmit}
               className="lg:col-span-7 bg-white border border-[#052E1C]/10 rounded-2xl p-6 sm:p-7 space-y-5"
@@ -634,9 +665,24 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                   </h3>
                   <p className="text-xs text-[#052E1C]/65 mt-0.5">
                     {isAr
-                      ? 'اختر نوع الدور وأدخل بياناتك؛ بعد الاعتماد من المشرفة العليا يظهر موقعك تلقائياً على خريطة سوريا.'
-                      : 'Select your role and submit your details; once approved by Super Admin, your pin appears automatically on the Syria map.'}
+                      ? 'المرحلة 1 (تسجيل): متاح للإدارة العليا وموظفي إدخال البيانات فقط. يُوثّق اسم المُدخل ووقت الإدخال تلقائياً.'
+                      : 'Stage 1 (Registration): Restricted to Super Admin & Data Entry staff. Entry author and timestamp are logged automatically.'}
                   </p>
+                  <div className="mt-2 inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-900">
+                    <span>
+                      {isDataEntryStaff
+                        ? isAr
+                          ? 'صلاحية: موظف إدخال بيانات (تسجيل فقط)'
+                          : 'Role: Data Entry Staff (Stage 1 only)'
+                        : isAr
+                          ? 'صلاحية: الإدارة العليا (Super Admin)'
+                          : 'Role: Super Admin'}
+                    </span>
+                    <span className="text-emerald-700/70">·</span>
+                    <span>
+                      {approvedRole?.displayName || user?.displayName || user?.email}
+                    </span>
+                  </div>
                 </div>
 
                 {/* 5-Role Selector */}
@@ -1244,17 +1290,9 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <span className="text-xs text-[#052E1C]/65 flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span>
-                    {entityType === 'farmer'
-                      ? user
-                        ? `${isAr ? 'مسجل كـ' : 'Signed in as'} ${user.email}`
-                        : isAr
-                          ? 'تسجيل فوري للمزارعين لتفعيل التقدير الذكي والتنبيهات'
-                          : 'Instant farm registration to unlock ELSO sizing & smart alerts'
-                      : user
-                        ? `${isAr ? 'مسجل كـ' : 'Signed in as'} ${user.email}`
-                        : isAr
-                          ? 'يتطلب تسجيل الدخول بحساب Google لإرسال الطلب للاعتماد على الخريطة الوطنية'
-                          : 'Requires Google Sign-In to submit for national map approval'}
+                    {isAr
+                      ? `يتم تسجيل ملف الشريك باسم المُدخل: ${approvedRole?.displayName || user?.displayName || user?.email || ''}`
+                      : `Logging entry under: ${approvedRole?.displayName || user?.displayName || user?.email || ''}`}
                   </span>
                   {onOpenPrivacyPolicy && (
                     <button
@@ -1262,7 +1300,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                       onClick={onOpenPrivacyPolicy}
                       className="font-bold text-emerald-800 hover:text-emerald-700 underline underline-offset-2 cursor-pointer"
                     >
-                      سياسة الاستخدام والخصوصية
+                      {isAr ? 'سياسة الاستخدام والخصوصية' : 'Privacy Policy'}
                     </button>
                   )}
                 </span>
@@ -1273,23 +1311,11 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                 >
                   {submitting
                     ? isAr
-                      ? 'جاري الإرسال...'
-                      : 'Submitting...'
-                    : entityType === 'farmer'
-                      ? user
-                        ? isAr
-                          ? 'إرسال للاعتماد وتفعيل التقدير الذكي'
-                          : 'Submit & Unlock Estimator'
-                        : isAr
-                          ? 'تسجيل وتفعيل التقدير الذكي'
-                          : 'Register & Calculate'
-                      : user
-                        ? isAr
-                          ? 'إرسال للاعتماد'
-                          : 'Submit for Approval'
-                        : isAr
-                          ? 'تسجيل الدخول وإرسال'
-                          : 'Sign In & Submit'}
+                      ? 'جاري الحفظ...'
+                      : 'Saving...'
+                    : isAr
+                      ? 'حفظ الشريك (المرحلة 1: تسجيل)'
+                      : 'Save Partner (Stage 1: Register)'}
                 </button>
               </div>
             </form>
@@ -1452,28 +1478,43 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                     .map((reg) => {
                       const g = getGovernorateById(reg.governorateId);
                       const roleLabel = getEntityRoleLabel(reg.entityType, isAr);
-                      const dateTimeLabel = formatRegistrationDateTime(reg.createdAt, isAr);
+                      const dateTimeLabel = formatRegistrationDateTime(reg.enteredAt || reg.createdAt, isAr);
                       return (
                         <div
                           key={reg.id}
                           className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/12 space-y-2"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                                reg.entityType === 'solar_provider'
-                                  ? 'bg-amber-200 text-[#052E1C]'
-                                  : 'bg-[#052E1C] text-white'
-                              }`}
-                            >
-                              {roleLabel}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                  reg.entityType === 'solar_provider'
+                                    ? 'bg-amber-200 text-[#052E1C]'
+                                    : 'bg-[#052E1C] text-white'
+                                }`}
+                              >
+                                {roleLabel}
+                              </span>
+                              {reg.partnerCode && (
+                                <span
+                                  dir="ltr"
+                                  className="px-2 py-0.5 rounded-md bg-emerald-700 text-white text-[11px] font-bold font-mono-tabular"
+                                >
+                                  {reg.partnerCode}
+                                </span>
+                              )}
+                            </div>
 
                             <span className="flex items-center gap-1 text-xs font-bold">
                               {reg.status === 'approved' ? (
                                 <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300/70 inline-flex items-center gap-1">
                                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                  {isAr ? 'معتمد' : 'Approved'}
+                                  {isAr ? 'معتمد نهائياً' : 'Approved'}
+                                </span>
+                              ) : reg.status === 'verified' ? (
+                                <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 border border-sky-300/70 inline-flex items-center gap-1">
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                  {isAr ? 'موثّق (بانتظار الاعتماد)' : 'Verified'}
                                 </span>
                               ) : reg.status === 'rejected' ? (
                                 <span className="px-2 py-0.5 rounded-md bg-red-100 text-red-800 border border-red-300/70 inline-flex items-center gap-1">
@@ -1483,7 +1524,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                               ) : (
                                 <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300/70 inline-flex items-center gap-1">
                                   <Clock className="w-3.5 h-3.5 shrink-0" />
-                                  {isAr ? 'قيد المراجعة' : 'Pending Review'}
+                                  {isAr ? 'مسجّل (بانتظار التوثيق)' : 'Registered (Pending)'}
                                 </span>
                               )}
                             </span>
@@ -1498,6 +1539,12 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                             {reg.localityAddress ? ` · ${reg.localityAddress}` : ''}
                             {reg.cropOrSpecialty ? ` · ${reg.cropOrSpecialty}` : ''}
                           </p>
+
+                          {reg.enteredByName && (
+                            <p className="text-[11px] font-semibold text-emerald-900/80">
+                              {isAr ? `أُدخل بواسطة: ${reg.enteredByName}` : `Entered by: ${reg.enteredByName}`}
+                            </p>
+                          )}
 
                           <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#052E1C]/10 text-[11px] text-[#052E1C]/65">
                             <span className="inline-flex items-center gap-1 font-mono-tabular">

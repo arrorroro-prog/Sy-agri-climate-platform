@@ -1,5 +1,5 @@
 export type Language = 'ar' | 'en';
-export type PlatformRole = 'farmer' | 'engineer' | 'admin';
+export type PlatformRole = 'farmer' | 'engineer' | 'data_entry' | 'admin';
 export type MainTabId =
   | 'overview'
   | 'climate'
@@ -19,7 +19,7 @@ export type EntityType =
   | 'pharmacy'
   | 'merchant'
   | 'solar_provider';
-export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
+export type RegistrationStatus = 'pending' | 'registered' | 'verified' | 'approved' | 'rejected';
 
 export interface LocalConsultationRequest {
   id: string;
@@ -105,6 +105,12 @@ export interface RegistrationRecord {
   lat: number;
   lng: number;
   status: RegistrationStatus;
+  enteredByUid?: string;
+  enteredByName?: string;
+  enteredAt?: unknown;
+  partnerCode?: string;
+  verifiedAt?: unknown;
+  approvedAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -130,7 +136,7 @@ export interface MapMarkerRecord {
 
 export interface ApprovedRoleRecord {
   uid: string;
-  role: EntityType;
+  role: EntityType | 'data_entry';
   displayName: string;
   governorateId: string;
 }
@@ -418,4 +424,25 @@ export interface SolarProviderRecord {
   isActive: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface PartnerCommissionRecord {
+  id: string;
+  registrationId: string;
+  partnerCode: string;
+  commissionPct: number;
+  notes: string;
+  updatedAt?: unknown;
+}
+
+export type PartnerJoinRequestStatus = 'new' | 'contacted' | 'converted';
+
+export interface PartnerJoinRequestRecord {
+  id: string;
+  fullName: string;
+  governorateId: string;
+  requestedRole: 'farmer' | 'farmland' | 'merchant' | 'pharmacy' | 'solar_provider';
+  phone: string;
+  status: PartnerJoinRequestStatus;
+  createdAt?: unknown;
 }
