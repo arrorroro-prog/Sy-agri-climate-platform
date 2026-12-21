@@ -1146,9 +1146,17 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                                 ? isAr
                                   ? 'تاجر زراعي معتمد'
                                   : 'Approved Wholesale Merchant'
-                                : isAr
-                                  ? 'مزارع معتمد'
-                                  : 'Approved Farmer'}
+                                : selectedMarker.entityType === 'solar_provider'
+                                  ? isAr
+                                    ? 'شركة / مهندس طاقة شمسية معتمد'
+                                    : 'Approved Solar Provider'
+                                  : selectedMarker.entityType === 'farmland'
+                                    ? isAr
+                                      ? 'أرض زراعية معتمدة'
+                                      : 'Approved Farmland'
+                                    : isAr
+                                      ? 'مزارع معتمد'
+                                      : 'Approved Farmer'}
                         </span>
                         <span className="font-mono-tabular text-[#052E1C]/60">
                           {selectedMarker.lat.toFixed(3)}, {selectedMarker.lng.toFixed(3)}
@@ -1222,9 +1230,17 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                                       ? isAr
                                         ? 'تاجر'
                                         : 'Merchant'
-                                      : isAr
-                                        ? 'مزرعة'
-                                        : 'Farm'}
+                                      : m.entityType === 'solar_provider'
+                                        ? isAr
+                                          ? 'طاقة شمسية'
+                                          : 'Solar'
+                                        : m.entityType === 'farmland'
+                                          ? isAr
+                                            ? 'أرض زراعية'
+                                            : 'Farmland'
+                                          : isAr
+                                            ? 'مزرعة'
+                                            : 'Farm'}
                               </span>
                             </div>
                             <div className="mt-1 flex items-center gap-1.5 text-xs text-[#052E1C]/70">

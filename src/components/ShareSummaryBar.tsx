@@ -1,5 +1,5 @@
 import React from 'react';
-import { Send, Share2 } from 'lucide-react';
+import { Check, Copy, Send, Share2 } from 'lucide-react';
 import { Language } from '../types';
 
 export interface ShareLinksBundle {
@@ -16,6 +16,8 @@ interface ShareSummaryBarProps {
   shareLinks: ShareLinksBundle;
   onShareLinkedIn: () => void;
   onShareInstagram: () => void;
+  onCopyLink?: () => void;
+  copiedLink?: boolean;
   variant?: 'dark' | 'light';
 }
 
@@ -24,6 +26,8 @@ export const ShareSummaryBar: React.FC<ShareSummaryBarProps> = ({
   shareLinks,
   onShareLinkedIn,
   onShareInstagram,
+  onCopyLink,
+  copiedLink = false,
   variant = 'dark',
 }) => {
   const isAr = lang === 'ar';
@@ -137,6 +141,35 @@ export const ShareSummaryBar: React.FC<ShareSummaryBarProps> = ({
             <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
           </svg>
         </a>
+
+        {/* Copy Summary & Link */}
+        {onCopyLink && (
+          <button
+            type="button"
+            onClick={onCopyLink}
+            aria-label={isAr ? 'نسخ ملخص التوصية والرابط' : 'Copy Summary & Link'}
+            title={isAr ? 'نسخ ملخص التوصية والرابط' : 'Copy Summary & Link'}
+            className={`h-9 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer ${
+              copiedLink
+                ? 'bg-emerald-600 border-emerald-600 text-white'
+                : isDark
+                  ? 'bg-white/10 hover:bg-white/20 border-white/25 text-white'
+                  : 'bg-[#FBF9F5] hover:bg-emerald-50 border-[#052E1C]/20 text-[#052E1C]'
+            }`}
+          >
+            {copiedLink ? (
+              <>
+                <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{isAr ? 'تم النسخ' : 'Copied'}</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{isAr ? 'نسخ الرابط' : 'Copy Link'}</span>
+              </>
+            )}
+          </button>
+        )}
       </div>
     </div>
   );

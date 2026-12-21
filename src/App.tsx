@@ -42,6 +42,7 @@ import {
   PlatformRole,
   ReferencePriceRecord,
   RegistrationRecord,
+  SolarProviderRecord,
   UnlockedFarmProfile,
   UserProfileRecord,
   VisitorActionType,
@@ -72,12 +73,12 @@ import {
   Home,
   LogOut,
   MapPin,
-  MessageSquare,
   ShieldCheck,
   Sprout,
   Store,
   Sun,
   UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -187,6 +188,7 @@ function MainPlatform() {
   const [advisories, setAdvisories] = useState<AdvisoryRecord[]>([]);
   const [marketListings, setMarketListings] = useState<MarketListingRecord[]>([]);
   const [referencePrices, setReferencePrices] = useState<ReferencePriceRecord[]>([]);
+  const [solarProviders, setSolarProviders] = useState<SolarProviderRecord[]>([]);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [dataHubConfig, setDataHubConfig] = useState<DataHubConfigRecord>(DEFAULT_DATA_HUB);
 
@@ -281,7 +283,11 @@ function MainPlatform() {
   const [chatPrefillTopic, setChatPrefillTopic] = useState<'agronomy' | 'market' | 'support'>(
     'agronomy'
   );
+  const [chatPrefillServiceType, setChatPrefillServiceType] = useState<
+    'solar' | 'agronomy' | 'market' | 'support'
+  >('agronomy');
   const [chatPrefillSubject, setChatPrefillSubject] = useState('');
+  const [chatPrefillDetails, setChatPrefillDetails] = useState('');
   const [chatPrefillTargetUid, setChatPrefillTargetUid] = useState('support_admin');
   const [chatInitialThreadId, setChatInitialThreadId] = useState<string | null>(null);
 
@@ -598,6 +604,30 @@ function MainPlatform() {
       (err) => handleSnapshotError(err, OperationType.LIST, 'referencePrices', schedulePublicStreamRetry)
     );
 
+    const solarProvidersQuery = query(
+      collection(db, 'solarProviders'),
+      where('isActive', '==', true),
+      limit(100)
+    );
+    const unsubSolarProviders = onSnapshot(
+      solarProvidersQuery,
+      (snap) => {
+        setSolarProviders(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<SolarProviderRecord, 'id'>),
+          }))
+        );
+      },
+      (err) =>
+        handleSnapshotError(
+          err,
+          OperationType.LIST,
+          'solarProviders',
+          schedulePublicStreamRetry
+        )
+    );
+
     return () => {
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer);
@@ -608,6 +638,7 @@ function MainPlatform() {
       unsubNotif();
       unsubDataHub();
       unsubRefPrices();
+      unsubSolarProviders();
     };
   }, [firestoreOnline, publicStreamEpoch]);
 
@@ -1440,10 +1471,14 @@ function MainPlatform() {
     topic: 'agronomy' | 'market' | 'support',
     subject: string,
     targetUid = 'support_admin',
-    threadId: string | null = null
+    threadId: string | null = null,
+    details = '',
+    serviceTypeOverride?: 'solar' | 'agronomy' | 'market' | 'support'
   ) => {
     setChatPrefillTopic(topic);
+    setChatPrefillServiceType(serviceTypeOverride || topic);
     setChatPrefillSubject(subject);
+    setChatPrefillDetails(details);
     setChatPrefillTargetUid(targetUid);
     setChatInitialThreadId(threadId);
     setChatOpen(true);
@@ -1540,8 +1575,8 @@ function MainPlatform() {
       },
       {
         id: 'agronomy',
-        labelAr: 'الزراعة والتسميد',
-        labelEn: 'Agronomy & Fertilizer',
+        labelAr: 'الزراعة والتسميد والصيدلية',
+        labelEn: 'Agronomy, Fertilizer & Pharmacy',
         icon: <Sprout className="w-4 h-4 shrink-0" />,
       },
       {
@@ -1551,10 +1586,16 @@ function MainPlatform() {
         icon: <Sun className="w-4 h-4 shrink-0" />,
       },
       {
-        id: 'market',
-        labelAr: 'الصيدلية والسوق',
-        labelEn: 'Pharmacy & Market',
+        id: 'exchange',
+        labelAr: 'السوق',
+        labelEn: 'Market',
         icon: <Store className="w-4 h-4 shrink-0" />,
+      },
+      {
+        id: 'market',
+        labelAr: 'بوابة التسجيل',
+        labelEn: 'Registration Gate',
+        icon: <UserPlus className="w-4 h-4 shrink-0" />,
       },
       {
         id: 'data_admin',
@@ -1588,6 +1629,8 @@ function MainPlatform() {
       : activeMainTab === 'climate'
         ? 'climate'
         : 'none';
+
+  const showSidebarMap = activeMainTab !== 'exchange' && activeMainTab !== 'market';
 
   if (isJuryView) {
     return (
@@ -1725,7 +1768,7 @@ function MainPlatform() {
             <div
               role="tablist"
               aria-label={lang === 'ar' ? 'أقسام المنصة الرئيسية' : 'Main Platform Tabs'}
-              className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1"
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1 min-w-0"
             >
               {mainTabs.map((tab) => {
                 const isActive = activeMainTab === tab.id;
@@ -1736,7 +1779,7 @@ function MainPlatform() {
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => setActiveMainTab(tab.id)}
-                    className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs sm:text-[13px] font-bold flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`min-h-[40px] px-3 sm:px-3.5 py-2 rounded-xl text-xs sm:text-[13px] font-bold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                       isActive
                         ? 'gloss-emerald text-white shadow-sm'
                         : 'bg-[#F3EFE6]/70 text-[#052E1C]/80 hover:bg-[#F3EFE6] hover:text-[#052E1C] border border-[#052E1C]/10'
@@ -1749,14 +1792,16 @@ function MainPlatform() {
               })}
             </div>
 
-            <button
-              type="button"
-              onClick={() => scrollToSection('map-section')}
-              className="lg:hidden min-h-[40px] px-3 py-2 rounded-xl border border-emerald-700/30 bg-emerald-50 text-emerald-900 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <MapPin className="w-3.5 h-3.5 text-emerald-700" />
-              <span>{lang === 'ar' ? 'الخريطة' : 'Map'}</span>
-            </button>
+            {activeMainTab !== 'market' && (
+              <button
+                type="button"
+                onClick={() => scrollToSection('map-section')}
+                className="lg:hidden min-h-[40px] px-3 py-2 rounded-xl border border-emerald-700/30 bg-emerald-50 text-emerald-900 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <MapPin className="w-3.5 h-3.5 text-emerald-700" />
+                <span>{lang === 'ar' ? 'الخريطة' : 'Map'}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1764,39 +1809,45 @@ function MainPlatform() {
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
             {/* RIGHT SIDE (Pinned / Sticky on lg+): Interactive Syria Crop & Scenic Map */}
-            <aside
-              className={`lg:col-span-5 xl:col-span-4 order-2 ${
-                lang === 'ar' ? 'lg:order-1' : 'lg:order-2'
-              } lg:sticky ${
-                user && isSuperAdmin
-                  ? 'lg:top-[172px] lg:max-h-[calc(100vh-188px)]'
-                  : 'lg:top-[132px] lg:max-h-[calc(100vh-148px)]'
-              } lg:overflow-y-auto`}
-            >
-              <SyriaCropMap
-                lang={lang}
-                selectedGov={selectedGov}
-                onSelectGov={setSelectedGovId}
-                markers={mapMarkers}
-                onStartChatWithMarker={(marker) =>
-                  openGuidedChat(
-                    marker.entityType === 'pharmacy' ? 'agronomy' : 'market',
-                    `${marker.displayName} · ${marker.crop}`,
-                    marker.ownerUid
-                  )
-                }
-                onOpenFarmerPortal={(govId) => {
-                  setPortalGovId(govId);
-                  navigateToTab('market', 'ecosystem-section');
-                }}
-                compactSidebar={true}
-              />
-            </aside>
+            {showSidebarMap && (
+              <aside
+                className={`lg:col-span-5 xl:col-span-4 order-2 ${
+                  lang === 'ar' ? 'lg:order-1' : 'lg:order-2'
+                } lg:sticky ${
+                  user && isSuperAdmin
+                    ? 'lg:top-[172px] lg:max-h-[calc(100vh-188px)]'
+                    : 'lg:top-[132px] lg:max-h-[calc(100vh-148px)]'
+                } lg:overflow-y-auto`}
+              >
+                <SyriaCropMap
+                  lang={lang}
+                  selectedGov={selectedGov}
+                  onSelectGov={setSelectedGovId}
+                  markers={mapMarkers}
+                  onStartChatWithMarker={(marker) =>
+                    openGuidedChat(
+                      marker.entityType === 'pharmacy' ? 'agronomy' : 'market',
+                      `${marker.displayName} · ${marker.crop}`,
+                      marker.ownerUid
+                    )
+                  }
+                  onOpenFarmerPortal={(govId) => {
+                    setPortalGovId(govId);
+                    navigateToTab('market', 'ecosystem-section');
+                  }}
+                  compactSidebar={true}
+                />
+              </aside>
+            )}
 
             {/* LEFT SIDE (Organized Bento Grid for Active Tab) */}
             <div
-              className={`lg:col-span-7 xl:col-span-8 order-1 ${
-                lang === 'ar' ? 'lg:order-2' : 'lg:order-1'
+              className={`${
+                showSidebarMap
+                  ? `lg:col-span-7 xl:col-span-8 order-1 ${
+                      lang === 'ar' ? 'lg:order-2' : 'lg:order-1'
+                    }`
+                  : 'lg:col-span-12'
               } min-w-0 space-y-5`}
             >
               {/* TAB 1 (OVERVIEW): Farmer Quick Welcome Bento Card (Farmer role only) */}
@@ -1947,7 +1998,7 @@ function MainPlatform() {
                 />
               )}
 
-              {/* TAB 3: AGRONOMY & FERTILIZATION (الزراعة والتسميد) */}
+              {/* TAB 3: AGRONOMY, FERTILIZATION & PHARMACY (الزراعة والتسميد والصيدلية) */}
               {activeMainTab === 'agronomy' && (
                 <div className="space-y-5">
                   <SmartFertilizationCard
@@ -1993,8 +2044,15 @@ function MainPlatform() {
                     lang={lang}
                     selectedGov={selectedGov}
                     onSelectGov={setSelectedGovId}
-                    onSendSpecsToChat={(summarySubject) =>
-                      openGuidedChat('agronomy', summarySubject, 'support_admin')
+                    onSendSpecsToChat={(summarySubject, summaryDetails, targetUid) =>
+                      openGuidedChat(
+                        'agronomy',
+                        summarySubject,
+                        targetUid || 'support_admin',
+                        null,
+                        summaryDetails || '',
+                        'solar'
+                      )
                     }
                     onSolarCalculated={(app) => {
                       recordVisitorAction('solar_calc');
@@ -2002,6 +2060,7 @@ function MainPlatform() {
                         recordVisitorAction('irrigation_calc');
                       }
                     }}
+                    onNotifyShare={triggerShareToast}
                     externalAppPreset={elsoPreset}
                     simplifiedMode={activeRole === 'farmer'}
                     embedded={true}
@@ -2009,69 +2068,61 @@ function MainPlatform() {
                     defaultFarmerPhone={unlockedFarmProfile?.phone || ''}
                     defaultRegionName={unlockedFarmProfile?.localityAddress || ''}
                     defaultFarmAreaDunams={unlockedFarmProfile?.areaDunams || 0}
+                    solarProviders={solarProviders}
                   />
 
-                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-                    <div className="xl:col-span-7">
-                      <SolarCompassCard lang={lang} selectedGov={selectedGov} />
-                    </div>
-
-                    <div className="xl:col-span-5 deep-forest-surface text-white rounded-2xl p-5 flex flex-col justify-between gap-4">
-                      <div className="space-y-2">
-                        <div className="text-xs font-bold text-emerald-300">
-                          {lang === 'ar'
-                            ? `التواصل السريع ومشاركة المواصفات — ${selectedGov.nameAr}`
-                            : `Quick Consultation & Solar Spec Share — ${selectedGov.nameEn}`}
-                        </div>
-                        <h3 className="text-base font-extrabold text-white">
-                          {lang === 'ar'
-                            ? 'استشر المهندس أو شارك توصية محافظتك'
-                            : 'Consult an Agronomist or Share Governorate Summary'}
-                        </h3>
-                        <p className="text-xs text-white/80 leading-relaxed">
-                          {lang === 'ar'
-                            ? 'أرسل مواصفات ELSO للمهندس الزراعي أو شارك ملخص الصقيع والري مع رابط المحافظة.'
-                            : 'Send ELSO specifications to an agronomist or share a direct governorate link.'}
-                        </p>
-                      </div>
-
-                      <div className="space-y-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openGuidedChat(
-                              'agronomy',
-                              lang === 'ar'
-                                ? `استشارة طاقة شمسية ELSO (${selectedGov.nameAr})`
-                                : `ELSO Solar Consultation (${selectedGov.nameEn})`
-                            )
-                          }
-                          className="w-full py-2.5 px-4 rounded-xl gloss-emerald text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm hover:opacity-95"
-                        >
-                          <MessageSquare className="w-4 h-4 shrink-0" />
-                          <span>
-                            {lang === 'ar'
-                              ? 'إرسال طلب استشارة للمهندس'
-                              : 'Send Consultation Request'}
-                          </span>
-                        </button>
-
-                        <div className="pt-2.5 border-t border-white/15">
-                          <ShareSummaryBar
-                            lang={lang}
-                            shareLinks={shareLinks}
-                            onShareLinkedIn={handleShareLinkedIn}
-                            onShareInstagram={handleShareInstagram}
-                            variant="dark"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  <SolarCompassCard lang={lang} selectedGov={selectedGov} />
                 </div>
               )}
 
-              {/* TAB 5: PHARMACY & MARKET (الصيدلية والسوق) */}
+              {/* TAB 5: MARKET & CROP EXCHANGE (السوق) */}
+              {activeMainTab === 'exchange' && (
+                <div className="space-y-6">
+                  <DirectMarketSection
+                    lang={lang}
+                    user={user}
+                    isSuperAdmin={isSuperAdmin}
+                    approvedRole={approvedRole}
+                    listings={marketListings}
+                    referencePrices={referencePrices}
+                    marketPricesCsvUrl={dataHubConfig.marketPricesCsvUrl || ''}
+                    shippingRatesCsvUrl={
+                      dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL
+                    }
+                    exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
+                    onRequireSignIn={handleSignIn}
+                    onStartMarketChat={(listing) =>
+                      openGuidedChat(
+                        'market',
+                        `${listing.sellerName} · ${listing.crop} (${listing.quantityTons}T)`,
+                        listing.ownerUid
+                      )
+                    }
+                    embedded={true}
+                  />
+
+                  <SyriaCropMap
+                    lang={lang}
+                    selectedGov={selectedGov}
+                    onSelectGov={setSelectedGovId}
+                    markers={mapMarkers}
+                    onStartChatWithMarker={(marker) =>
+                      openGuidedChat(
+                        marker.entityType === 'pharmacy' ? 'agronomy' : 'market',
+                        `${marker.displayName} · ${marker.crop}`,
+                        marker.ownerUid
+                      )
+                    }
+                    onOpenFarmerPortal={(govId) => {
+                      setPortalGovId(govId);
+                      navigateToTab('market', 'ecosystem-section');
+                    }}
+                    compactSidebar={false}
+                  />
+                </div>
+              )}
+
+              {/* TAB 6: REGISTRATION GATE (بوابة التسجيل) */}
               {activeMainTab === 'market' && (
                 <div className="space-y-5">
                   {activeRole === 'engineer' && user && (
@@ -2120,29 +2171,6 @@ function MainPlatform() {
                       openGuidedChat(topic, subject, targetUid || 'support_admin')
                     }
                     onOpenElsoCalculator={handleOpenElsoFromRegistration}
-                    embedded={true}
-                  />
-
-                  <DirectMarketSection
-                    lang={lang}
-                    user={user}
-                    isSuperAdmin={isSuperAdmin}
-                    approvedRole={approvedRole}
-                    listings={marketListings}
-                    referencePrices={referencePrices}
-                    marketPricesCsvUrl={dataHubConfig.marketPricesCsvUrl || ''}
-                    shippingRatesCsvUrl={
-                      dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL
-                    }
-                    exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
-                    onRequireSignIn={handleSignIn}
-                    onStartMarketChat={(listing) =>
-                      openGuidedChat(
-                        'market',
-                        `${listing.sellerName} · ${listing.crop} (${listing.quantityTons}T)`,
-                        listing.ownerUid
-                      )
-                    }
                     embedded={true}
                   />
                 </div>
@@ -2374,7 +2402,9 @@ function MainPlatform() {
           isSuperAdmin={isSuperAdmin}
           onRequireSignIn={handleSignIn}
           prefillTopic={chatPrefillTopic}
+          prefillServiceType={chatPrefillServiceType}
           prefillSubject={chatPrefillSubject}
+          prefillDetails={chatPrefillDetails}
           prefillTargetUid={chatPrefillTargetUid}
           selectedGovId={selectedGovId}
           threads={chatThreads}

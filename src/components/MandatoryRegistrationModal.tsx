@@ -12,6 +12,7 @@ import {
   Sprout,
   Stethoscope,
   Store,
+  Sun,
   UserCheck,
   User as UserIcon,
 } from 'lucide-react';
@@ -69,6 +70,9 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
   const [entityType, setEntityType] = useState<EntityType>('farmer');
   const [areaDunams, setAreaDunams] = useState('');
   const [tradeSector, setTradeSector] = useState('خضار وفواكه');
+  const [solarSpecialty, setSolarSpecialty] = useState(
+    'تنفيذ منظومات طاقة شمسية زراعية'
+  );
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [submittedState, setSubmittedState] = useState<{
@@ -130,9 +134,11 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
             : 'Agricultural Engineer'
           : entityType === 'merchant'
             ? tradeSector
-            : isAr
-              ? 'صيدلية زراعية'
-              : 'Agricultural Pharmacy';
+            : entityType === 'solar_provider'
+              ? solarSpecialty
+              : isAr
+                ? 'صيدلية زراعية'
+                : 'Agricultural Pharmacy';
 
     const localityLabel = sanitizeText(
       isAr ? `مركز محافظة ${gov.nameAr}` : `${gov.nameEn} Center`,
@@ -254,6 +260,14 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
       hintEn: 'Verified buy requests & direct sourcing',
       icon: <Store className="w-4 h-4 shrink-0" />,
     },
+    {
+      id: 'solar_provider',
+      labelAr: 'شركة أو مهندس طاقة شمسية',
+      labelEn: 'Solar Energy Company or Engineer',
+      hintAr: 'الظهور في دليل المعتمدين وتنفيذ منظومات ELSO',
+      hintEn: 'Appear in certified directory for ELSO projects',
+      icon: <Sun className="w-4 h-4 shrink-0" />,
+    },
   ];
 
   const tradeSectorOptions = [
@@ -261,6 +275,29 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
     { value: 'حمضيات وزيتون', labelAr: 'حمضيات وزيتون', labelEn: 'Citrus & Olives' },
     { value: 'حبوب وبقوليات', labelAr: 'حبوب وبقوليات', labelEn: 'Grains & Legumes' },
     { value: 'تصدير', labelAr: 'تصدير', labelEn: 'Export' },
+  ];
+
+  const solarSpecialtyOptions = [
+    {
+      value: 'تنفيذ منظومات طاقة شمسية زراعية',
+      labelAr: 'تنفيذ منظومات طاقة شمسية زراعية',
+      labelEn: 'Agricultural Solar Systems EPC',
+    },
+    {
+      value: 'ضخ وري شمسي (VFD)',
+      labelAr: 'ضخ وري شمسي (VFD)',
+      labelEn: 'Solar Pumping & VFD Irrigation',
+    },
+    {
+      value: 'تدفئة بيوت محمية وبرادات',
+      labelAr: 'تدفئة بيوت محمية وبرادات',
+      labelEn: 'Greenhouse Heating & Cold Storage',
+    },
+    {
+      value: 'صيانة ودراسات هندسية ELSO',
+      labelAr: 'صيانة ودراسات هندسية ELSO',
+      labelEn: 'ELSO Engineering Studies & Maintenance',
+    },
   ];
 
   return (
@@ -356,9 +393,13 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                     ? isAr
                       ? `شكراً لك ${submittedState.fullName}. تم إرسال طلب اعتماد حساب التاجر إلى تبويب طلبات الاعتماد لدى المشرفة العليا، وبمجرد الموافقة ستتمكن من نشر طلبات الشراء الموثقة في البورصة.`
                       : `Thank you, ${submittedState.fullName}. Your wholesale merchant application is in the admin approvals queue for review.`
-                    : isAr
-                      ? `شكراً لك ${submittedState.fullName}. سيظهر طلبك في تبويب طلبات الاعتماد لدى المشرفة العليا، وستتفعّل صلاحياتك الكاملة فور الموافقة.`
-                      : `Thank you, ${submittedState.fullName}. Your request is now visible in the admin approvals queue for review.`}
+                    : submittedState.entityType === 'solar_provider'
+                      ? isAr
+                        ? `شكراً لك ${submittedState.fullName}. تم إرسال طلب اعتمادك كـ «شركة أو مهندس طاقة شمسية» إلى لوحة الإدارة العليا، وبمجرد الاعتماد سيظهر اسمك وأزرار التواصل المباشر معك ضمن قسم الشركات والمهندسين المعتمدين في محافظتك.`
+                        : `Thank you, ${submittedState.fullName}. Once approved by Super Admin, your profile and direct contact buttons will appear in the certified solar directory.`
+                      : isAr
+                        ? `شكراً لك ${submittedState.fullName}. سيظهر طلبك في تبويب طلبات الاعتماد لدى المشرفة العليا، وستتفعّل صلاحياتك الكاملة فور الموافقة.`
+                        : `Thank you, ${submittedState.fullName}. Your request is now visible in the admin approvals queue for review.`}
               </p>
               <div className="flex flex-col items-center justify-center gap-2.5 pt-1">
                 {submittedState.entityType === 'farmer' && onOpenElsoCalculator && (
@@ -428,9 +469,13 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                     ? isAr
                       ? 'الاسم أو اسم المؤسسة التجارية *'
                       : 'Name or Business Name *'
-                    : isAr
-                      ? 'الاسم الكامل *'
-                      : 'Full Name *'}
+                    : entityType === 'solar_provider'
+                      ? isAr
+                        ? 'اسم الشركة أو مهندس الطاقة *'
+                        : 'Company or Energy Engineer Name *'
+                      : isAr
+                        ? 'الاسم الكامل *'
+                        : 'Full Name *'}
                 </label>
                 <div className="relative">
                   <UserIcon className="w-4 h-4 text-[#052E1C]/45 absolute top-3 start-3 pointer-events-none" />
@@ -447,9 +492,13 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                         ? isAr
                           ? 'مثال: مؤسسة الشام لتجارة الخضار والفواكه'
                           : 'e.g. Al-Sham Fresh Produce Trading'
-                        : isAr
-                          ? 'مثال: أحمد محمود العلي'
-                          : 'e.g. Ahmad Al-Ali'
+                        : entityType === 'solar_provider'
+                          ? isAr
+                            ? 'مثال: شركة النور للطاقة الشمسية / م. خالد العلي'
+                            : 'e.g. Al-Noor Solar Energy EPC'
+                          : isAr
+                            ? 'مثال: أحمد محمود العلي'
+                            : 'e.g. Ahmad Al-Ali'
                     }
                     className="w-full h-10 ps-9 pe-3 rounded-xl border border-[#052E1C]/20 bg-white text-sm text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
                   />
@@ -601,6 +650,34 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                       className="w-full h-10 ps-9 pe-3 rounded-xl border border-amber-500/40 bg-amber-50/40 text-sm font-bold text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
                     >
                       {tradeSectorOptions.map((sec) => (
+                        <option key={sec.value} value={sec.value}>
+                          {isAr ? sec.labelAr : sec.labelEn}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* Solar Provider Specialty (shown only when solar_provider is selected) */}
+              {entityType === 'solar_provider' && (
+                <div>
+                  <label
+                    htmlFor="reg-modal-solar-specialty"
+                    className="block text-xs font-bold text-[#052E1C] mb-1.5"
+                  >
+                    {isAr ? 'مجال الطاقة الشمسية *' : 'Solar Energy Specialty *'}
+                  </label>
+                  <div className="relative">
+                    <Sun className="w-4 h-4 text-amber-600 absolute top-3 start-3 pointer-events-none" />
+                    <select
+                      id="reg-modal-solar-specialty"
+                      required
+                      value={solarSpecialty}
+                      onChange={(e) => setSolarSpecialty(e.target.value)}
+                      className="w-full h-10 ps-9 pe-3 rounded-xl border border-amber-500/40 bg-amber-50/40 text-sm font-bold text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+                    >
+                      {solarSpecialtyOptions.map((sec) => (
                         <option key={sec.value} value={sec.value}>
                           {isAr ? sec.labelAr : sec.labelEn}
                         </option>

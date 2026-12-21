@@ -5,13 +5,20 @@ export type MainTabId =
   | 'climate'
   | 'agronomy'
   | 'solar'
+  | 'exchange'
   | 'market'
   | 'data_admin';
 
 export type CropType = 'citrus' | 'olives' | 'wheat' | 'cotton' | 'vegetables';
 export type SeasonType = 'spring' | 'summer' | 'autumn' | 'winter' | 'all';
 export type IrrigationSystem = 'drip' | 'sprinkler' | 'surface' | 'solar_pump' | 'advisory';
-export type EntityType = 'farmer' | 'engineer' | 'pharmacy' | 'merchant';
+export type EntityType =
+  | 'farmer'
+  | 'farmland'
+  | 'engineer'
+  | 'pharmacy'
+  | 'merchant'
+  | 'solar_provider';
 export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
 
 export interface LocalConsultationRequest {
@@ -395,6 +402,20 @@ export interface ElsoLeadRecord {
   exchangeRateSyp: number;
   postedToFinance: boolean;
   financialRecordId: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SolarProviderRecord {
+  id: string;
+  registrationId: string;
+  ownerUid: string;
+  displayName: string;
+  governorateId: string;
+  localityAddress: string;
+  specialty: string;
+  phone: string;
+  isActive: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

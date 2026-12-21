@@ -59,7 +59,7 @@ interface ClimateForecastHeaderProps {
   onForecastSaved?: () => void;
   summaryRefreshTrigger?: number;
   viewScope?: 'overview' | 'climate' | 'none' | 'all';
-  onJumpToTab?: (tab: 'overview' | 'climate' | 'agronomy' | 'solar' | 'market' | 'data_admin') => void;
+  onJumpToTab?: (tab: 'overview' | 'climate' | 'agronomy' | 'solar' | 'exchange' | 'market' | 'data_admin') => void;
   onRiskMetricsChange?: (metrics: {
     rainDeviationPct: number | null;
     avg7DayDeficit: number;

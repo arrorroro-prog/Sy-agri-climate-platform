@@ -70,6 +70,79 @@ const IRRIGATION_EFFICIENCY_MAP: Record<IrrigationSystem, number> = {
   advisory: 0.9,
 };
 
+const SOIL_TYPE_OPTIONS = [
+  { ar: 'تربة طينية', en: 'Clay Soil' },
+  { ar: 'تربة رملية', en: 'Sandy Soil' },
+  { ar: 'تربة كلسية', en: 'Calcareous Soil' },
+  { ar: 'تربة طمية خصبة', en: 'Fertile Loam Soil' },
+  { ar: 'تربة حمراء بركانية', en: 'Red Volcanic Soil' },
+  { ar: 'تربة مختلطة / أخرى', en: 'Mixed / Other' },
+];
+
+const WATER_SOURCE_OPTIONS = [
+  { ar: 'بئر جوفي', en: 'Groundwater Well' },
+  { ar: 'شبكة ري عامة', en: 'Public Irrigation Network' },
+  { ar: 'بعلية (أمطار)', en: 'Rainfed' },
+  { ar: 'نهر أو قناة ري', en: 'River or Canal' },
+  { ar: 'خزان تجميع مياه', en: 'Water Collection Tank' },
+];
+
+const MERCHANT_ACTIVITY_OPTIONS = [
+  { ar: 'محاصيل زراعية', en: 'Agricultural Crops' },
+  { ar: 'مستلزمات زراعية', en: 'Agricultural Supplies' },
+  { ar: 'نقل وتبريد', en: 'Transport & Cold Chain' },
+  { ar: 'خضار وفواكه بالجملة', en: 'Wholesale Produce' },
+  { ar: 'حبوب وزيوت', en: 'Grains & Oils' },
+];
+
+const getEntityRoleLabel = (entityType: EntityType, isAr: boolean): string => {
+  switch (entityType) {
+    case 'farmland':
+      return isAr ? 'أرض زراعية' : 'Agricultural Land';
+    case 'merchant':
+      return isAr ? 'تاجر' : 'Merchant';
+    case 'pharmacy':
+      return isAr ? 'صيدلية زراعية / مهندس' : 'Agri Pharmacy / Engineer';
+    case 'engineer':
+      return isAr ? 'مهندس زراعي' : 'Agri Engineer';
+    case 'solar_provider':
+      return isAr ? 'شركة أو مهندس طاقة شمسية' : 'Solar Energy Company or Engineer';
+    case 'farmer':
+    default:
+      return isAr ? 'مزارع' : 'Farmer';
+  }
+};
+
+const getTimestampMs = (ts: unknown): number => {
+  if (!ts) return 0;
+  if (typeof (ts as { toMillis?: () => number }).toMillis === 'function') {
+    return (ts as { toMillis: () => number }).toMillis();
+  }
+  if (typeof (ts as { toDate?: () => Date }).toDate === 'function') {
+    return (ts as { toDate: () => Date }).toDate().getTime();
+  }
+  if (typeof (ts as { seconds?: number }).seconds === 'number') {
+    return (ts as { seconds: number }).seconds * 1000;
+  }
+  if (typeof ts === 'string' || typeof ts === 'number') {
+    const parsed = new Date(ts).getTime();
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+  return 0;
+};
+
+const formatRegistrationDateTime = (ts: unknown, isAr: boolean): string => {
+  const ms = getTimestampMs(ts);
+  if (!ms) return isAr ? 'قيد التسجيل الآن' : 'Just submitted';
+  return new Date(ms).toLocaleString(isAr ? 'ar-SY' : 'en-GB', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
 interface EcosystemSectionProps {
   lang: Language;
   user: User | null;
@@ -127,6 +200,9 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   const [areaDunams, setAreaDunams] = useState('');
   const [irrigationSystem, setIrrigationSystem] = useState<IrrigationSystem>('solar_pump');
   const [wellDepth, setWellDepth] = useState('40');
+  const [soilType, setSoilType] = useState(SOIL_TYPE_OPTIONS[0].ar);
+  const [waterSource, setWaterSource] = useState(WATER_SOURCE_OPTIONS[0].ar);
+  const [merchantActivity, setMerchantActivity] = useState(MERCHANT_ACTIVITY_OPTIONS[0].ar);
   const [et0ByGov, setEt0ByGov] = useState<Record<string, number>>({});
   const [lat, setLat] = useState(selectedGov.lat);
   const [lng, setLng] = useState(selectedGov.lng);
@@ -202,7 +278,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (entityType === 'pharmacy' && !user) {
+    if (entityType !== 'farmer' && !user) {
       onRequireSignIn();
       return;
     }
@@ -227,6 +303,35 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
       return;
     }
 
+    if (
+      entityType === 'farmland' &&
+      (!fullName.trim() ||
+        phone.trim().length < 6 ||
+        !Number.isFinite(parsedArea) ||
+        parsedArea <= 0)
+    ) {
+      setFeedback({
+        type: 'err',
+        msg: isAr
+          ? 'يرجى تعبئة اسم/وصف الأرض ورقم الهاتف والمساحة بالدونم.'
+          : 'Please provide land name/description, phone number, and area in dunams.',
+      });
+      return;
+    }
+
+    if (
+      entityType === 'merchant' &&
+      (!fullName.trim() || phone.trim().length < 6 || localityAddress.trim().length < 2)
+    ) {
+      setFeedback({
+        type: 'err',
+        msg: isAr
+          ? 'يرجى تعبئة اسم التاجر أو المنشأة، المحافظة، المنطقة/العنوان، ورقم الواتساب/الهاتف.'
+          : 'Please provide merchant/business name, governorate, locality/address, and WhatsApp/phone.',
+      });
+      return;
+    }
+
     setFeedback(null);
     setSubmitting(true);
     const coords = clampSyriaLatLng(lat, lng);
@@ -235,18 +340,34 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
       localityAddress.trim() || (isAr ? resolvedGov.nameAr : resolvedGov.nameEn),
       200
     );
-    const safeArea = Math.max(0, Math.min(100000, parsedArea || 0));
+    const safeArea =
+      entityType === 'merchant' || entityType === 'pharmacy' || entityType === 'solar_provider'
+        ? 0
+        : Math.max(0, Math.min(100000, parsedArea || 0));
     const safeDepth = Math.max(1, Math.min(1000, parsedDepth || 40));
+
+    const resolvedCropOrSpecialty =
+      entityType === 'farmland'
+        ? sanitizeText(`${soilType} · ${waterSource}`, 80)
+        : entityType === 'merchant'
+          ? sanitizeText(merchantActivity, 80)
+          : sanitizeText(cropOrSpecialty, 80);
+
+    const resolvedSeason: SeasonType =
+      entityType === 'farmland' || entityType === 'merchant' ? 'all' : season;
+
+    const resolvedIrrigation: IrrigationSystem =
+      entityType === 'farmer' ? irrigationSystem : 'advisory';
 
     const buildUnlockedProfile = (savedToCloud: boolean): UnlockedFarmProfile => ({
       fullName: sanitizeText(fullName, 120),
       phone: sanitizeText(phone, 32),
       governorateId: sanitizeText(governorateId, 40),
       localityAddress: safeLocality,
-      cropOrSpecialty: sanitizeText(cropOrSpecialty, 80),
-      season,
+      cropOrSpecialty: resolvedCropOrSpecialty,
+      season: resolvedSeason,
       areaDunams: safeArea,
-      irrigationSystem: entityType === 'pharmacy' ? 'advisory' : irrigationSystem,
+      irrigationSystem: resolvedIrrigation,
       wellDepth: safeDepth,
       savedToCloud,
       submittedAtIso: new Date().toISOString(),
@@ -279,10 +400,10 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         phone: sanitizeText(phone, 32),
         governorateId: sanitizeText(governorateId, 40),
         localityAddress: safeLocality,
-        cropOrSpecialty: sanitizeText(cropOrSpecialty, 80),
-        season,
+        cropOrSpecialty: resolvedCropOrSpecialty,
+        season: resolvedSeason,
         areaDunams: safeArea,
-        irrigationSystem: entityType === 'pharmacy' ? 'advisory' : irrigationSystem,
+        irrigationSystem: resolvedIrrigation,
         lat: coords.lat,
         lng: coords.lng,
         status: 'pending',
@@ -308,6 +429,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         setFullName('');
         setPhone('');
         setLocalityAddress('');
+        setAreaDunams('');
         setFeedback({
           type: 'ok',
           msg: isAr
@@ -462,8 +584,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
             </p>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-[#052E1C] text-balance">
               {isAr
-                ? 'بوابة المزارعين والصيدلية الزراعية والمهندسين'
-                : 'Farmers Portal & Agricultural Pharmacy Network'}
+                ? 'بوابة التسجيل والاعتماد على الخريطة الوطنية'
+                : 'National Map Registration & Approval Gate'}
             </h2>
           </div>
 
@@ -478,7 +600,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
               }`}
             >
               <Sprout className="w-4 h-4" />
-              <span>{isAr ? 'بوابة المزارعين' : 'Farmers Portal'}</span>
+              <span>{isAr ? 'التسجيل على الخريطة' : 'Map Registration'}</span>
             </button>
             <button
               type="button"
@@ -490,7 +612,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
               }`}
             >
               <Stethoscope className="w-4 h-4" />
-              <span>{isAr ? 'الصيدلية الزراعية والمهندسون' : 'Agri Pharmacy & Engineers'}</span>
+              <span>{isAr ? 'النشرة الوقائية والمستلزمات' : 'Bulletins & Supplies'}</span>
             </button>
           </div>
         </div>
@@ -503,39 +625,97 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
               onSubmit={handleRegisterSubmit}
               className="lg:col-span-7 bg-white border border-[#052E1C]/10 rounded-2xl p-6 sm:p-7 space-y-5"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#052E1C]/10 pb-4">
+              <div className="space-y-3 border-b border-[#052E1C]/10 pb-4">
                 <div>
                   <h3 className="text-lg font-extrabold text-[#052E1C]">
                     {isAr
-                      ? 'تسجيل مزارع أو صيدلية زراعية على الخريطة الوطنية'
-                      : 'Register Farmer or Agricultural Pharmacy on National Map'}
+                      ? 'نموذج التسجيل على الخريطة الوطنية'
+                      : 'National Map Registration Form'}
                   </h3>
                   <p className="text-xs text-[#052E1C]/65 mt-0.5">
                     {isAr
-                      ? 'بعد الاعتماد من المشرفة العليا، يظهر الموقع الجغرافي والمحصول تلقائياً على خريطة سوريا.'
-                      : 'Upon Super Admin approval, your location, address, and crop appear automatically on the Syria map.'}
+                      ? 'اختر نوع الدور وأدخل بياناتك؛ بعد الاعتماد من المشرفة العليا يظهر موقعك تلقائياً على خريطة سوريا.'
+                      : 'Select your role and submit your details; once approved by Super Admin, your pin appears automatically on the Syria map.'}
                   </p>
                 </div>
 
-                {/* Role Selector */}
-                <div className="flex items-center gap-1 p-1 bg-[#FBF9F5] rounded-lg border border-[#052E1C]/10">
+                {/* 5-Role Selector */}
+                <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#FBF9F5] rounded-xl border border-[#052E1C]/10">
                   <button
                     type="button"
-                    onClick={() => setEntityType('farmer')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer ${
-                      entityType === 'farmer' ? 'bg-[#052E1C] text-white' : 'text-[#052E1C]/70'
+                    onClick={() => {
+                      setEntityType('farmer');
+                      if (!(cropOrSpecialty in CROP_LABELS)) {
+                        setCropOrSpecialty('olives');
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      entityType === 'farmer'
+                        ? 'bg-[#052E1C] text-white'
+                        : 'text-[#052E1C]/75 hover:bg-white'
                     }`}
                   >
                     {isAr ? 'مزارع' : 'Farmer'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEntityType('pharmacy')}
-                    className={`px-3 py-1.5 rounded-md text-xs font-bold cursor-pointer ${
-                      entityType === 'pharmacy' ? 'bg-[#052E1C] text-white' : 'text-[#052E1C]/70'
+                    onClick={() => setEntityType('farmland')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      entityType === 'farmland'
+                        ? 'bg-[#052E1C] text-white'
+                        : 'text-[#052E1C]/75 hover:bg-white'
                     }`}
                   >
-                    {isAr ? 'صيدلية زراعية / مهندس' : 'Agri Pharmacy'}
+                    {isAr ? 'أرض زراعية' : 'Agricultural Land'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEntityType('merchant')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      entityType === 'merchant'
+                        ? 'bg-[#052E1C] text-white'
+                        : 'text-[#052E1C]/75 hover:bg-white'
+                    }`}
+                  >
+                    {isAr ? 'تاجر' : 'Merchant'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEntityType('pharmacy');
+                      if (
+                        !cropOrSpecialty ||
+                        cropOrSpecialty in CROP_LABELS ||
+                        cropOrSpecialty === 'تنفيذ منظومات طاقة شمسية زراعية'
+                      ) {
+                        setCropOrSpecialty('وقاية نباتية وأسمدة حيوية');
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      entityType === 'pharmacy'
+                        ? 'bg-[#052E1C] text-white'
+                        : 'text-[#052E1C]/75 hover:bg-white'
+                    }`}
+                  >
+                    {isAr ? 'صيدلية زراعية / مهندس' : 'Agri Pharmacy / Engineer'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEntityType('solar_provider');
+                      if (!cropOrSpecialty || cropOrSpecialty in CROP_LABELS) {
+                        setCropOrSpecialty('تنفيذ منظومات طاقة شمسية زراعية');
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      entityType === 'solar_provider'
+                        ? 'bg-amber-400 text-[#052E1C]'
+                        : 'text-[#052E1C]/75 hover:bg-white'
+                    }`}
+                  >
+                    {isAr
+                      ? 'شركة أو مهندس طاقة شمسية'
+                      : 'Solar Energy Company or Engineer'}
                   </button>
                 </div>
               </div>
@@ -547,9 +727,21 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                       ? isAr
                         ? 'اسم المزارع أو المزرعة'
                         : 'Farmer / Farm Name'
-                      : isAr
-                        ? 'اسم الصيدلية الزراعية / المهندس'
-                        : 'Pharmacy / Engineer Name'}
+                      : entityType === 'farmland'
+                        ? isAr
+                          ? 'اسم أو وصف الأرض الزراعية'
+                          : 'Land Name / Description'
+                        : entityType === 'merchant'
+                          ? isAr
+                            ? 'اسم التاجر أو المنشأة التجارية'
+                            : 'Merchant / Business Name'
+                          : entityType === 'solar_provider'
+                            ? isAr
+                              ? 'اسم الشركة أو مهندس الطاقة الشمسية'
+                              : 'Solar Company / Engineer Name'
+                            : isAr
+                              ? 'الاسم / اسم المكتب أو المركز'
+                              : 'Name / Center Name'}
                   </label>
                   <input
                     required
@@ -557,14 +749,32 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                     maxLength={120}
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder={isAr ? 'مثال: مزرعة الساحل للزيتون' : 'e.g. Coastal Olive Farm'}
+                    placeholder={
+                      entityType === 'farmland'
+                        ? isAr
+                          ? 'مثال: أرض سهل الغاب - قطعة 14'
+                          : 'e.g. Ghab Plain Land - Plot 14'
+                        : entityType === 'merchant'
+                          ? isAr
+                            ? 'مثال: مكتب النور لتجارة المحاصيل'
+                            : 'e.g. Al-Noor Agro Trading'
+                          : isAr
+                            ? 'مثال: مزرعة الساحل للزيتون'
+                            : 'e.g. Coastal Olive Farm'
+                    }
                     className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm focus:outline-none focus:border-emerald-600"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
-                    {isAr ? 'رقم الهاتف (سري للإدارة فقط)' : 'Phone Number (Private to Admin)'}
+                    {entityType === 'merchant'
+                      ? isAr
+                        ? 'رقم الواتساب / الهاتف (سري للإدارة)'
+                        : 'WhatsApp / Phone (Private to Admin)'
+                      : isAr
+                        ? 'رقم الهاتف (سري للإدارة فقط)'
+                        : 'Phone Number (Private to Admin)'}
                   </label>
                   <input
                     required
@@ -596,10 +806,21 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
 
                 <div>
                   <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
-                    {isAr ? 'العنوان / المنطقة / القرية (اختياري)' : 'Locality / Village (Optional)'}
+                    {entityType === 'merchant'
+                      ? isAr
+                        ? 'المنطقة / العنوان'
+                        : 'Area / Address'
+                      : isAr
+                        ? 'العنوان / المنطقة / القرية'
+                        : 'Locality / Village / Address'}
                   </label>
                   <input
-                    required={entityType === 'pharmacy'}
+                    required={
+                      entityType === 'pharmacy' ||
+                      entityType === 'solar_provider' ||
+                      entityType === 'merchant'
+                    }
+                    minLength={entityType === 'merchant' ? 2 : undefined}
                     maxLength={200}
                     value={localityAddress}
                     onChange={(e) => setLocalityAddress(e.target.value)}
@@ -608,58 +829,145 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
-                    {entityType === 'farmer'
-                      ? isAr
-                        ? 'المحصول الرئيسي'
-                        : 'Primary Crop'
-                      : isAr
-                        ? 'التخصص الزراعي'
-                        : 'Agronomy Specialty'}
-                  </label>
-                  {entityType === 'farmer' ? (
+                {/* Role-specific fields for Merchant (Simple ID card ONLY) */}
+                {entityType === 'merchant' && (
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
+                      {isAr ? 'نشاط التاجر الرئيسي' : 'Primary Merchant Activity'}
+                    </label>
                     <select
-                      value={cropOrSpecialty}
-                      onChange={(e) => setCropOrSpecialty(e.target.value)}
+                      value={merchantActivity}
+                      onChange={(e) => setMerchantActivity(e.target.value)}
                       className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-semibold focus:outline-none focus:border-emerald-600"
                     >
-                      {Object.entries(CROP_LABELS).map(([key, val]) => (
-                        <option key={key} value={key}>
-                          {isAr ? val.ar : val.en}
+                      {MERCHANT_ACTIVITY_OPTIONS.map((opt) => (
+                        <option key={opt.ar} value={opt.ar}>
+                          {isAr ? opt.ar : opt.en}
                         </option>
                       ))}
                     </select>
-                  ) : (
-                    <input
-                      required
-                      maxLength={80}
-                      value={cropOrSpecialty}
-                      onChange={(e) => setCropOrSpecialty(e.target.value)}
-                      placeholder={
-                        isAr ? 'وقاية نباتية وأسمدة حيوية' : 'Plant Protection & Bio-Nutrients'
-                      }
-                      className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm focus:outline-none focus:border-emerald-600"
-                    />
-                  )}
-                </div>
+                  </div>
+                )}
 
-                <div>
-                  <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
-                    {isAr ? 'الموسم الزراعي' : 'Season'}
-                  </label>
-                  <select
-                    value={season}
-                    onChange={(e) => setSeason(e.target.value as SeasonType)}
-                    className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-semibold focus:outline-none focus:border-emerald-600"
-                  >
-                    {Object.entries(SEASON_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {isAr ? v.ar : v.en}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {/* Role-specific fields for Agricultural Land */}
+                {entityType === 'farmland' && (
+                  <>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
+                        {isAr ? 'المساحة بالدونم' : 'Area (Dunams)'}
+                      </label>
+                      <input
+                        type="number"
+                        required
+                        min={1}
+                        max={100000}
+                        step="any"
+                        value={areaDunams}
+                        onChange={(e) => setAreaDunams(e.target.value)}
+                        placeholder={isAr ? 'مثال: 40' : 'e.g. 40'}
+                        className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
+                        {isAr ? 'نوع التربة' : 'Soil Type'}
+                      </label>
+                      <select
+                        value={soilType}
+                        onChange={(e) => setSoilType(e.target.value)}
+                        className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-semibold focus:outline-none focus:border-emerald-600"
+                      >
+                        {SOIL_TYPE_OPTIONS.map((opt) => (
+                          <option key={opt.ar} value={opt.ar}>
+                            {isAr ? opt.ar : opt.en}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
+                        {isAr ? 'توفر مصدر المياه' : 'Water Source Availability'}
+                      </label>
+                      <select
+                        value={waterSource}
+                        onChange={(e) => setWaterSource(e.target.value)}
+                        className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-semibold focus:outline-none focus:border-emerald-600"
+                      >
+                        {WATER_SOURCE_OPTIONS.map((opt) => (
+                          <option key={opt.ar} value={opt.ar}>
+                            {isAr ? opt.ar : opt.en}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                )}
+
+                {/* Shared Crop/Specialty & Season for Farmer / Pharmacy / Solar Provider */}
+                {(entityType === 'farmer' ||
+                  entityType === 'pharmacy' ||
+                  entityType === 'solar_provider') && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
+                        {entityType === 'farmer'
+                          ? isAr
+                            ? 'المحصول الرئيسي'
+                            : 'Primary Crop'
+                          : entityType === 'solar_provider'
+                            ? isAr
+                              ? 'مجال الطاقة الشمسية'
+                              : 'Solar Energy Specialty'
+                            : isAr
+                              ? 'التخصص الزراعي'
+                              : 'Agronomy Specialty'}
+                      </label>
+                      {entityType === 'farmer' ? (
+                        <select
+                          value={cropOrSpecialty}
+                          onChange={(e) => setCropOrSpecialty(e.target.value)}
+                          className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-semibold focus:outline-none focus:border-emerald-600"
+                        >
+                          {Object.entries(CROP_LABELS).map(([key, val]) => (
+                            <option key={key} value={key}>
+                              {isAr ? val.ar : val.en}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          required
+                          maxLength={80}
+                          value={cropOrSpecialty}
+                          onChange={(e) => setCropOrSpecialty(e.target.value)}
+                          placeholder={
+                            isAr ? 'وقاية نباتية وأسمدة حيوية' : 'Plant Protection & Bio-Nutrients'
+                          }
+                          className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm focus:outline-none focus:border-emerald-600"
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
+                        {isAr ? 'الموسم الزراعي' : 'Season'}
+                      </label>
+                      <select
+                        value={season}
+                        onChange={(e) => setSeason(e.target.value as SeasonType)}
+                        className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-semibold focus:outline-none focus:border-emerald-600"
+                      >
+                        {Object.entries(SEASON_LABELS).map(([k, v]) => (
+                          <option key={k} value={k}>
+                            {isAr ? v.ar : v.en}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                )}
 
                 {entityType === 'farmer' && (
                   <>
@@ -945,8 +1253,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                       : user
                         ? `${isAr ? 'مسجل كـ' : 'Signed in as'} ${user.email}`
                         : isAr
-                          ? 'يتطلب تسجيل الدخول بحساب Google لاعتماد الصيدلية'
-                          : 'Requires Google Sign-In for pharmacy approval'}
+                          ? 'يتطلب تسجيل الدخول بحساب Google لإرسال الطلب للاعتماد على الخريطة الوطنية'
+                          : 'Requires Google Sign-In to submit for national map approval'}
                   </span>
                   {onOpenPrivacyPolicy && (
                     <button
@@ -965,12 +1273,16 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                 >
                   {submitting
                     ? isAr
-                      ? 'جاري التسجيل والحساب...'
-                      : 'Registering & Calculating...'
+                      ? 'جاري الإرسال...'
+                      : 'Submitting...'
                     : entityType === 'farmer'
-                      ? isAr
-                        ? 'تسجيل وتفعيل التقدير الذكي'
-                        : 'Register & Calculate'
+                      ? user
+                        ? isAr
+                          ? 'إرسال للاعتماد وتفعيل التقدير الذكي'
+                          : 'Submit & Unlock Estimator'
+                        : isAr
+                          ? 'تسجيل وتفعيل التقدير الذكي'
+                          : 'Register & Calculate'
                       : user
                         ? isAr
                           ? 'إرسال للاعتماد'
@@ -982,7 +1294,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
               </div>
             </form>
 
-            {/* Right Column: Tailored Alerts (Strictly Gated Behind Registration) & My Submissions */}
+              {/* Right Column: Tailored Alerts (Strictly Gated Behind Registration) */}
             <div className="lg:col-span-5 space-y-5">
               {/* Tailored Climate & Frost Alerts Card */}
               {!isEstimatorUnlocked ? (
@@ -1045,89 +1357,160 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                   </div>
                 </div>
               )}
+            </div>
 
-              {/* User's Registrations & Status */}
-              <div className="bg-white border border-[#052E1C]/10 rounded-2xl p-6">
-                <h4 className="text-base font-extrabold text-[#052E1C] mb-3">
-                  {isAr ? 'طلباتي وسجل الاعتماد' : 'My Registration Applications'}
-                </h4>
-                {!user ? (
-                  <div className="space-y-3">
-                    {effectiveFarmProfile && (
-                      <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-600/25">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold text-[#052E1C]">
+            {/* Full-Width Section Directly Below Form: My Registration Applications & Approval Log */}
+            <div
+              id="my-registrations-section"
+              className="lg:col-span-12 bg-white border border-[#052E1C]/12 rounded-2xl p-6 shadow-xs space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#052E1C]/10 pb-3.5">
+                <div>
+                  <h4 className="text-base sm:text-lg font-extrabold text-[#052E1C]">
+                    {isAr ? 'طلباتي وسجل الاعتماد' : 'My Registration Applications'}
+                  </h4>
+                  <p className="text-xs text-[#052E1C]/65 mt-0.5">
+                    {isAr
+                      ? 'تابع جميع طلباتك المرسلة لاعتمادها على الخريطة الوطنية وحالة كل طلب وتاريخ إرساله.'
+                      : 'Track all submitted registration requests, approval status, and submission timestamp.'}
+                  </p>
+                </div>
+                {user && (
+                  <span className="inline-flex items-center px-3 py-1 rounded-lg bg-[#F3EFE6] border border-[#052E1C]/10 text-xs font-bold text-[#052E1C] font-mono-tabular">
+                    {isAr
+                      ? `إجمالي الطلبات: ${myRegistrations.length}`
+                      : `Total: ${myRegistrations.length}`}
+                  </span>
+                )}
+              </div>
+
+              {!user ? (
+                <div className="space-y-3">
+                  {effectiveFarmProfile && (
+                    <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-600/25 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-md bg-[#052E1C] text-white text-[11px] font-bold">
+                            {isAr ? 'مزارع' : 'Farmer'}
+                          </span>
+                          <span className="text-sm font-extrabold text-[#052E1C]">
                             {effectiveFarmProfile.fullName}
                           </span>
-                          <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            {isAr ? 'مفعّل محلياً' : 'Active'}
-                          </span>
                         </div>
-                        <p className="text-xs text-[#052E1C]/75 mt-1">
-                          {isAr ? formGov.nameAr : formGov.nameEn} · {effectiveFarmProfile.areaDunams}{' '}
-                          {isAr ? 'دونم' : 'dunams'} · {effectiveFarmProfile.wellDepth}{' '}
-                          {isAr ? 'م بئر' : 'm well'}
-                        </p>
+                        <span className="text-xs font-bold text-emerald-700 inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          {isAr ? 'مفعّل محلياً' : 'Active Locally'}
+                        </span>
                       </div>
-                    )}
-                    <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 text-xs text-[#052E1C]/75 flex items-center justify-between gap-3">
-                      <span>
-                        {isAr
-                          ? 'سجّل الدخول بحساب Google لعرض حالة اعتماد الموقع على الخريطة الوطنية.'
-                          : 'Sign in with Google to track your farm or pharmacy national map approval.'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={onRequireSignIn}
-                        className="px-3 py-1.5 rounded-lg bg-[#052E1C] text-white font-bold whitespace-nowrap cursor-pointer"
-                      >
-                        {isAr ? 'دخول' : 'Sign In'}
-                      </button>
+                      <p className="text-xs text-[#052E1C]/75">
+                        {isAr ? formGov.nameAr : formGov.nameEn} · {effectiveFarmProfile.areaDunams}{' '}
+                        {isAr ? 'دونم' : 'dunams'} · {effectiveFarmProfile.wellDepth}{' '}
+                        {isAr ? 'م بئر' : 'm well'}
+                      </p>
+                      {effectiveFarmProfile.submittedAtIso && (
+                        <p className="text-[11px] text-[#052E1C]/60 font-mono-tabular flex items-center gap-1">
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span>
+                            {formatRegistrationDateTime(effectiveFarmProfile.submittedAtIso, isAr)}
+                          </span>
+                        </p>
+                      )}
                     </div>
+                  )}
+                  <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 text-xs text-[#052E1C]/75 flex flex-wrap items-center justify-between gap-3">
+                    <span>
+                      {isAr
+                        ? 'سجّل الدخول بحساب Google لعرض جميع طلباتك المسجلة وحالة اعتمادها على الخريطة الوطنية.'
+                        : 'Sign in with Google to view all your submitted requests and national map approval status.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onRequireSignIn}
+                      className="px-4 py-1.5 rounded-lg bg-[#052E1C] text-white font-bold whitespace-nowrap cursor-pointer"
+                    >
+                      {isAr ? 'تسجيل الدخول' : 'Sign In'}
+                    </button>
                   </div>
-                ) : myRegistrations.length === 0 ? (
+                </div>
+              ) : myRegistrations.length === 0 ? (
+                <div className="p-5 rounded-xl bg-[#FBF9F5] border border-dashed border-[#052E1C]/20 text-center space-y-1">
+                  <p className="text-xs sm:text-sm font-bold text-[#052E1C]/80">
+                    {isAr
+                      ? 'لا توجد طلبات مسجلة بعد.'
+                      : 'No registration requests submitted yet.'}
+                  </p>
                   <p className="text-xs text-[#052E1C]/65">
                     {isAr
-                      ? 'لم تقم بتقديم أي طلب تسجيل بعد. استخدم النموذج المجاور للتسجيل.'
-                      : 'No registrations yet. Use the adjacent form to register.'}
+                      ? 'اختر دورك في نموذج التسجيل أعلاه ثم اضغط «إرسال للاعتماد» ليظهر طلبك وحالته هنا فوراً.'
+                      : 'Choose your role in the form above and click "Submit for Approval" to track your request here immediately.'}
                   </p>
-                ) : (
-                  <div className="space-y-3">
-                    {myRegistrations.map((reg) => {
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {[...myRegistrations]
+                    .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt))
+                    .map((reg) => {
                       const g = getGovernorateById(reg.governorateId);
+                      const roleLabel = getEntityRoleLabel(reg.entityType, isAr);
+                      const dateTimeLabel = formatRegistrationDateTime(reg.createdAt, isAr);
                       return (
                         <div
                           key={reg.id}
-                          className="p-3.5 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10"
+                          className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/12 space-y-2"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-bold text-[#052E1C]">
-                              {reg.fullName}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                reg.entityType === 'solar_provider'
+                                  ? 'bg-amber-200 text-[#052E1C]'
+                                  : 'bg-[#052E1C] text-white'
+                              }`}
+                            >
+                              {roleLabel}
                             </span>
+
                             <span className="flex items-center gap-1 text-xs font-bold">
                               {reg.status === 'approved' ? (
-                                <span className="text-emerald-700 flex items-center gap-1">
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  {isAr ? 'معتمد على الخريطة' : 'Approved'}
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300/70 inline-flex items-center gap-1">
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                  {isAr ? 'معتمد' : 'Approved'}
                                 </span>
                               ) : reg.status === 'rejected' ? (
-                                <span className="text-red-700 flex items-center gap-1">
-                                  <XCircle className="w-3.5 h-3.5" />
+                                <span className="px-2 py-0.5 rounded-md bg-red-100 text-red-800 border border-red-300/70 inline-flex items-center gap-1">
+                                  <XCircle className="w-3.5 h-3.5 shrink-0" />
                                   {isAr ? 'مرفوض' : 'Rejected'}
                                 </span>
                               ) : (
-                                <span className="text-amber-700 flex items-center gap-1">
-                                  <Clock className="w-3.5 h-3.5" />
-                                  {isAr ? 'بانتظار الاعتماد' : 'Pending'}
+                                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300/70 inline-flex items-center gap-1">
+                                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                                  {isAr ? 'قيد المراجعة' : 'Pending Review'}
                                 </span>
                               )}
                             </span>
                           </div>
-                          <p className="text-xs text-[#052E1C]/70 mt-1">
-                            {isAr ? g.nameAr : g.nameEn} · {reg.localityAddress} ·{' '}
-                            {reg.cropOrSpecialty}
+
+                          <div className="text-sm font-extrabold text-[#052E1C]">
+                            {reg.fullName}
+                          </div>
+
+                          <p className="text-xs text-[#052E1C]/75 leading-relaxed">
+                            {isAr ? g.nameAr : g.nameEn}
+                            {reg.localityAddress ? ` · ${reg.localityAddress}` : ''}
+                            {reg.cropOrSpecialty ? ` · ${reg.cropOrSpecialty}` : ''}
                           </p>
+
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#052E1C]/10 text-[11px] text-[#052E1C]/65">
+                            <span className="inline-flex items-center gap-1 font-mono-tabular">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              <span>{dateTimeLabel}</span>
+                            </span>
+                            {reg.areaDunams > 0 && (
+                              <span className="font-mono-tabular font-bold text-[#052E1C]/75">
+                                {reg.areaDunams} {isAr ? 'دونم' : 'dunams'}
+                              </span>
+                            )}
+                          </div>
+
                           {reg.status === 'pending' && (
                             <button
                               type="button"
@@ -1140,9 +1523,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                         </div>
                       );
                     })}
-                  </div>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           </div>
         )}

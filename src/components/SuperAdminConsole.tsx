@@ -73,6 +73,7 @@ import { AdminElsoLeadsTab } from './AdminElsoLeadsTab';
 import { AdminFinanceTab } from './AdminFinanceTab';
 import { AdminMarketTab } from './AdminMarketTab';
 import { AdminQuickMarketingKit } from './AdminQuickMarketingKit';
+import { AdminQuickMerchantTool } from './AdminQuickMerchantTool';
 import { DEFAULT_SHIPPING_RATES_CSV_URL } from '../utils/shippingRatesCsv';
 
 interface SuperAdminConsoleProps {
@@ -742,6 +743,27 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       grantedAt: serverTimestamp(),
     });
 
+    if (reg.entityType === 'solar_provider') {
+      const solarRef = doc(db, 'solarProviders', reg.id);
+      batch.set(solarRef, {
+        registrationId: reg.id,
+        ownerUid: reg.ownerUid,
+        displayName: sanitizeText(reg.fullName, 120),
+        governorateId: reg.governorateId,
+        localityAddress: sanitizeText(reg.localityAddress, 200),
+        specialty: sanitizeText(
+          reg.cropOrSpecialty && reg.cropOrSpecialty.length >= 2
+            ? reg.cropOrSpecialty
+            : 'تنفيذ منظومات طاقة شمسية زراعية',
+          80
+        ),
+        phone: sanitizeText(reg.phone, 32),
+        isActive: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     const gov = getGovernorateById(reg.governorateId);
     batch.set(notifRef, {
       recipientUid: reg.ownerUid,
@@ -774,6 +796,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         updatedAt: serverTimestamp(),
       });
       await deleteDoc(doc(db, 'mapMarkers', reg.id)).catch(() => undefined);
+      await deleteDoc(doc(db, 'solarProviders', reg.id)).catch(() => undefined);
       setStatusMsg(isAr ? `تم رفض طلب ${reg.fullName}.` : `Rejected ${reg.fullName}.`);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `registrations/${reg.id}`);
@@ -1618,9 +1641,17 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                                 ? isAr
                                   ? 'تاجر زراعي / مشتري بالجملة'
                                   : 'Wholesale Merchant'
-                                : isAr
-                                  ? 'مزارع'
-                                  : 'Farmer'}
+                                : reg.entityType === 'solar_provider'
+                                  ? isAr
+                                    ? 'شركة أو مهندس طاقة شمسية'
+                                    : 'Solar Energy Company or Engineer'
+                                  : reg.entityType === 'farmland'
+                                    ? isAr
+                                      ? 'أرض زراعية'
+                                      : 'Agricultural Land'
+                                    : isAr
+                                      ? 'مزارع'
+                                      : 'Farmer'}
                         </td>
                         <td className="py-3 px-3">
                           {isAr ? g.nameAr : g.nameEn} · {reg.localityAddress}
@@ -2052,6 +2083,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             onNotify={setStatusMsg}
           />
         )}
+
+        {/* Quick Merchant Registration & Publish On Behalf (Super Admin Only) */}
+        <AdminQuickMerchantTool lang={lang} onStatusMessage={setStatusMsg} />
 
         {/* Quick Marketing Kit (Super Admin Only) */}
         <AdminQuickMarketingKit lang={lang} onStatusMessage={setStatusMsg} />

@@ -28,6 +28,8 @@ import {
   sanitizeText,
 } from '../firebase';
 
+type ConsultationServiceType = 'solar' | 'agronomy' | 'market' | 'support';
+
 interface GuidedChatDrawerProps {
   lang: Language;
   isOpen: boolean;
@@ -36,7 +38,9 @@ interface GuidedChatDrawerProps {
   isSuperAdmin: boolean;
   onRequireSignIn: () => void;
   prefillTopic: 'agronomy' | 'market' | 'support';
+  prefillServiceType?: ConsultationServiceType;
   prefillSubject: string;
+  prefillDetails?: string;
   prefillTargetUid: string;
   selectedGovId: string;
   threads: ChatThreadRecord[];
@@ -55,7 +59,9 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
   isSuperAdmin,
   onRequireSignIn,
   prefillTopic,
+  prefillServiceType,
   prefillSubject,
+  prefillDetails = '',
   prefillTargetUid,
   selectedGovId,
   threads,
@@ -71,10 +77,15 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
   const [visitorName, setVisitorName] = useState('');
   const [visitorPhone, setVisitorPhone] = useState('');
   const [govId, setGovId] = useState(selectedGovId);
+  const resolvedPrefillServiceType: ConsultationServiceType =
+    prefillServiceType || prefillTopic;
+
   const [targetEngineerUid, setTargetEngineerUid] = useState(prefillTargetUid || 'support_admin');
-  const [topic, setTopic] = useState<'agronomy' | 'market' | 'support'>(prefillTopic);
+  const [serviceType, setServiceType] = useState<ConsultationServiceType>(
+    resolvedPrefillServiceType
+  );
   const [subject, setSubject] = useState(prefillSubject);
-  const [details, setDetails] = useState('');
+  const [details, setDetails] = useState(prefillDetails ? prefillDetails.slice(0, 400) : '');
   const [creating, setCreating] = useState(false);
   const [localSuccess, setLocalSuccess] = useState(false);
 
@@ -97,13 +108,23 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
   }, [initialThreadId]);
 
   useEffect(() => {
-    setTopic(prefillTopic);
+    if (!isOpen) return;
+    setServiceType(resolvedPrefillServiceType);
     setSubject(prefillSubject);
+    setDetails(prefillDetails ? prefillDetails.slice(0, 400) : '');
+    setTargetEngineerUid(prefillTargetUid || 'support_admin');
     setLocalSuccess(false);
-    if (prefillSubject && !initialThreadId) {
+    if ((prefillSubject || prefillDetails) && !initialThreadId) {
       setActiveThreadId(null);
     }
-  }, [prefillTopic, prefillSubject, initialThreadId]);
+  }, [
+    isOpen,
+    resolvedPrefillServiceType,
+    prefillSubject,
+    prefillDetails,
+    prefillTargetUid,
+    initialThreadId,
+  ]);
 
   useEffect(() => {
     if (!isOpen || !activeThreadId || !user) {
@@ -135,10 +156,15 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
 
-  const govEngineers = mapMarkers.filter(
-    (m) =>
-      (m.entityType === 'pharmacy' || m.entityType === 'engineer') &&
-      m.governorateId === govId
+  const isSolarMode = serviceType === 'solar';
+  const firestoreTopic: 'agronomy' | 'market' | 'support' =
+    isSolarMode ? 'agronomy' : serviceType;
+
+  const govEngineers = mapMarkers.filter((m) =>
+    isSolarMode
+      ? m.entityType === 'solar_provider' && m.governorateId === govId
+      : (m.entityType === 'pharmacy' || m.entityType === 'engineer') &&
+        m.governorateId === govId
   );
 
   const handleStartGuidedConversation = async (e: React.FormEvent) => {
@@ -148,21 +174,33 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
     const gov = getGovernorateById(govId);
     const baseSubject =
       subject.trim() ||
-      (topic === 'agronomy'
+      (isSolarMode
         ? isAr
-          ? 'استشارة زراعية للمهندس'
-          : 'Agronomy Consultation'
-        : topic === 'market'
+          ? 'استشارة مهندس طاقة شمسية'
+          : 'Solar Engineer Consultation'
+        : serviceType === 'agronomy'
           ? isAr
-            ? 'تفاوض سوق مباشر'
-            : 'Direct Market Negotiation'
-          : isAr
-            ? 'دعم المنصة'
-            : 'Platform Support');
+            ? 'استشارة زراعية للمهندس'
+            : 'Agronomy Consultation'
+          : serviceType === 'market'
+            ? isAr
+              ? 'تفاوض سوق مباشر'
+              : 'Direct Market Negotiation'
+            : isAr
+              ? 'دعم المنصة'
+              : 'Platform Support');
 
     const taggedSubject = baseSubject.includes(gov.nameAr) || baseSubject.includes(gov.nameEn)
       ? baseSubject
       : `[${isAr ? gov.nameAr : gov.nameEn}] ${baseSubject}`;
+
+    const defaultDetailsText = isSolarMode
+      ? isAr
+        ? 'طلب استشارة منظومة طاقة شمسية ELSO'
+        : 'ELSO solar system consultation request'
+      : isAr
+        ? 'طلب استشارة زراعية من المزارع'
+        : 'Farmer consultation request';
 
     if (!user) {
       if (onSubmitLocalConsultation) {
@@ -170,12 +208,9 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
           governorateId: gov.id,
           visitorName: sanitizeText(visitorName, 120),
           visitorPhone: sanitizeText(visitorPhone, 32),
-          topic,
+          topic: firestoreTopic,
           subject: sanitizeText(taggedSubject, 160),
-          details: sanitizeText(
-            details || (isAr ? 'طلب استشارة زراعية من المزارع' : 'Farmer consultation request'),
-            400
-          ),
+          details: sanitizeText(details || defaultDetailsText, 400),
         });
         setLocalSuccess(true);
         setDetails('');
@@ -189,7 +224,14 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
     const path = 'chatThreads';
     const initialSubject = sanitizeText(taggedSubject, 160) || 'Consultation';
     const initialSummary = sanitizeText(
-      details || (isAr ? 'تم إرسال طلب الاستشارة للمهندس' : 'Consultation request submitted'),
+      details ||
+        (isSolarMode
+          ? isAr
+            ? 'تم إرسال طلب الاستشارة لفريق مهندسي الطاقة الشمسية المعتمدين'
+            : 'Consultation request submitted to certified solar engineers'
+          : isAr
+            ? 'تم إرسال طلب الاستشارة للمهندس'
+            : 'Consultation request submitted'),
       400
     );
 
@@ -199,7 +241,7 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
         targetOwnerUid: sanitizeText(targetEngineerUid || 'support_admin', 128),
         visitorName: sanitizeText(visitorName, 120),
         visitorPhone: sanitizeText(visitorPhone, 32),
-        topic,
+        topic: firestoreTopic,
         subject: initialSubject,
         lastMessage: initialSummary,
         status: 'open',
@@ -379,7 +421,13 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
                     className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs font-bold"
                   >
                     <option value="support_admin">
-                      {isAr ? 'فريق المهندسين المناوبين' : 'On-Duty Engineering Desk'}
+                      {isSolarMode
+                        ? isAr
+                          ? 'فريق مهندسي الطاقة الشمسية المعتمدين'
+                          : 'Certified Solar Engineers Team'
+                        : isAr
+                          ? 'فريق المهندسين المناوبين'
+                          : 'On-Duty Engineering Desk'}
                     </option>
                     {govEngineers.map((eng) => (
                       <option key={eng.id} value={eng.ownerUid}>
@@ -396,11 +444,18 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
                     {isAr ? 'نوع المحادثة' : 'Topic'}
                   </label>
                   <select
-                    value={topic}
-                    onChange={(e) => setTopic(e.target.value as 'agronomy' | 'market' | 'support')}
+                    value={serviceType}
+                    onChange={(e) =>
+                      setServiceType(e.target.value as ConsultationServiceType)
+                    }
                     className="w-full h-10 px-2.5 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-xs font-bold"
                   >
-                    <option value="agronomy">{isAr ? 'استشارة مهندس زراعي' : 'Engineer Consult'}</option>
+                    <option value="solar">
+                      {isAr ? 'استشارة مهندس طاقة شمسية' : 'Solar Engineer Consult'}
+                    </option>
+                    <option value="agronomy">
+                      {isAr ? 'استشارة مهندس زراعي' : 'Engineer Consult'}
+                    </option>
                     <option value="market">{isAr ? 'سوق الربط المباشر' : 'Market Deal'}</option>
                     <option value="support">{isAr ? 'دعم المنصة' : 'Support'}</option>
                   </select>
@@ -441,9 +496,13 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                   <span>
-                    {isAr
-                      ? 'تم تسجيل طلب الاستشارة للمهندس بنجاح في هذه المحافظة. يمكنك أيضاً تسجيل الدخول بحساب Google للمراسلة الفورية.'
-                      : 'Consultation request recorded for the governorate engineer. You can also sign in with Google for live chat.'}
+                    {isSolarMode
+                      ? isAr
+                        ? 'تم تسجيل طلب الاستشارة لفريق مهندسي الطاقة الشمسية المعتمدين في هذه المحافظة. يمكنك أيضاً تسجيل الدخول بحساب Google للمراسلة الفورية.'
+                        : 'Consultation request recorded for the certified solar engineers team in this governorate. You can also sign in with Google for live chat.'
+                      : isAr
+                        ? 'تم تسجيل طلب الاستشارة للمهندس بنجاح في هذه المحافظة. يمكنك أيضاً تسجيل الدخول بحساب Google للمراسلة الفورية.'
+                        : 'Consultation request recorded for the governorate engineer. You can also sign in with Google for live chat.'}
                   </span>
                 </div>
               )}

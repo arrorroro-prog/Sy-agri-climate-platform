@@ -11,7 +11,7 @@ import {
   ThermometerSun,
   Zap,
 } from 'lucide-react';
-import { GovernorateInfo, Language } from '../types';
+import { GovernorateInfo, Language, SolarProviderRecord } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import {
   ELSO_APPLICATIONS,
@@ -21,13 +21,16 @@ import {
   estimatePumpLoadKwFromArea,
 } from '../data/elsoDataset';
 import { ElsoLeadModal } from './ElsoLeadModal';
+import { SolarApprovedProvidersCard } from './SolarApprovedProvidersCard';
+import { ShareLinksBundle, ShareSummaryBar } from './ShareSummaryBar';
 
 interface ElsoSizingEngineProps {
   lang: Language;
   selectedGov: GovernorateInfo;
   onSelectGov: (govId: string) => void;
-  onSendSpecsToChat: (summarySubject: string) => void;
+  onSendSpecsToChat: (summarySubject: string, summaryDetails?: string, targetUid?: string) => void;
   onSolarCalculated?: (application: ElsoApplicationType) => void;
+  onNotifyShare?: (platform: 'instagram' | 'linkedin', message: string) => void;
   externalAppPreset?: {
     application: ElsoApplicationType;
     farmAreaDunams?: number;
@@ -39,6 +42,7 @@ interface ElsoSizingEngineProps {
   defaultFarmerPhone?: string;
   defaultRegionName?: string;
   defaultFarmAreaDunams?: number;
+  solarProviders?: SolarProviderRecord[];
 }
 
 export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
@@ -47,6 +51,7 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
   onSelectGov,
   onSendSpecsToChat,
   onSolarCalculated,
+  onNotifyShare,
   externalAppPreset,
   simplifiedMode = false,
   embedded = false,
@@ -54,9 +59,11 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
   defaultFarmerPhone = '',
   defaultRegionName = '',
   defaultFarmAreaDunams = 0,
+  solarProviders = [],
 }) => {
   const isAr = lang === 'ar';
   const [leadModalOpen, setLeadModalOpen] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
   const [application, setApplication] = useState<ElsoApplicationType>(
     externalAppPreset?.application || (defaultFarmAreaDunams > 0 ? 'irrigation_pumps' : 'greenhouse_heating')
   );
@@ -139,6 +146,122 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
 
   const maxPvBar = Math.max(1, result.actualPvKwp);
   const maxBatBar = Math.max(1, result.safeBatteryKwh);
+
+  const elsoSummary = useMemo(() => {
+    const appProfile = ELSO_APPLICATIONS[application];
+    const subject = isAr
+      ? `مراجعة تحجيم ELSO (${gov.nameAr}): ${result.actualPvKwp} kWp ألواح · ${result.safeBatteryKwh} kWh بطاريات`
+      : `ELSO Sizing Review (${gov.nameEn}): ${result.actualPvKwp} kWp PV · ${result.safeBatteryKwh} kWh Battery`;
+    const details = isAr
+      ? [
+          `التطبيق: ${appProfile.labelAr} (${gov.nameAr})`,
+          `الألواح: ${result.actualPvKwp} kWp · البطاريات: ${result.safeBatteryKwh} kWh · الإنفرتر: ${result.recommendedInverterKva} kVA`,
+          `الحمل اليومي: ${result.dailyEnergyKwh} kWh · زاوية الميل: ${result.optimalTiltDeg}° · الاستقلالية: ${result.autonomyDaysUsed} يوم`,
+          `التوصية: ${result.recommendationAr}`,
+        ]
+          .join('\n')
+          .slice(0, 400)
+      : [
+          `Application: ${appProfile.labelEn} (${gov.nameEn})`,
+          `PV: ${result.actualPvKwp} kWp · Battery: ${result.safeBatteryKwh} kWh · Inverter: ${result.recommendedInverterKva} kVA`,
+          `Daily Load: ${result.dailyEnergyKwh} kWh · Tilt: ${result.optimalTiltDeg}° · Autonomy: ${result.autonomyDaysUsed}d`,
+          `Recommendation: ${result.recommendationEn}`,
+        ]
+          .join('\n')
+          .slice(0, 400);
+    return { subject, details, appProfile };
+  }, [application, gov.nameAr, gov.nameEn, isAr, result]);
+
+  const { elsoShareLinks, copyFullText, linkedInText, instagramText } = useMemo<{
+    elsoShareLinks: ShareLinksBundle;
+    copyFullText: string;
+    linkedInText: string;
+    instagramText: string;
+  }>(() => {
+    const buildUrl = (source?: string) =>
+      `https://sy-agri-climate-platform.pages.dev/?gov=${encodeURIComponent(gov.id)}${source ? `&utm_source=${source}` : ''}`;
+
+    const headerAr = `☀️ توصية الطاقة الشمسية ELSO — ${gov.nameAr} (${elsoSummary.appProfile.labelAr})`;
+    const headerEn = `☀️ ELSO Solar Recommendation — ${gov.nameEn} (${elsoSummary.appProfile.labelEn})`;
+    const specsAr = `الألواح: ${result.actualPvKwp} kWp · البطاريات: ${result.safeBatteryKwh} kWh · الإنفرتر: ${result.recommendedInverterKva} kVA · زاوية الميل: ${result.optimalTiltDeg}°`;
+    const specsEn = `PV: ${result.actualPvKwp} kWp · Battery: ${result.safeBatteryKwh} kWh · Inverter: ${result.recommendedInverterKva} kVA · Tilt: ${result.optimalTiltDeg}°`;
+
+    const buildBody = (url: string) =>
+      isAr
+        ? `${headerAr}\n${specsAr}\nالحمل اليومي: ${result.dailyEnergyKwh} kWh · الاستقلالية: ${result.autonomyDaysUsed} يوم\n${result.recommendationAr}\n🔗 ${url}`
+        : `${headerEn}\n${specsEn}\nDaily Load: ${result.dailyEnergyKwh} kWh · Autonomy: ${result.autonomyDaysUsed}d\n${result.recommendationEn}\n🔗 ${url}`;
+
+    const whatsappUrl = buildUrl('whatsapp');
+    const telegramUrl = buildUrl('telegram');
+    const facebookUrl = buildUrl('facebook');
+    const linkedInUrl = buildUrl('linkedin');
+    const xUrl = buildUrl('x');
+    const instagramUrl = buildUrl('instagram');
+    const plainUrl = buildUrl();
+
+    const xText = isAr
+      ? `☀️ ELSO (${gov.nameAr}): ${result.actualPvKwp} kWp ألواح · ${result.safeBatteryKwh} kWh بطاريات · ${result.recommendedInverterKva} kVA إنفرتر 🔗 ${xUrl}`
+      : `☀️ ELSO (${gov.nameEn}): ${result.actualPvKwp} kWp PV · ${result.safeBatteryKwh} kWh Battery · ${result.recommendedInverterKva} kVA Inverter 🔗 ${xUrl}`;
+
+    return {
+      copyFullText: buildBody(plainUrl),
+      linkedInText: buildBody(linkedInUrl),
+      instagramText: buildBody(instagramUrl),
+      elsoShareLinks: {
+        whatsappShareUrl: `https://wa.me/?text=${encodeURIComponent(buildBody(whatsappUrl))}`,
+        telegramShareUrl: `https://t.me/share/url?url=${encodeURIComponent(telegramUrl)}&text=${encodeURIComponent(buildBody(telegramUrl))}`,
+        facebookShareUrl: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(facebookUrl)}&quote=${encodeURIComponent(buildBody(facebookUrl))}`,
+        linkedinShareUrl: `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(linkedInUrl)}`,
+        xShareUrl: `https://twitter.com/intent/tweet?text=${encodeURIComponent(xText)}`,
+        instagramShareUrl: 'https://www.instagram.com/',
+      },
+    };
+  }, [elsoSummary.appProfile.labelAr, elsoSummary.appProfile.labelEn, gov.id, gov.nameAr, gov.nameEn, isAr, result]);
+
+  const copyTextToClipboard = async (text: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const handleCopyElsoSummary = () => {
+    void copyTextToClipboard(copyFullText);
+    setCopiedShare(true);
+    window.setTimeout(() => setCopiedShare(false), 2500);
+  };
+
+  const handleShareElsoLinkedIn = () => {
+    void copyTextToClipboard(linkedInText);
+    onNotifyShare?.(
+      'linkedin',
+      isAr
+        ? 'تم نسخ ملخص توصية ELSO والرابط للحافظة، جاري فتح لينكدإن لمشاركته.'
+        : 'ELSO sizing summary & link copied to clipboard. Opening LinkedIn.'
+    );
+  };
+
+  const handleShareElsoInstagram = () => {
+    void copyTextToClipboard(instagramText);
+    onNotifyShare?.(
+      'instagram',
+      isAr
+        ? 'تم نسخ ملخص توصية ELSO والرابط، جاري فتح إنستغرام للصقها في قصتك أو منشورك.'
+        : 'ELSO sizing summary & link copied! Opening Instagram.'
+    );
+  };
 
   return (
     <section
@@ -691,62 +814,84 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
             )}
 
             {/* Operational Recommendation Box */}
-            <div className="bg-white border border-[#052E1C]/15 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="text-xs font-bold text-emerald-700">
-                  {simplifiedMode
-                    ? isAr
-                      ? 'ملخص التوصية للمزارع'
-                      : 'Farmer Sizing Summary'
-                    : isAr
-                      ? 'التوصية الهندسية والتشغيلية الجاهزة'
-                      : 'Ready-to-Deploy Engineering Recommendation'}
-                </div>
-                <p className="text-xs sm:text-sm text-[#052E1C]/85 leading-relaxed">
-                  {isAr ? result.recommendationAr : result.recommendationEn}
-                </p>
-              </div>
-              <div className="flex flex-col sm:items-end gap-2 shrink-0 self-stretch sm:self-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSolarCalculated?.(application);
-                    setLeadModalOpen(true);
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs transition-colors"
-                >
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
-                  <span>
-                    {isAr
-                      ? 'اطلب تنفيذ المنظومة من شركة معتمدة'
-                      : 'Request Certified Solar Partner'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSolarCalculated?.(application);
-                    onSendSpecsToChat(
-                      isAr
-                        ? `مراجعة تحجيم ELSO (${gov.nameAr}): ${result.actualPvKwp} kWp ألواح · ${result.safeBatteryKwh} kWh بطاريات`
-                        : `ELSO Sizing Review (${gov.nameEn}): ${result.actualPvKwp} kWp PV · ${result.safeBatteryKwh} kWh Battery`
-                    );
-                  }}
-                  className="px-4 py-2.5 rounded-xl gloss-emerald text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  <MessageSquare className="w-4 h-4 shrink-0" />
-                  <span>
+            <div className="bg-white border border-[#052E1C]/15 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="text-xs font-bold text-emerald-700">
                     {simplifiedMode
                       ? isAr
-                        ? 'إرسال طلب استشارة للمهندس'
-                        : 'Send Consultation to Engineer'
+                        ? 'ملخص التوصية للمزارع'
+                        : 'Farmer Sizing Summary'
                       : isAr
-                        ? 'مراجعة مع المهندس'
-                        : 'Consult Engineer'}
-                  </span>
-                </button>
+                        ? 'التوصية الهندسية والتشغيلية الجاهزة'
+                        : 'Ready-to-Deploy Engineering Recommendation'}
+                  </div>
+                  <p className="text-xs sm:text-sm text-[#052E1C]/85 leading-relaxed">
+                    {isAr ? result.recommendationAr : result.recommendationEn}
+                  </p>
+                </div>
+                <div className="flex flex-col sm:items-end gap-2 shrink-0 self-stretch sm:self-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSolarCalculated?.(application);
+                      setLeadModalOpen(true);
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs transition-colors"
+                  >
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isAr
+                        ? 'اطلب تنفيذ المنظومة من شركة معتمدة'
+                        : 'Request Certified Solar Partner'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSolarCalculated?.(application);
+                      onSendSpecsToChat(
+                        elsoSummary.subject,
+                        elsoSummary.details,
+                        'support_admin'
+                      );
+                    }}
+                    className="px-4 py-2.5 rounded-xl gloss-emerald text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <MessageSquare className="w-4 h-4 shrink-0" />
+                    <span>
+                      {simplifiedMode
+                        ? isAr
+                          ? 'إرسال طلب استشارة لمهندس طاقة شمسية'
+                          : 'Send Consultation to Solar Engineer'
+                        : isAr
+                          ? 'مراجعة مع مهندس طاقة شمسية'
+                          : 'Consult Solar Engineer'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-3.5 border-t border-[#052E1C]/10">
+                <ShareSummaryBar
+                  lang={lang}
+                  shareLinks={elsoShareLinks}
+                  onShareLinkedIn={handleShareElsoLinkedIn}
+                  onShareInstagram={handleShareElsoInstagram}
+                  onCopyLink={handleCopyElsoSummary}
+                  copiedLink={copiedShare}
+                  variant="light"
+                />
               </div>
             </div>
+
+            <SolarApprovedProvidersCard
+              lang={lang}
+              selectedGov={gov}
+              solarProviders={solarProviders}
+              calculatedKw={result.actualPvKwp}
+              onSendSpecsToChat={onSendSpecsToChat}
+            />
           </div>
         </div>
       </div>

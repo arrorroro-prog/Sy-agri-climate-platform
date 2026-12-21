@@ -7,7 +7,7 @@
       "properties": {
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerEmail": { "type": "string", "maxLength": 160 },
-        "entityType": { "type": "string", "enum": ["farmer", "engineer", "pharmacy", "merchant"] },
+        "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider"] },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
         "governorateId": { "type": "string", "maxLength": 40 },
@@ -48,7 +48,7 @@
       "properties": {
         "registrationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "entityType": { "type": "string", "enum": ["farmer", "engineer", "pharmacy", "merchant"] },
+        "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider"] },
         "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "governorateId": { "type": "string", "maxLength": 40 },
         "localityAddress": { "type": "string", "minLength": 2, "maxLength": 200 },
@@ -86,7 +86,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "role": { "type": "string", "enum": ["farmer", "engineer", "pharmacy", "merchant"] },
+        "role": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider"] },
         "displayName": { "type": "string", "maxLength": 120 },
         "governorateId": { "type": "string", "maxLength": 40 },
         "grantedAt": { "type": "string", "format": "date-time" }
@@ -542,6 +542,35 @@
         "seq": { "type": "integer", "minimum": 1, "maximum": 999999 }
       },
       "required": ["seq"]
+    },
+    "SolarProvider": {
+      "title": "SolarProvider",
+      "description": "Public directory entry for Super Admin approved solar energy companies and energy engineers (only published after approval).",
+      "type": "object",
+      "properties": {
+        "registrationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "governorateId": { "type": "string", "maxLength": 40 },
+        "localityAddress": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "specialty": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "registrationId",
+        "ownerUid",
+        "displayName",
+        "governorateId",
+        "localityAddress",
+        "specialty",
+        "phone",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -616,6 +645,10 @@
     "/counters/{counterId}": {
       "schema": { "$ref": "#/entities/ElsoLeadCounter" },
       "description": "Non-PII sequential counter doc (elsoLeadSeq) for generating #ELSO-YYYY-XXX codes."
+    },
+    "/solarProviders/{providerId}": {
+      "schema": { "$ref": "#/entities/SolarProvider" },
+      "description": "Public directory of Super Admin approved solar energy companies and energy engineers with business contact buttons."
     }
   }
 }

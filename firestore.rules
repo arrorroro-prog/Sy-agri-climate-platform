@@ -57,7 +57,7 @@ service cloud.firestore {
         ])
         && isValidId(data.ownerUid)
         && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
-        && data.entityType in ['farmer', 'engineer', 'pharmacy', 'merchant']
+        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider']
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
         && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
@@ -86,7 +86,7 @@ service cloud.firestore {
         ])
         && isValidId(data.registrationId)
         && isValidId(data.ownerUid)
-        && data.entityType in ['farmer', 'engineer', 'pharmacy', 'merchant']
+        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider']
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
         && data.localityAddress is string && data.localityAddress.size() >= 2 && data.localityAddress.size() <= 200
@@ -105,7 +105,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && data.keys().hasOnly(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && isValidId(data.uid)
-        && data.role in ['farmer', 'engineer', 'pharmacy', 'merchant']
+        && data.role in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider']
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
         && data.grantedAt is timestamp;
@@ -477,6 +477,31 @@ service cloud.firestore {
       return data.keys().hasAll(['seq'])
         && data.keys().hasOnly(['seq'])
         && data.seq is int && data.seq >= 1 && data.seq <= 999999;
+    }
+
+    function isValidSolarProvider(data) {
+      return data.keys().hasAll([
+          'registrationId', 'ownerUid', 'displayName', 'governorateId',
+          'localityAddress', 'specialty', 'phone', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'registrationId', 'ownerUid', 'displayName', 'governorateId',
+          'localityAddress', 'specialty', 'phone', 'isActive', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.registrationId)
+        && isValidId(data.ownerUid)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.governorateId is string
+        && data.governorateId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && data.localityAddress is string && data.localityAddress.size() >= 2 && data.localityAddress.size() <= 200
+        && data.specialty is string && data.specialty.size() >= 2 && data.specialty.size() <= 80
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // --- Collection Rules ---
@@ -910,6 +935,26 @@ service cloud.firestore {
         && counterId == 'elsoLeadSeq'
         && isValidElsoLeadCounter(incoming())
         && incoming().seq == existing().seq + 1;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 18. Approved Solar Energy Companies & Energy Engineers Directory (Public active read; Super Admin write only)
+    match /solarProviders/{providerId} {
+      allow get: if isValidId(providerId) && (existing().isActive == true || isSuperAdmin());
+      allow list: if resource.data.isActive == true || isSuperAdmin();
+
+      allow create: if isSuperAdmin()
+        && isValidId(providerId)
+        && isValidSolarProvider(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(providerId)
+        && isValidSolarProvider(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
 
       allow delete: if isSuperAdmin();
     }
