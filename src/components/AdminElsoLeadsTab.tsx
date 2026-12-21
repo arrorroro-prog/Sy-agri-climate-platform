@@ -30,11 +30,13 @@ import { buildWhatsAppUrl } from '../utils/imageCompress';
 interface AdminElsoLeadsTabProps {
   lang: Language;
   elsoLeads: ElsoLeadRecord[];
+  exchangeRateSyp?: number;
+  onSaveExchangeRateSyp?: (nextRate: number) => Promise<void>;
   onStatusMessage: (msg: string) => void;
 }
 
 const EXCHANGE_RATE_STORAGE_KEY = 'elso_admin_exchange_rate_new_syp';
-const DEFAULT_EXCHANGE_RATE_NEW_SYP = 115;
+const DEFAULT_EXCHANGE_RATE_NEW_SYP = 145;
 
 const STATUS_META: Record<
   ElsoLeadStatus,
@@ -103,6 +105,8 @@ function formatSyp(val: number, isAr: boolean): string {
 export const AdminElsoLeadsTab: React.FC<AdminElsoLeadsTabProps> = ({
   lang,
   elsoLeads,
+  exchangeRateSyp,
+  onSaveExchangeRateSyp,
   onStatusMessage,
 }) => {
   const isAr = lang === 'ar';
@@ -111,8 +115,12 @@ export const AdminElsoLeadsTab: React.FC<AdminElsoLeadsTabProps> = ({
   const [busyLeadId, setBusyLeadId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [contractDrafts, setContractDrafts] = useState<Record<string, string>>({});
+  const [savingRate, setSavingRate] = useState(false);
 
   const [exchangeRateInput, setExchangeRateInput] = useState<string>(() => {
+    if (typeof exchangeRateSyp === 'number' && exchangeRateSyp > 0) {
+      return String(exchangeRateSyp);
+    }
     try {
       const saved = localStorage.getItem(EXCHANGE_RATE_STORAGE_KEY);
       if (saved && Number(saved) > 0) return saved;
@@ -121,6 +129,12 @@ export const AdminElsoLeadsTab: React.FC<AdminElsoLeadsTabProps> = ({
     }
     return String(DEFAULT_EXCHANGE_RATE_NEW_SYP);
   });
+
+  React.useEffect(() => {
+    if (typeof exchangeRateSyp === 'number' && exchangeRateSyp > 0) {
+      setExchangeRateInput(String(exchangeRateSyp));
+    }
+  }, [exchangeRateSyp]);
 
   const exchangeRate = useMemo(() => {
     const parsed = Number(exchangeRateInput);
@@ -137,6 +151,16 @@ export const AdminElsoLeadsTab: React.FC<AdminElsoLeadsTabProps> = ({
       }
     } catch {
       // Ignore storage failures
+    }
+  };
+
+  const handlePublishRate = async () => {
+    if (!onSaveExchangeRateSyp) return;
+    setSavingRate(true);
+    try {
+      await onSaveExchangeRateSyp(exchangeRate);
+    } finally {
+      setSavingRate(false);
     }
   };
 
@@ -386,6 +410,22 @@ export const AdminElsoLeadsTab: React.FC<AdminElsoLeadsTabProps> = ({
               onChange={(e) => handleExchangeRateChange(e.target.value)}
               className="w-24 h-8 px-2 rounded-lg bg-[#052E1C] border border-amber-400/40 text-xs font-mono-tabular font-bold text-amber-200 focus:outline-none focus:border-amber-300"
             />
+            {onSaveExchangeRateSyp && (
+              <button
+                type="button"
+                disabled={savingRate}
+                onClick={() => void handlePublishRate()}
+                className="h-8 px-3 rounded-lg gloss-emerald text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                {savingRate
+                  ? isAr
+                    ? 'جاري...'
+                    : '...'
+                  : isAr
+                    ? 'اعتماد لجميع الباقات'
+                    : 'Save Globally'}
+              </button>
+            )}
           </div>
         </div>
 

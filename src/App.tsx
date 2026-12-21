@@ -109,6 +109,8 @@ const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   lookerStudioUrl: '',
   googleSheetsCsvUrl: '',
   marketPricesCsvUrl: '',
+  exchangeRateSyp: 145,
+  adminWhatsappPhone: '',
   colabNotebookUrl: '',
   notesAr:
     'يدعم مركز البيانات التحديث التلقائي من نماذج Google Colab وربط جداول Google Sheets وتضمين تقارير Looker Studio و Tableau.',
@@ -2242,7 +2244,7 @@ function MainPlatform() {
                 onClick={() => setPartnerPackagesOpen(true)}
                 className="font-semibold text-emerald-800 hover:text-emerald-700 underline underline-offset-2 cursor-pointer"
               >
-                {lang === 'ar' ? 'باقات الشركاء والصيدليات' : 'Partner & Pharmacy Plans'}
+                {lang === 'ar' ? 'باقات الشركاء والخدمات' : 'Partner Packages & Services'}
               </button>
               <button
                 type="button"
@@ -2358,6 +2360,8 @@ function MainPlatform() {
       <PartnerPackagesModal
         lang={lang}
         isOpen={partnerPackagesOpen}
+        exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
+        adminWhatsappPhone={dataHubConfig.adminWhatsappPhone || ''}
         onClose={() => setPartnerPackagesOpen(false)}
         onContactAdmin={(pkgLabel) => {
           setPartnerPackagesOpen(false);

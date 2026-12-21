@@ -310,6 +310,8 @@
         "lookerStudioUrl": { "type": "string", "maxLength": 500 },
         "googleSheetsCsvUrl": { "type": "string", "maxLength": 500 },
         "marketPricesCsvUrl": { "type": "string", "maxLength": 500 },
+        "exchangeRateSyp": { "type": "number", "minimum": 1, "maximum": 1000000 },
+        "adminWhatsappPhone": { "type": "string", "maxLength": 32 },
         "colabNotebookUrl": { "type": "string", "maxLength": 500 },
         "notesAr": { "type": "string", "maxLength": 500 },
         "notesEn": { "type": "string", "maxLength": 500 },

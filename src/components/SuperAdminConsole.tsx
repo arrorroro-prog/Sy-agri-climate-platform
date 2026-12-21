@@ -333,6 +333,16 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   const [marketPricesCsvUrl, setMarketPricesCsvUrl] = useState(
     dataHubConfig.marketPricesCsvUrl || ''
   );
+  const [exchangeRateSyp, setExchangeRateSyp] = useState<string>(
+    String(
+      typeof dataHubConfig.exchangeRateSyp === 'number' && dataHubConfig.exchangeRateSyp >= 1
+        ? dataHubConfig.exchangeRateSyp
+        : 145
+    )
+  );
+  const [adminWhatsappPhone, setAdminWhatsappPhone] = useState(
+    dataHubConfig.adminWhatsappPhone || ''
+  );
   const [colabUrl, setColabUrl] = useState(dataHubConfig.colabNotebookUrl || '');
   const [notesAr, setNotesAr] = useState(dataHubConfig.notesAr || '');
   const [notesEn, setNotesEn] = useState(dataHubConfig.notesEn || '');
@@ -340,6 +350,19 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   useEffect(() => {
     setMarketPricesCsvUrl(dataHubConfig.marketPricesCsvUrl || '');
   }, [dataHubConfig.marketPricesCsvUrl]);
+
+  useEffect(() => {
+    if (
+      typeof dataHubConfig.exchangeRateSyp === 'number' &&
+      dataHubConfig.exchangeRateSyp >= 1
+    ) {
+      setExchangeRateSyp(String(dataHubConfig.exchangeRateSyp));
+    }
+  }, [dataHubConfig.exchangeRateSyp]);
+
+  useEffect(() => {
+    setAdminWhatsappPhone(dataHubConfig.adminWhatsappPhone || '');
+  }, [dataHubConfig.adminWhatsappPhone]);
 
   // High-res 1024x1024 Presentation QR Code
   const PRESENTATION_URL = 'https://sy-agri-climate-platform.pages.dev';
@@ -774,8 +797,15 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     }
   };
 
+  const parseSafeExchangeRate = (raw: string | number): number => {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 1 && n <= 1_000_000) return n;
+    return 145;
+  };
+
   const handleSaveDataHub = async (e: React.FormEvent) => {
     e.preventDefault();
+    const safeRate = parseSafeExchangeRate(exchangeRateSyp);
     try {
       await setDoc(doc(db, 'appSettings', 'dataHub'), {
         isPublic: true,
@@ -783,12 +813,15 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         lookerStudioUrl: sanitizeText(lookerUrl, 500),
         googleSheetsCsvUrl: sanitizeText(sheetsUrl, 500),
         marketPricesCsvUrl: sanitizeText(marketPricesCsvUrl, 500),
+        exchangeRateSyp: safeRate,
+        adminWhatsappPhone: sanitizeText(adminWhatsappPhone, 32),
         colabNotebookUrl: sanitizeText(colabUrl, 500),
         notesAr: sanitizeText(notesAr || 'تكامل مباشر مع مركز البيانات', 500),
         notesEn: sanitizeText(notesEn || 'Direct Data Hub integration', 500),
         updatedAt: serverTimestamp(),
       });
-      setStatusMsg(isAr ? 'تم حفظ روابط مركز البيانات بنجاح.' : 'Data Hub settings saved.');
+      setExchangeRateSyp(String(safeRate));
+      setStatusMsg(isAr ? 'تم حفظ روابط مركز البيانات وسعر الصرف بنجاح.' : 'Data Hub settings saved.');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'appSettings/dataHub');
     }
@@ -796,12 +829,15 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 
   const handleSaveMarketPricesCsvUrl = async (nextUrl: string) => {
     const cleanUrl = sanitizeText(nextUrl, 500);
+    const safeRate = parseSafeExchangeRate(exchangeRateSyp || dataHubConfig.exchangeRateSyp || 145);
     await setDoc(doc(db, 'appSettings', 'dataHub'), {
       isPublic: true,
       tableauUrl: sanitizeText(tableauUrl || dataHubConfig.tableauUrl || '', 500),
       lookerStudioUrl: sanitizeText(lookerUrl || dataHubConfig.lookerStudioUrl || '', 500),
       googleSheetsCsvUrl: sanitizeText(sheetsUrl || dataHubConfig.googleSheetsCsvUrl || '', 500),
       marketPricesCsvUrl: cleanUrl,
+      exchangeRateSyp: safeRate,
+      adminWhatsappPhone: sanitizeText(adminWhatsappPhone || dataHubConfig.adminWhatsappPhone || '', 32),
       colabNotebookUrl: sanitizeText(colabUrl || dataHubConfig.colabNotebookUrl || '', 500),
       notesAr: sanitizeText(notesAr || dataHubConfig.notesAr || 'تكامل مباشر مع مركز البيانات', 500),
       notesEn: sanitizeText(notesEn || dataHubConfig.notesEn || 'Direct Data Hub integration', 500),
@@ -817,6 +853,33 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           ? 'تم إلغاء ربط رابط Google Sheets والعودة للأسعار المسجلة في المنصة.'
           : 'Cleared Google Sheets CSV URL.'
     );
+  };
+
+  const handleSaveExchangeRateSyp = async (nextRate: number) => {
+    const safeRate = parseSafeExchangeRate(nextRate);
+    try {
+      await setDoc(doc(db, 'appSettings', 'dataHub'), {
+        isPublic: true,
+        tableauUrl: sanitizeText(tableauUrl || dataHubConfig.tableauUrl || '', 500),
+        lookerStudioUrl: sanitizeText(lookerUrl || dataHubConfig.lookerStudioUrl || '', 500),
+        googleSheetsCsvUrl: sanitizeText(sheetsUrl || dataHubConfig.googleSheetsCsvUrl || '', 500),
+        marketPricesCsvUrl: sanitizeText(marketPricesCsvUrl || dataHubConfig.marketPricesCsvUrl || '', 500),
+        exchangeRateSyp: safeRate,
+        adminWhatsappPhone: sanitizeText(adminWhatsappPhone || dataHubConfig.adminWhatsappPhone || '', 32),
+        colabNotebookUrl: sanitizeText(colabUrl || dataHubConfig.colabNotebookUrl || '', 500),
+        notesAr: sanitizeText(notesAr || dataHubConfig.notesAr || 'تكامل مباشر مع مركز البيانات', 500),
+        notesEn: sanitizeText(notesEn || dataHubConfig.notesEn || 'Direct Data Hub integration', 500),
+        updatedAt: serverTimestamp(),
+      });
+      setExchangeRateSyp(String(safeRate));
+      setStatusMsg(
+        isAr
+          ? `تم اعتماد سعر الصرف (1$ = ${safeRate.toLocaleString('en-US')} ل.س جديدة) وتحديث أسعار باقات الشركاء فوراً.`
+          : `Saved global exchange rate ($1 = ${safeRate} New SYP) and synced Partner Packages.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'appSettings/dataHub');
+    }
   };
 
   const pendingCount = registrations.filter((r) => r.status === 'pending').length;
@@ -1823,6 +1886,39 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               </p>
             </div>
             <div>
+              <label className="block text-xs font-bold text-amber-200 mb-1">
+                {isAr
+                  ? 'سعر الصرف المعتمد للباقات والعمولات (ل.س جديدة / 1$)'
+                  : 'Global Exchange Rate (New SYP / $1)'}
+              </label>
+              <input
+                type="number"
+                min="1"
+                max="1000000"
+                step="0.5"
+                value={exchangeRateSyp}
+                onChange={(e) => setExchangeRateSyp(e.target.value)}
+                placeholder="145"
+                className="w-full h-10 px-3 rounded-lg bg-[#042316] border border-amber-400/45 text-xs font-mono-tabular text-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-emerald-200 mb-1">
+                {isAr
+                  ? 'رقم واتساب تفعيل باقات الشركاء (اختياري)'
+                  : 'Partner Activation WhatsApp (optional)'}
+              </label>
+              <input
+                type="tel"
+                dir="ltr"
+                maxLength={32}
+                value={adminWhatsappPhone}
+                onChange={(e) => setAdminWhatsappPhone(e.target.value)}
+                placeholder="+963 9XX XXX XXX"
+                className="w-full h-10 px-3 rounded-lg bg-[#042316] border border-emerald-400/40 text-xs font-mono-tabular text-white"
+              />
+            </div>
+            <div>
               <label className="block text-xs text-emerald-200 mb-1">Google Colab Notebook URL</label>
               <input
                 value={colabUrl}
@@ -1892,6 +1988,10 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           <AdminElsoLeadsTab
             lang={lang}
             elsoLeads={elsoLeads}
+            exchangeRateSyp={parseSafeExchangeRate(
+              exchangeRateSyp || dataHubConfig.exchangeRateSyp || 145
+            )}
+            onSaveExchangeRateSyp={handleSaveExchangeRateSyp}
             onStatusMessage={(msg) => setStatusMsg(msg)}
           />
         )}

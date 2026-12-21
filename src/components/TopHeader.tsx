@@ -454,7 +454,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             className="text-xs lg:text-sm font-bold text-[#052E1C]/85 hover:text-emerald-700 underline-offset-4 hover:underline inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
             <Handshake className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
-            <span>{isAr ? 'باقات الشركاء والصيدليات' : 'Partner & Pharmacy Plans'}</span>
+            <span>{isAr ? 'باقات الشركاء والخدمات' : 'Partner Packages & Services'}</span>
           </button>
         </nav>
 
@@ -610,7 +610,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           className="text-xs font-bold text-emerald-800 hover:text-emerald-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Handshake className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>{isAr ? 'باقات الشركاء والصيدليات' : 'Partner & Pharmacy Plans'}</span>
+          <span>{isAr ? 'باقات الشركاء والخدمات' : 'Partner Packages & Services'}</span>
         </button>
       </div>
 

@@ -284,13 +284,16 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'isPublic', 'tableauUrl', 'lookerStudioUrl', 'googleSheetsCsvUrl',
-          'marketPricesCsvUrl', 'colabNotebookUrl', 'notesAr', 'notesEn', 'updatedAt'
+          'marketPricesCsvUrl', 'exchangeRateSyp', 'adminWhatsappPhone',
+          'colabNotebookUrl', 'notesAr', 'notesEn', 'updatedAt'
         ])
         && data.isPublic is bool
         && data.tableauUrl is string && data.tableauUrl.size() <= 500
         && data.lookerStudioUrl is string && data.lookerStudioUrl.size() <= 500
         && data.googleSheetsCsvUrl is string && data.googleSheetsCsvUrl.size() <= 500
         && (!('marketPricesCsvUrl' in data) || (data.marketPricesCsvUrl is string && data.marketPricesCsvUrl.size() <= 500))
+        && (!('exchangeRateSyp' in data) || ((data.exchangeRateSyp is int || data.exchangeRateSyp is float) && data.exchangeRateSyp >= 1 && data.exchangeRateSyp <= 1000000))
+        && (!('adminWhatsappPhone' in data) || (data.adminWhatsappPhone is string && data.adminWhatsappPhone.size() <= 32))
         && data.colabNotebookUrl is string && data.colabNotebookUrl.size() <= 500
         && data.notesAr is string && data.notesAr.size() <= 500
         && data.notesEn is string && data.notesEn.size() <= 500
