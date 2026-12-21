@@ -18,6 +18,7 @@ import {
   ELSO_CLIMATE_2021_2025,
   ElsoApplicationType,
   calculateElsoSizing,
+  estimatePumpLoadKwFromArea,
 } from '../data/elsoDataset';
 import { ElsoLeadModal } from './ElsoLeadModal';
 
@@ -27,12 +28,17 @@ interface ElsoSizingEngineProps {
   onSelectGov: (govId: string) => void;
   onSendSpecsToChat: (summarySubject: string) => void;
   onSolarCalculated?: (application: ElsoApplicationType) => void;
-  externalAppPreset?: { application: ElsoApplicationType; nonce: number } | null;
+  externalAppPreset?: {
+    application: ElsoApplicationType;
+    farmAreaDunams?: number;
+    nonce: number;
+  } | null;
   simplifiedMode?: boolean;
   embedded?: boolean;
   defaultFarmerName?: string;
   defaultFarmerPhone?: string;
   defaultRegionName?: string;
+  defaultFarmAreaDunams?: number;
 }
 
 export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
@@ -47,25 +53,63 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
   defaultFarmerName = '',
   defaultFarmerPhone = '',
   defaultRegionName = '',
+  defaultFarmAreaDunams = 0,
 }) => {
   const isAr = lang === 'ar';
   const [leadModalOpen, setLeadModalOpen] = useState(false);
-  const [application, setApplication] = useState<ElsoApplicationType>('greenhouse_heating');
-  const [loadKw, setLoadKw] = useState<number>(ELSO_APPLICATIONS.greenhouse_heating.defaultLoadKw);
-  const [operatingHours, setOperatingHours] = useState<number>(
-    ELSO_APPLICATIONS.greenhouse_heating.defaultHours
+  const [application, setApplication] = useState<ElsoApplicationType>(
+    externalAppPreset?.application || (defaultFarmAreaDunams > 0 ? 'irrigation_pumps' : 'greenhouse_heating')
   );
+  const [farmAreaDunamsInput, setFarmAreaDunamsInput] = useState<string>(() => {
+    const initialArea = externalAppPreset?.farmAreaDunams ?? defaultFarmAreaDunams;
+    return initialArea && initialArea > 0 ? String(initialArea) : '';
+  });
+  const [loadKw, setLoadKw] = useState<number>(() => {
+    const initialApp =
+      externalAppPreset?.application ||
+      (defaultFarmAreaDunams > 0 ? 'irrigation_pumps' : 'greenhouse_heating');
+    const initialArea = externalAppPreset?.farmAreaDunams ?? defaultFarmAreaDunams;
+    if (initialApp === 'irrigation_pumps' && initialArea && initialArea > 0) {
+      return estimatePumpLoadKwFromArea(initialArea);
+    }
+    return ELSO_APPLICATIONS[initialApp].defaultLoadKw;
+  });
+  const [operatingHours, setOperatingHours] = useState<number>(() => {
+    const initialApp =
+      externalAppPreset?.application ||
+      (defaultFarmAreaDunams > 0 ? 'irrigation_pumps' : 'greenhouse_heating');
+    return ELSO_APPLICATIONS[initialApp].defaultHours;
+  });
+  const [prefillBannerArea, setPrefillBannerArea] = useState<number | null>(() => {
+    if (externalAppPreset?.farmAreaDunams && externalAppPreset.farmAreaDunams > 0) {
+      return externalAppPreset.farmAreaDunams;
+    }
+    return null;
+  });
 
-  const handleApplicationChange = (nextApp: ElsoApplicationType) => {
+  const handleApplicationChange = (nextApp: ElsoApplicationType, areaOverride?: number) => {
     setApplication(nextApp);
-    setLoadKw(ELSO_APPLICATIONS[nextApp].defaultLoadKw);
+    const effectiveArea = areaOverride ?? (Number(farmAreaDunamsInput) || 0);
+    if (nextApp === 'irrigation_pumps' && effectiveArea > 0) {
+      setLoadKw(estimatePumpLoadKwFromArea(effectiveArea));
+    } else {
+      setLoadKw(ELSO_APPLICATIONS[nextApp].defaultLoadKw);
+    }
     setOperatingHours(ELSO_APPLICATIONS[nextApp].defaultHours);
     onSolarCalculated?.(nextApp);
   };
 
   useEffect(() => {
     if (!externalAppPreset) return;
-    handleApplicationChange(externalAppPreset.application);
+    const presetArea = externalAppPreset.farmAreaDunams;
+    if (typeof presetArea === 'number' && presetArea > 0) {
+      setFarmAreaDunamsInput(String(presetArea));
+      setPrefillBannerArea(presetArea);
+      handleApplicationChange(externalAppPreset.application, presetArea);
+    } else {
+      setPrefillBannerArea(null);
+      handleApplicationChange(externalAppPreset.application);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalAppPreset]);
 
@@ -212,6 +256,60 @@ export const ElsoSizingEngine: React.FC<ElsoSizingEngineProps> = ({
                   );
                 })}
               </select>
+            </div>
+
+            {prefillBannerArea !== null && prefillBannerArea > 0 && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl bg-emerald-50 border border-emerald-300/80 px-3.5 py-2.5 text-xs font-bold text-emerald-900 leading-relaxed"
+              >
+                {isAr
+                  ? `✅ تم تعبئة محافظة ${gov.nameAr} ومساحة مزرعتك (${prefillBannerArea} دونم) تلقائياً — استطاعة المضخة المقترحة ${loadKw} kW (يمكنك تعديلها حسب عمق البئر).`
+                  : `✅ Auto-filled ${gov.nameEn} and your farm area (${prefillBannerArea} dunams) — suggested pump load ${loadKw} kW (adjustable for well depth).`}
+              </div>
+            )}
+
+            {/* 1b. Farm Area (Dunams) — optional estimator driving irrigation pump load */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="elso-farm-area"
+                  className="block text-xs font-bold text-[#052E1C]"
+                >
+                  {isAr ? 'مساحة المزرعة (بالدونم)' : 'Farm Area (Dunams)'}
+                </label>
+                {Number(farmAreaDunamsInput) > 0 && (
+                  <span className="text-[11px] font-bold text-emerald-700 font-mono-tabular">
+                    {isAr
+                      ? `تقدير المضخة: ~${estimatePumpLoadKwFromArea(Number(farmAreaDunamsInput))} kW`
+                      : `Est. pump: ~${estimatePumpLoadKwFromArea(Number(farmAreaDunamsInput))} kW`}
+                  </span>
+                )}
+              </div>
+              <input
+                id="elso-farm-area"
+                type="number"
+                min={0}
+                max={100000}
+                step="any"
+                value={farmAreaDunamsInput}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setFarmAreaDunamsInput(raw);
+                  const areaVal = Number(raw);
+                  if (Number.isFinite(areaVal) && areaVal > 0) {
+                    const estKw = estimatePumpLoadKwFromArea(areaVal);
+                    setApplication('irrigation_pumps');
+                    setLoadKw(estKw);
+                    setOperatingHours(ELSO_APPLICATIONS.irrigation_pumps.defaultHours);
+                    setPrefillBannerArea(null);
+                    onSolarCalculated?.('irrigation_pumps');
+                  }
+                }}
+                placeholder={isAr ? 'مثال: 15 (يحسب استطاعة المضخة تلقائياً)' : 'e.g. 15 (auto-estimates pump kW)'}
+                className="w-full h-10 px-3 rounded-xl border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+              />
             </div>
 
             {/* 2. Agricultural Application Type */}

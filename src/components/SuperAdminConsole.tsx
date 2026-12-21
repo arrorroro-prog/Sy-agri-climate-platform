@@ -72,6 +72,7 @@ import { AdminActivityChart } from './AdminActivityChart';
 import { AdminElsoLeadsTab } from './AdminElsoLeadsTab';
 import { AdminFinanceTab } from './AdminFinanceTab';
 import { AdminMarketTab } from './AdminMarketTab';
+import { AdminQuickMarketingKit } from './AdminQuickMarketingKit';
 
 interface SuperAdminConsoleProps {
   lang: Language;
@@ -2004,6 +2005,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             onNotify={setStatusMsg}
           />
         )}
+
+        {/* Quick Marketing Kit (Super Admin Only) */}
+        <AdminQuickMarketingKit lang={lang} onStatusMessage={setStatusMsg} />
 
         {/* Smart Marketing Bulletin Scheduler (Admin Only) */}
         <div className="mt-6 bg-white/5 border border-emerald-400/25 rounded-2xl p-5 space-y-4">

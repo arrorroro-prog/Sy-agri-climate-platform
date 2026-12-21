@@ -34,12 +34,14 @@ interface MandatoryRegistrationModalProps {
   onRetryConnection: () => void;
   onSignOut: () => void;
   onContinue?: () => void;
+  onOpenElsoCalculator?: (payload: { governorateId: string; areaDunams: number }) => void;
   onOpenPrivacyPolicy?: () => void;
   onSubmitted: (payload: {
     entityType: EntityType;
     fullName: string;
     phone: string;
     governorateId: string;
+    areaDunams: number;
     unlockedFarmerProfile?: UnlockedFarmProfile;
   }) => void;
 }
@@ -53,6 +55,7 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
   onRetryConnection,
   onSignOut,
   onContinue,
+  onOpenElsoCalculator,
   onOpenPrivacyPolicy,
   onSubmitted,
 }) => {
@@ -64,12 +67,15 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
   );
   const [phone, setPhone] = useState('');
   const [entityType, setEntityType] = useState<EntityType>('farmer');
+  const [areaDunams, setAreaDunams] = useState('');
   const [tradeSector, setTradeSector] = useState('خضار وفواكه');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [submittedState, setSubmittedState] = useState<{
     entityType: EntityType;
     fullName: string;
+    governorateId: string;
+    areaDunams: number;
   } | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -133,6 +139,13 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
       200
     );
 
+    const parsedArea =
+      entityType === 'farmer' ? Number(areaDunams) : 0;
+    const safeAreaDunams =
+      entityType === 'farmer' && Number.isFinite(parsedArea) && parsedArea > 0
+        ? Math.min(100000, parsedArea)
+        : 0;
+
     setSubmitting(true);
     try {
       await addDoc(collection(db, 'registrations'), {
@@ -145,7 +158,7 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
         localityAddress: localityLabel,
         cropOrSpecialty: sanitizeText(specialtyLabel, 80),
         season: 'all',
-        areaDunams: 0,
+        areaDunams: safeAreaDunams,
         irrigationSystem: entityType === 'farmer' ? 'drip' : 'advisory',
         lat: safeCoords.lat,
         lng: safeCoords.lng,
@@ -163,7 +176,7 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
               localityAddress: localityLabel,
               cropOrSpecialty: 'olives',
               season: 'all',
-              areaDunams: 0,
+              areaDunams: safeAreaDunams,
               irrigationSystem: 'drip',
               wellDepth: 40,
               savedToCloud: true,
@@ -171,12 +184,18 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
             }
           : undefined;
 
-      setSubmittedState({ entityType, fullName: cleanName });
+      setSubmittedState({
+        entityType,
+        fullName: cleanName,
+        governorateId: gov.id,
+        areaDunams: safeAreaDunams,
+      });
       onSubmitted({
         entityType,
         fullName: cleanName,
         phone: cleanPhone,
         governorateId: gov.id,
+        areaDunams: safeAreaDunams,
         unlockedFarmerProfile,
       });
     } catch (error) {
@@ -341,33 +360,54 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                       ? `شكراً لك ${submittedState.fullName}. سيظهر طلبك في تبويب طلبات الاعتماد لدى المشرفة العليا، وستتفعّل صلاحياتك الكاملة فور الموافقة.`
                       : `Thank you, ${submittedState.fullName}. Your request is now visible in the admin approvals queue for review.`}
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                {onContinue && (
+              <div className="flex flex-col items-center justify-center gap-2.5 pt-1">
+                {submittedState.entityType === 'farmer' && onOpenElsoCalculator && (
                   <button
                     type="button"
-                    onClick={onContinue}
-                    className="px-4 py-2 rounded-xl gloss-emerald text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                    onClick={() =>
+                      onOpenElsoCalculator({
+                        governorateId: submittedState.governorateId,
+                        areaDunams: submittedState.areaDunams,
+                      })
+                    }
+                    className="w-full min-h-[44px] px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E1C] border border-amber-500/40 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-md transition-colors"
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>
-                      {submittedState.entityType === 'farmer'
-                        ? isAr
-                          ? 'متابعة إلى المنصة'
-                          : 'Continue to Platform'
-                        : isAr
-                          ? 'تصفح التوقعات والحاسبة'
-                          : 'Browse Forecasts & Calculator'}
+                      {isAr
+                        ? 'احسب منظومة الطاقة والري لمزرعتك الآن (ELSO) ⚡'
+                        : 'Calculate Your Farm Solar & Irrigation System (ELSO) ⚡'}
                     </span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={onSignOut}
-                  className="px-4 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
-                </button>
+
+                <div className="flex flex-wrap items-center justify-center gap-2.5 w-full">
+                  {onContinue && (
+                    <button
+                      type="button"
+                      onClick={onContinue}
+                      className="px-4 py-2 rounded-xl gloss-emerald text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        {submittedState.entityType === 'farmer'
+                          ? isAr
+                            ? 'متابعة إلى المنصة'
+                            : 'Continue to Platform'
+                          : isAr
+                            ? 'تصفح التوقعات والحاسبة'
+                            : 'Browse Forecasts & Calculator'}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="px-4 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
@@ -501,6 +541,46 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                   })}
                 </div>
               </div>
+
+              {/* Farmer Area (Dunams) + Smart ELSO Alert (shown only when farmer is selected) */}
+              {entityType === 'farmer' && (
+                <div className="space-y-2.5">
+                  <div>
+                    <label
+                      htmlFor="reg-modal-area-dunams"
+                      className="block text-xs font-bold text-[#052E1C] mb-1.5"
+                    >
+                      {isAr ? 'مساحة المزرعة (بالدونم)' : 'Farm Area (Dunams)'}
+                      <span className="text-[#052E1C]/50 font-semibold ms-1">
+                        {isAr ? '(اختياري)' : '(Optional)'}
+                      </span>
+                    </label>
+                    <div className="relative">
+                      <Sprout className="w-4 h-4 text-emerald-700 absolute top-3 start-3 pointer-events-none" />
+                      <input
+                        id="reg-modal-area-dunams"
+                        type="number"
+                        min={0}
+                        max={100000}
+                        step="any"
+                        value={areaDunams}
+                        onChange={(e) => setAreaDunams(e.target.value)}
+                        placeholder={isAr ? 'مثال: 15' : 'e.g. 15'}
+                        className="w-full h-10 ps-9 pe-3 rounded-xl border border-[#052E1C]/20 bg-white text-sm font-mono-tabular text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    role="note"
+                    className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-bold text-emerald-900 leading-relaxed"
+                  >
+                    {isAr
+                      ? '☀️ تنبيه ذكي: بصفتك مزارعاً، يمكنك فور التسجيل استخدام حاسبة ELSO مجاناً لحساب استطاعة مضخة الري وألواح الطاقة الشمسية المناسبة لمساحة مزرعتك.'
+                      : '☀️ Smart tip: As a farmer, right after registering you can use the ELSO calculator for free to size the irrigation pump and solar panels for your farm area.'}
+                  </div>
+                </div>
+              )}
 
               {/* Merchant Trade Sector (shown only when merchant is selected) */}
               {entityType === 'merchant' && (

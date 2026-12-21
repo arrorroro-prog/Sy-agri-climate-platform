@@ -250,6 +250,15 @@ export const ELSO_CLIMATE_2021_2025: Record<string, ElsoGovernorateClimate2021_2
   },
 };
 
+export function estimatePumpLoadKwFromArea(areaDunams: number): number {
+  if (!Number.isFinite(areaDunams) || areaDunams <= 0) {
+    return ELSO_APPLICATIONS.irrigation_pumps.defaultLoadKw;
+  }
+  const rawKw = areaDunams * 0.45;
+  const roundedHalf = Math.round(rawKw * 2) / 2;
+  return Math.max(1, Math.min(500, roundedHalf));
+}
+
 export function calculateElsoSizing(
   governorateId: string,
   govNameAr: string,

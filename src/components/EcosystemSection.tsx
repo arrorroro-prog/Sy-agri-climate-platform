@@ -88,6 +88,7 @@ interface EcosystemSectionProps {
   onRequireSignIn: () => void;
   onOpenPrivacyPolicy?: () => void;
   onOpenChatTopic: (topic: 'agronomy' | 'support', subject: string, targetUid?: string) => void;
+  onOpenElsoCalculator?: (payload: { governorateId: string; areaDunams: number }) => void;
   embedded?: boolean;
 }
 
@@ -109,6 +110,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   onRequireSignIn,
   onOpenPrivacyPolicy,
   onOpenChatTopic,
+  onOpenElsoCalculator,
   embedded = false,
 }) => {
   const isAr = lang === 'ar';
@@ -129,7 +131,13 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   const [lat, setLat] = useState(selectedGov.lat);
   const [lng, setLng] = useState(selectedGov.lng);
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: 'ok' | 'err';
+    msg: string;
+    showElsoCta?: boolean;
+    govId?: string;
+    areaDunams?: number;
+  } | null>(null);
 
   // Pharmacy Advisory Form State
   const [advCategory, setAdvCategory] = useState<'preventive' | 'supply'>('preventive');
@@ -253,6 +261,9 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         msg: isAr
           ? 'تم تسجيل بيانات مزرعتك وتفعيل التقدير الذكي (ELSO) والتنبيهات المخصصة لمحافظتك ومحصولك فوراً!'
           : 'Farm details registered! Your personalized ELSO Smart Estimator and tailored alerts are now unlocked.',
+        showElsoCta: true,
+        govId: resolvedGov.id,
+        areaDunams: safeArea,
       });
       setSubmitting(false);
       return;
@@ -288,6 +299,9 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
           msg: isAr
             ? 'تم تسجيل مزرعتك وحفظها بنجاح، وتفعيل التقدير الذكي (ELSO) والتنبيهات المخصصة لمزرعتك فوراً!'
             : 'Registration saved! Your personalized ELSO Smart Estimator results and tailored alerts are now unlocked.',
+          showElsoCta: true,
+          govId: resolvedGov.id,
+          areaDunams: safeArea,
         });
       } else {
         onRegistrationSubmitted?.();
@@ -649,21 +663,32 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
 
                 {entityType === 'farmer' && (
                   <>
-                    <div>
-                      <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
-                        {isAr ? 'المساحة المزروعة (دونم)' : 'Cultivated Area (Dunams)'}
-                      </label>
-                      <input
-                        type="number"
-                        required
-                        min={1}
-                        max={100000}
-                        step="any"
-                        value={areaDunams}
-                        onChange={(e) => setAreaDunams(e.target.value)}
-                        placeholder={isAr ? 'مثال: 25' : 'e.g. 25'}
-                        className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular focus:outline-none focus:border-emerald-600"
-                      />
+                    <div className="sm:col-span-2 space-y-2.5">
+                      <div>
+                        <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
+                          {isAr ? 'مساحة المزرعة (بالدونم)' : 'Farm Area (Dunams)'}
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          min={1}
+                          max={100000}
+                          step="any"
+                          value={areaDunams}
+                          onChange={(e) => setAreaDunams(e.target.value)}
+                          placeholder={isAr ? 'مثال: 25' : 'e.g. 25'}
+                          className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular focus:outline-none focus:border-emerald-600"
+                        />
+                      </div>
+
+                      <div
+                        role="note"
+                        className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-bold text-emerald-900 leading-relaxed"
+                      >
+                        {isAr
+                          ? '☀️ تنبيه ذكي: بصفتك مزارعاً، يمكنك فور التسجيل استخدام حاسبة ELSO مجاناً لحساب استطاعة مضخة الري وألواح الطاقة الشمسية المناسبة لمساحة مزرعتك.'
+                          : '☀️ Smart tip: As a farmer, right after registering you can use the ELSO calculator for free to size the irrigation pump and solar panels for your farm area.'}
+                      </div>
                     </div>
 
                     <div>
@@ -684,7 +709,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                       </select>
                     </div>
 
-                    <div className="sm:col-span-2">
+                    <div>
                       <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
                         {isAr
                           ? 'عمق البئر / الرفع الهيدروليكي بالمتر'
@@ -878,13 +903,33 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
 
               {feedback && (
                 <div
-                  className={`p-3 rounded-xl text-xs font-semibold ${
+                  className={`p-3.5 rounded-xl text-xs font-semibold space-y-2.5 ${
                     feedback.type === 'ok'
                       ? 'bg-emerald-50 text-emerald-900 border border-emerald-600/30'
                       : 'bg-red-50 text-red-900 border border-red-300'
                   }`}
                 >
-                  {feedback.msg}
+                  <div>{feedback.msg}</div>
+                  {feedback.type === 'ok' &&
+                    feedback.showElsoCta &&
+                    onOpenElsoCalculator && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenElsoCalculator({
+                            governorateId: feedback.govId || governorateId,
+                            areaDunams: feedback.areaDunams ?? (Number(areaDunams) || 0),
+                          })
+                        }
+                        className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E1C] border border-amber-500/40 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-sm transition-colors"
+                      >
+                        <span>
+                          {isAr
+                            ? 'احسب منظومة الطاقة والري لمزرعتك الآن (ELSO) ⚡'
+                            : 'Calculate Your Farm Solar & Irrigation System (ELSO) ⚡'}
+                        </span>
+                      </button>
+                    )}
                 </div>
               )}
 

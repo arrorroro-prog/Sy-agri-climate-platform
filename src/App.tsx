@@ -190,6 +190,7 @@ function MainPlatform() {
   // User-scoped collections
   const [myRegistrations, setMyRegistrations] = useState<RegistrationRecord[]>([]);
   const [myRegsLoadedUid, setMyRegsLoadedUid] = useState<string | null>(null);
+  const [sessionSubmittedRegUid, setSessionSubmittedRegUid] = useState<string | null>(null);
   const [awaitingPostSubmitAck, setAwaitingPostSubmitAck] = useState(false);
   const [approvedRole, setApprovedRole] = useState<ApprovedRoleRecord | null>(null);
   const [chatThreads, setChatThreads] = useState<ChatThreadRecord[]>([]);
@@ -339,7 +340,7 @@ function MainPlatform() {
     !isSuperAdmin &&
     (firestoreOnline !== true ||
       myRegsLoadedUid !== user?.uid ||
-      myRegistrations.length === 0 ||
+      (myRegistrations.length === 0 && sessionSubmittedRegUid !== user?.uid) ||
       awaitingPostSubmitAck);
 
   const hasPendingRegistration =
@@ -399,6 +400,7 @@ function MainPlatform() {
       if (!currentUser) {
         setRequestedRole('farmer');
         setMyRegsLoadedUid(null);
+        setSessionSubmittedRegUid(null);
         setAwaitingPostSubmitAck(false);
         pendingRoleTargetRef.current = null;
         return;
@@ -1400,6 +1402,7 @@ function MainPlatform() {
     pendingRoleTargetRef.current = null;
     setRequestedRole('farmer');
     setAwaitingPostSubmitAck(false);
+    setSessionSubmittedRegUid(null);
     setMyRegsLoadedUid(null);
     setChatOpen(false);
     await logoutUser();
@@ -1451,6 +1454,7 @@ function MainPlatform() {
   });
   const [elsoPreset, setElsoPreset] = useState<{
     application: ElsoApplicationType;
+    farmAreaDunams?: number;
     nonce: number;
   } | null>(null);
 
@@ -1458,6 +1462,27 @@ function MainPlatform() {
     setSelectedGovId(govId);
     setElsoPreset({ application, nonce: Date.now() });
     navigateToTab('solar', 'elso-section');
+  };
+
+  const handleOpenElsoFromRegistration = (payload: {
+    governorateId: string;
+    areaDunams: number;
+  }) => {
+    if (user?.uid) {
+      setSessionSubmittedRegUid(user.uid);
+    }
+    setAwaitingPostSubmitAck(false);
+    setRequestedRole('farmer');
+    setSelectedGovId(payload.governorateId);
+    setElsoPreset({
+      application: 'irrigation_pumps',
+      farmAreaDunams: payload.areaDunams > 0 ? payload.areaDunams : undefined,
+      nonce: Date.now(),
+    });
+    setActiveMainTab('solar');
+    window.setTimeout(() => {
+      scrollToSection('elso-section');
+    }, 100);
   };
 
   const mainTabs = useMemo<
@@ -1956,6 +1981,7 @@ function MainPlatform() {
                     defaultFarmerName={unlockedFarmProfile?.fullName || user?.displayName || ''}
                     defaultFarmerPhone={unlockedFarmProfile?.phone || ''}
                     defaultRegionName={unlockedFarmProfile?.localityAddress || ''}
+                    defaultFarmAreaDunams={unlockedFarmProfile?.areaDunams || 0}
                   />
 
                   <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
@@ -2066,6 +2092,7 @@ function MainPlatform() {
                     onOpenChatTopic={(topic, subject, targetUid) =>
                       openGuidedChat(topic, subject, targetUid || 'support_admin')
                     }
+                    onOpenElsoCalculator={handleOpenElsoFromRegistration}
                     embedded={true}
                   />
 
@@ -2338,8 +2365,10 @@ function MainPlatform() {
           }}
           onSignOut={() => void handleSignOutToFarmer()}
           onContinue={() => setAwaitingPostSubmitAck(false)}
+          onOpenElsoCalculator={handleOpenElsoFromRegistration}
           onOpenPrivacyPolicy={() => setPrivacyPolicyOpen(true)}
           onSubmitted={(payload) => {
+            setSessionSubmittedRegUid(user.uid);
             setAwaitingPostSubmitAck(true);
             setSelectedGovId(payload.governorateId);
             recordVisitorAction('registration');
