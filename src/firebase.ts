@@ -6,14 +6,27 @@ import {
   enableNetwork,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   setLogLevel,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createFirestoreInstance() {
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalAutoDetectLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const SUPER_ADMIN_EMAIL = 'a.r.r.orroro@gmail.com';
 
@@ -48,6 +61,11 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isTransientTargetIdError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return msg.includes('Target ID already exists');
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -74,6 +92,20 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function handleSnapshotError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+  onTransientTargetCollision?: () => void
+): void {
+  if (isTransientTargetIdError(error)) {
+    console.warn(`Firestore transient stream collision on ${path ?? 'unknown'}; retrying listener.`);
+    onTransientTargetCollision?.();
+    return;
+  }
+  handleFirestoreError(error, operationType, path);
+}
+
 async function probeFirestoreRest(timeoutMs = 3500): Promise<'ok' | 'bad-config' | 'unreachable'> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return 'unreachable';
@@ -94,9 +126,16 @@ async function probeFirestoreRest(timeoutMs = 3500): Promise<'ok' | 'bad-config'
   }
 }
 
+let networkDisabledByFallback = false;
+let lastKnownOnline: boolean | null = null;
+
 async function enterOfflineFallback(reason: string): Promise<false> {
   setLogLevel('silent');
-  await disableNetwork(db).catch(() => {});
+  lastKnownOnline = false;
+  if (!networkDisabledByFallback) {
+    networkDisabledByFallback = true;
+    await disableNetwork(db).catch(() => {});
+  }
   console.warn(reason);
   return false;
 }
@@ -104,6 +143,7 @@ async function enterOfflineFallback(reason: string): Promise<false> {
 export async function testConnection(): Promise<boolean> {
   const restState = await probeFirestoreRest(3500);
   if (restState === 'bad-config') {
+    lastKnownOnline = false;
     console.error('Please check your Firebase configuration.');
     return false;
   }
@@ -135,6 +175,8 @@ export async function testConnection(): Promise<boolean> {
 
     if (outcome === 'connected') {
       setLogLevel('error');
+      lastKnownOnline = true;
+      networkDisabledByFallback = false;
       return true;
     }
 
@@ -150,21 +192,71 @@ export async function testConnection(): Promise<boolean> {
 }
 
 let connectionPromise: Promise<boolean> = testConnection();
+let activeRetryPromise: Promise<boolean> | null = null;
 
 export function whenFirestoreReady(): Promise<boolean> {
   return connectionPromise;
 }
 
 export async function retryFirestoreConnection(): Promise<boolean> {
-  setLogLevel('error');
-  await enableNetwork(db).catch(() => {});
-  connectionPromise = testConnection();
-  return connectionPromise;
+  if (activeRetryPromise) {
+    return activeRetryPromise;
+  }
+  activeRetryPromise = (async () => {
+    const initialOk = await connectionPromise.catch(() => false);
+    if (initialOk && lastKnownOnline === true) {
+      return true;
+    }
+    setLogLevel('error');
+    if (networkDisabledByFallback) {
+      networkDisabledByFallback = false;
+      await enableNetwork(db).catch(() => {});
+    }
+    connectionPromise = testConnection();
+    return connectionPromise;
+  })().finally(() => {
+    activeRetryPromise = null;
+  });
+  return activeRetryPromise;
 }
 
-export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+let activeSignInPromise: Promise<User | null> | null = null;
+
+function isBenignPopupRaceError(error: unknown): boolean {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'auth/cancelled-popup-request' ||
+    code === 'auth/popup-closed-by-user' ||
+    msg.includes('Pending promise was never set')
+  );
+}
+
+export async function signInWithGoogle(): Promise<User | null> {
+  if (activeSignInPromise) {
+    return activeSignInPromise;
+  }
+  activeSignInPromise = (async () => {
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      return result.user;
+    } catch (error) {
+      // Firebase Auth 13.x can fire PopupOperation.reject twice during iframe/popup close races
+      if (isBenignPopupRaceError(error)) {
+        if (auth.currentUser) {
+          return auth.currentUser;
+        }
+        return null;
+      }
+      throw error;
+    }
+  })().finally(() => {
+    activeSignInPromise = null;
+  });
+  return activeSignInPromise;
 }
 
 export async function logoutUser(): Promise<void> {

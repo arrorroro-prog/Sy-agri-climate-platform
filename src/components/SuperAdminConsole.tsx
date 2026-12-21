@@ -73,6 +73,7 @@ import { AdminElsoLeadsTab } from './AdminElsoLeadsTab';
 import { AdminFinanceTab } from './AdminFinanceTab';
 import { AdminMarketTab } from './AdminMarketTab';
 import { AdminQuickMarketingKit } from './AdminQuickMarketingKit';
+import { DEFAULT_SHIPPING_RATES_CSV_URL } from '../utils/shippingRatesCsv';
 
 interface SuperAdminConsoleProps {
   lang: Language;
@@ -334,6 +335,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   const [marketPricesCsvUrl, setMarketPricesCsvUrl] = useState(
     dataHubConfig.marketPricesCsvUrl || ''
   );
+  const [shippingRatesCsvUrl, setShippingRatesCsvUrl] = useState(
+    dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL
+  );
   const [exchangeRateSyp, setExchangeRateSyp] = useState<string>(
     String(
       typeof dataHubConfig.exchangeRateSyp === 'number' && dataHubConfig.exchangeRateSyp >= 1
@@ -351,6 +355,12 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   useEffect(() => {
     setMarketPricesCsvUrl(dataHubConfig.marketPricesCsvUrl || '');
   }, [dataHubConfig.marketPricesCsvUrl]);
+
+  useEffect(() => {
+    setShippingRatesCsvUrl(
+      dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL
+    );
+  }, [dataHubConfig.shippingRatesCsvUrl]);
 
   useEffect(() => {
     if (
@@ -814,6 +824,10 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         lookerStudioUrl: sanitizeText(lookerUrl, 500),
         googleSheetsCsvUrl: sanitizeText(sheetsUrl, 500),
         marketPricesCsvUrl: sanitizeText(marketPricesCsvUrl, 500),
+        shippingRatesCsvUrl: sanitizeText(
+          shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL,
+          500
+        ),
         exchangeRateSyp: safeRate,
         adminWhatsappPhone: sanitizeText(adminWhatsappPhone, 32),
         colabNotebookUrl: sanitizeText(colabUrl, 500),
@@ -837,6 +851,10 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       lookerStudioUrl: sanitizeText(lookerUrl || dataHubConfig.lookerStudioUrl || '', 500),
       googleSheetsCsvUrl: sanitizeText(sheetsUrl || dataHubConfig.googleSheetsCsvUrl || '', 500),
       marketPricesCsvUrl: cleanUrl,
+      shippingRatesCsvUrl: sanitizeText(
+        shippingRatesCsvUrl || dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL,
+        500
+      ),
       exchangeRateSyp: safeRate,
       adminWhatsappPhone: sanitizeText(adminWhatsappPhone || dataHubConfig.adminWhatsappPhone || '', 32),
       colabNotebookUrl: sanitizeText(colabUrl || dataHubConfig.colabNotebookUrl || '', 500),
@@ -865,6 +883,10 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         lookerStudioUrl: sanitizeText(lookerUrl || dataHubConfig.lookerStudioUrl || '', 500),
         googleSheetsCsvUrl: sanitizeText(sheetsUrl || dataHubConfig.googleSheetsCsvUrl || '', 500),
         marketPricesCsvUrl: sanitizeText(marketPricesCsvUrl || dataHubConfig.marketPricesCsvUrl || '', 500),
+        shippingRatesCsvUrl: sanitizeText(
+          shippingRatesCsvUrl || dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL,
+          500
+        ),
         exchangeRateSyp: safeRate,
         adminWhatsappPhone: sanitizeText(adminWhatsappPhone || dataHubConfig.adminWhatsappPhone || '', 32),
         colabNotebookUrl: sanitizeText(colabUrl || dataHubConfig.colabNotebookUrl || '', 500),
@@ -1884,6 +1906,31 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                 {isAr
                   ? 'الأعمدة الثمانية: المحافظة، المنطقة / الصنف، المحصول، السعر الأدنى (ل.س جديدة)، السعر الأعلى (ل.س جديدة)، وحدة القياس، ملاحظات الجودة والطن، تاريخ التحديث.'
                   : '8 columns: Governorate, Region/Variety, Crop, Min Price, Max Price, Unit, Quality Notes, Updated Date.'}
+              </p>
+            </div>
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="admin-shipping-rates-csv-url"
+                className="block text-xs font-bold text-sky-200 mb-1"
+              >
+                {isAr
+                  ? 'رابط جدول تسعيرة الشحن (CSV)'
+                  : 'Shipping Rates Sheet URL (CSV)'}
+              </label>
+              <input
+                id="admin-shipping-rates-csv-url"
+                type="url"
+                dir="ltr"
+                maxLength={500}
+                value={shippingRatesCsvUrl}
+                onChange={(e) => setShippingRatesCsvUrl(e.target.value)}
+                placeholder={DEFAULT_SHIPPING_RATES_CSV_URL}
+                className="w-full h-10 px-3 rounded-lg bg-[#042316] border border-sky-400/45 text-xs font-mono-tabular text-white"
+              />
+              <p className="text-[11px] text-white/60 mt-1">
+                {isAr
+                  ? 'يُستخدم تلقائياً داخل حاسبة الشحن المبرد في نافذة «احجز كمية 📦» لحساب متوسط تكلفة الطن ومدة الوصول وأجرة البراد (مع بيانات احتياطية مدمجة عند بطء الإنترنت).'
+                  : 'Powers the cold-shipping calculator inside Reserve Quantity modal with built-in fallback rates.'}
               </p>
             </div>
             <div>

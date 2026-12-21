@@ -64,6 +64,8 @@ interface DirectMarketSectionProps {
   listings: MarketListingRecord[];
   referencePrices?: ReferencePriceRecord[];
   marketPricesCsvUrl?: string;
+  shippingRatesCsvUrl?: string;
+  exchangeRateSyp?: number;
   onRequireSignIn: () => void;
   onStartMarketChat: (listing: MarketListingRecord) => void;
   embedded?: boolean;
@@ -97,6 +99,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   listings,
   referencePrices = [],
   marketPricesCsvUrl = '',
+  shippingRatesCsvUrl = '',
+  exchangeRateSyp = 145,
   onRequireSignIn,
   onStartMarketChat,
   embedded = false,
@@ -2159,6 +2163,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           lang={lang}
           listing={reserveTarget}
           defaultBuyerName={approvedRole?.displayName || user?.displayName || ''}
+          shippingRatesCsvUrl={shippingRatesCsvUrl}
+          exchangeRateSyp={exchangeRateSyp}
           onClose={() => setReserveTarget(null)}
         />
       )}

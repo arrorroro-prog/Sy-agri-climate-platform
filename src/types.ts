@@ -248,6 +248,7 @@ export interface DataHubConfigRecord {
   lookerStudioUrl: string;
   googleSheetsCsvUrl: string;
   marketPricesCsvUrl?: string;
+  shippingRatesCsvUrl?: string;
   exchangeRateSyp?: number;
   adminWhatsappPhone?: string;
   colabNotebookUrl: string;

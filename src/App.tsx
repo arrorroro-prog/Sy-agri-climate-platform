@@ -18,6 +18,7 @@ import {
   auth,
   db,
   handleFirestoreError,
+  handleSnapshotError,
   isSuperAdminUser,
   logoutUser,
   retryFirestoreConnection,
@@ -102,6 +103,7 @@ import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { RegistrationCtaBanner } from './components/RegistrationCtaBanner';
 import { PartnerPackagesModal } from './components/PartnerPackagesModal';
 import { JuryPresentationView } from './components/JuryPresentationView';
+import { DEFAULT_SHIPPING_RATES_CSV_URL } from './utils/shippingRatesCsv';
 
 const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   isPublic: true,
@@ -109,6 +111,7 @@ const DEFAULT_DATA_HUB: DataHubConfigRecord = {
   lookerStudioUrl: '',
   googleSheetsCsvUrl: '',
   marketPricesCsvUrl: '',
+  shippingRatesCsvUrl: DEFAULT_SHIPPING_RATES_CSV_URL,
   exchangeRateSyp: 145,
   adminWhatsappPhone: '',
   colabNotebookUrl: '',
@@ -330,6 +333,13 @@ function MainPlatform() {
 
   // Firestore network readiness state
   const [firestoreOnline, setFirestoreOnline] = useState<boolean | null>(null);
+  const firestoreOnlineRef = useRef<boolean | null>(null);
+  const signInInFlightRef = useRef<boolean>(false);
+  const [publicStreamEpoch, setPublicStreamEpoch] = useState<number>(0);
+  const publicStreamRetriesRef = useRef<number>(0);
+  useEffect(() => {
+    firestoreOnlineRef.current = firestoreOnline;
+  }, [firestoreOnline]);
 
   const checkingMyRegistration =
     authReady && Boolean(user) && !isSuperAdmin && firestoreOnline === true && myRegsLoadedUid !== user?.uid;
@@ -453,6 +463,7 @@ function MainPlatform() {
       if (active) setFirestoreOnline(ok);
     });
     const handleOnline = () => {
+      if (firestoreOnlineRef.current !== false) return;
       void retryFirestoreConnection().then((ok) => {
         if (active) setFirestoreOnline(ok);
       });
@@ -470,6 +481,15 @@ function MainPlatform() {
       return;
     }
 
+    let retryTimer: number | null = null;
+    const schedulePublicStreamRetry = () => {
+      if (retryTimer !== null || publicStreamRetriesRef.current >= 2) return;
+      publicStreamRetriesRef.current += 1;
+      retryTimer = window.setTimeout(() => {
+        setPublicStreamEpoch((n) => n + 1);
+      }, 450 * publicStreamRetriesRef.current);
+    };
+
     const markersQuery = query(
       collection(db, 'mapMarkers'),
       where('isActive', '==', true),
@@ -485,7 +505,7 @@ function MainPlatform() {
           }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'mapMarkers')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'mapMarkers', schedulePublicStreamRetry)
     );
 
     const advisoriesQuery = query(
@@ -503,7 +523,7 @@ function MainPlatform() {
           }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'advisories')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'advisories', schedulePublicStreamRetry)
     );
 
     const marketQuery = query(
@@ -521,7 +541,7 @@ function MainPlatform() {
           }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'marketListings')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'marketListings', schedulePublicStreamRetry)
     );
 
     const notifQuery = query(
@@ -552,7 +572,7 @@ function MainPlatform() {
         }
         initialNotifLoadRef.current = false;
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'notifications', schedulePublicStreamRetry)
     );
 
     const unsubDataHub = onSnapshot(
@@ -562,7 +582,7 @@ function MainPlatform() {
           setDataHubConfig(snap.data() as DataHubConfigRecord);
         }
       },
-      (err) => handleFirestoreError(err, OperationType.GET, 'appSettings/dataHub')
+      (err) => handleSnapshotError(err, OperationType.GET, 'appSettings/dataHub', schedulePublicStreamRetry)
     );
 
     const unsubRefPrices = onSnapshot(
@@ -575,10 +595,13 @@ function MainPlatform() {
           }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'referencePrices')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'referencePrices', schedulePublicStreamRetry)
     );
 
     return () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
       unsubMarkers();
       unsubAdvisories();
       unsubMarket();
@@ -586,7 +609,7 @@ function MainPlatform() {
       unsubDataHub();
       unsubRefPrices();
     };
-  }, [firestoreOnline]);
+  }, [firestoreOnline, publicStreamEpoch]);
 
   // User-scoped Firestore Listeners (only when signed in and Firestore reachable)
   useEffect(() => {
@@ -617,7 +640,7 @@ function MainPlatform() {
       },
       (err) => {
         setMyRegsLoadedUid(activeUid);
-        handleFirestoreError(err, OperationType.LIST, 'registrations');
+        handleSnapshotError(err, OperationType.LIST, 'registrations');
       }
     );
 
@@ -626,7 +649,7 @@ function MainPlatform() {
       (snap) => {
         setApprovedRole(snap.exists() ? (snap.data() as ApprovedRoleRecord) : null);
       },
-      (err) => handleFirestoreError(err, OperationType.GET, `approvedRoles/${user.uid}`)
+      (err) => handleSnapshotError(err, OperationType.GET, `approvedRoles/${user.uid}`)
     );
 
     if (isSuperAdmin) {
@@ -641,7 +664,7 @@ function MainPlatform() {
             }))
           );
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'chatThreads(admin)')
+        (err) => handleSnapshotError(err, OperationType.LIST, 'chatThreads(admin)')
       );
 
       return () => {
@@ -682,7 +705,7 @@ function MainPlatform() {
         }));
         mergeThreads();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'chatThreads(created)')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'chatThreads(created)')
     );
 
     const unsubTargeted = onSnapshot(
@@ -694,7 +717,7 @@ function MainPlatform() {
         }));
         mergeThreads();
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'chatThreads(targeted)')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'chatThreads(targeted)')
     );
 
     return () => {
@@ -969,7 +992,7 @@ function MainPlatform() {
           }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'registrations(admin)')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'registrations(admin)')
     );
 
     const unsubAllMarket = onSnapshot(
@@ -982,7 +1005,7 @@ function MainPlatform() {
           }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'marketListings(admin)')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'marketListings(admin)')
     );
 
     const unsubVisitors = onSnapshot(
@@ -1017,7 +1040,7 @@ function MainPlatform() {
         }
         initialVisitorLoadRef.current = false;
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'visitorSessions(admin)')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'visitorSessions(admin)')
     );
 
     const unsubFeedback = onSnapshot(
@@ -1030,7 +1053,7 @@ function MainPlatform() {
           }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'visitorFeedback(admin)')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'visitorFeedback(admin)')
     );
 
     const unsubUsers = onSnapshot(
@@ -1043,7 +1066,7 @@ function MainPlatform() {
           }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'users(admin)')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'users(admin)')
     );
 
     const unsubFinance = onSnapshot(
@@ -1056,7 +1079,7 @@ function MainPlatform() {
           }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'financialRecords(admin)')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'financialRecords(admin)')
     );
 
     const unsubMarketOrders = onSnapshot(
@@ -1069,7 +1092,7 @@ function MainPlatform() {
           }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'marketOrders(admin)')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'marketOrders(admin)')
     );
 
     const unsubElsoLeads = onSnapshot(
@@ -1082,7 +1105,7 @@ function MainPlatform() {
           }))
         );
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'elsoLeads(admin)')
+      (err) => handleSnapshotError(err, OperationType.LIST, 'elsoLeads(admin)')
     );
 
     return () => {
@@ -1360,14 +1383,18 @@ function MainPlatform() {
   };
 
   const handleSignIn = async () => {
+    if (signInInFlightRef.current) return;
+    signInInFlightRef.current = true;
     try {
       await signInWithGoogle();
-      if (firestoreOnline !== true) {
+      if (firestoreOnlineRef.current === false) {
         const ok = await retryFirestoreConnection();
         setFirestoreOnline(ok);
       }
     } catch {
-      // Popup closed by user
+      // Popup closed or cancelled by user
+    } finally {
+      signInInFlightRef.current = false;
     }
   };
 
@@ -2104,6 +2131,10 @@ function MainPlatform() {
                     listings={marketListings}
                     referencePrices={referencePrices}
                     marketPricesCsvUrl={dataHubConfig.marketPricesCsvUrl || ''}
+                    shippingRatesCsvUrl={
+                      dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL
+                    }
+                    exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
                     onRequireSignIn={handleSignIn}
                     onStartMarketChat={(listing) =>
                       openGuidedChat(

@@ -20,7 +20,13 @@ import {
   MapMarkerRecord,
 } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
-import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import {
+  OperationType,
+  db,
+  handleFirestoreError,
+  handleSnapshotError,
+  sanitizeText,
+} from '../firebase';
 
 interface GuidedChatDrawerProps {
   lang: Language;
@@ -119,7 +125,7 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
         }, 60);
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, msgPath);
+        handleSnapshotError(error, OperationType.LIST, msgPath);
       }
     );
     return unsub;
