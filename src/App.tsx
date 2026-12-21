@@ -1630,7 +1630,11 @@ function MainPlatform() {
         ? 'climate'
         : 'none';
 
-  const showSidebarMap = activeMainTab !== 'exchange' && activeMainTab !== 'market';
+  const showSidebarMap =
+    activeMainTab !== 'agronomy' &&
+    activeMainTab !== 'solar' &&
+    activeMainTab !== 'exchange' &&
+    activeMainTab !== 'market';
 
   if (isJuryView) {
     return (
@@ -1792,7 +1796,7 @@ function MainPlatform() {
               })}
             </div>
 
-            {activeMainTab !== 'market' && (
+            {showSidebarMap && (
               <button
                 type="button"
                 onClick={() => scrollToSection('map-section')}
@@ -2099,25 +2103,6 @@ function MainPlatform() {
                       )
                     }
                     embedded={true}
-                  />
-
-                  <SyriaCropMap
-                    lang={lang}
-                    selectedGov={selectedGov}
-                    onSelectGov={setSelectedGovId}
-                    markers={mapMarkers}
-                    onStartChatWithMarker={(marker) =>
-                      openGuidedChat(
-                        marker.entityType === 'pharmacy' ? 'agronomy' : 'market',
-                        `${marker.displayName} · ${marker.crop}`,
-                        marker.ownerUid
-                      )
-                    }
-                    onOpenFarmerPortal={(govId) => {
-                      setPortalGovId(govId);
-                      navigateToTab('market', 'ecosystem-section');
-                    }}
-                    compactSidebar={false}
                   />
                 </div>
               )}
