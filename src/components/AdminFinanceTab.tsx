@@ -43,6 +43,11 @@ const CATEGORY_META: Record<
     en: 'Pharmacy Subscription',
     defaultType: 'income',
   },
+  merchant_subscription: {
+    ar: 'اشتراك / عمولة تاجر',
+    en: 'Merchant Subscription',
+    defaultType: 'income',
+  },
   solar_commission: {
     ar: 'عمولة طاقة شمسية',
     en: 'Solar Commission',
@@ -61,6 +66,11 @@ const CATEGORY_META: Record<
   operating_expense: {
     ar: 'مصروف تشغيلي',
     en: 'Operating Expense',
+    defaultType: 'expense',
+  },
+  marketer_allowance: {
+    ar: 'بدل مواصلات المسوقين',
+    en: 'Marketer Transport Allowance',
     defaultType: 'expense',
   },
   marketing_expense: {
@@ -83,21 +93,53 @@ const SERIES_META: Record<
 > = {
   income: {
     color: '#34d399',
-    ar: 'الإيرادات المحصّلة',
+    ar: 'الإيرادات المحصلة',
     en: 'Collected Revenue',
     textClass: 'text-emerald-300',
   },
   expense: {
-    color: '#fb7185',
-    ar: 'المصاريف',
-    en: 'Expenses',
-    textClass: 'text-rose-300',
+    color: '#f97316',
+    ar: 'المصاريف والبدلات',
+    en: 'Expenses & Allowances',
+    textClass: 'text-orange-300',
   },
   net: {
     color: '#fbbf24',
     ar: 'صافي الربح',
     en: 'Net Profit',
     textClass: 'text-amber-300',
+  },
+};
+
+type IncomeSliceKey = 'solar' | 'pharmacy' | 'merchant' | 'other';
+
+const INCOME_SLICE_META: Record<
+  IncomeSliceKey,
+  { ar: string; en: string; color: string; dotClass: string }
+> = {
+  solar: {
+    ar: 'طاقة شمسية',
+    en: 'Solar Energy',
+    color: '#f59e0b',
+    dotClass: 'bg-amber-400',
+  },
+  pharmacy: {
+    ar: 'صيدليات زراعية',
+    en: 'Agri Pharmacies',
+    color: '#10b981',
+    dotClass: 'bg-emerald-400',
+  },
+  merchant: {
+    ar: 'تجار',
+    en: 'Merchants',
+    color: '#38bdf8',
+    dotClass: 'bg-sky-400',
+  },
+  other: {
+    ar: 'ري وإيرادات أخرى',
+    en: 'Irrigation & Other',
+    color: '#a78bfa',
+    dotClass: 'bg-violet-400',
   },
 };
 
@@ -192,6 +234,7 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
   const [chartMode, setChartMode] = useState<'bar' | 'line'>('bar');
   const [chartCurrency, setChartCurrency] = useState<'usd' | 'syp'>('usd');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [hoveredSliceKey, setHoveredSliceKey] = useState<IncomeSliceKey | null>(null);
   const [visibleSeries, setVisibleSeries] = useState<Record<SeriesKey, boolean>>({
     income: true,
     expense: true,
@@ -339,6 +382,8 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
     let expenseUsd = 0;
     let incomeSyp = 0;
     let expenseSyp = 0;
+    let allowanceUsd = 0;
+    let allowanceSyp = 0;
 
     for (const r of financialRecords) {
       if (r.recordType === 'income') {
@@ -347,18 +392,84 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
       } else {
         expenseUsd += Number(r.amountUsd) || 0;
         expenseSyp += Number(r.amountSyp) || 0;
+        if (r.category === 'marketer_allowance') {
+          allowanceUsd += Number(r.amountUsd) || 0;
+          allowanceSyp += Number(r.amountSyp) || 0;
+        }
       }
     }
+
+    const netUsd = incomeUsd - expenseUsd;
+    const netSyp = incomeSyp - expenseSyp;
+    const roiUsdPct = expenseUsd > 0 ? (netUsd / expenseUsd) * 100 : null;
+    const roiSypPct = expenseSyp > 0 ? (netSyp / expenseSyp) * 100 : null;
 
     return {
       incomeUsd,
       expenseUsd,
-      netUsd: incomeUsd - expenseUsd,
+      netUsd,
       incomeSyp,
       expenseSyp,
-      netSyp: incomeSyp - expenseSyp,
+      netSyp,
+      allowanceUsd,
+      allowanceSyp,
+      roiUsdPct,
+      roiSypPct,
     };
   }, [financialRecords]);
+
+  const incomeSourceData = useMemo(() => {
+    const sums: Record<IncomeSliceKey, number> = {
+      solar: 0,
+      pharmacy: 0,
+      merchant: 0,
+      other: 0,
+    };
+
+    for (const r of financialRecords) {
+      if (r.recordType !== 'income') continue;
+      const val = chartCurrency === 'usd' ? Number(r.amountUsd) || 0 : Number(r.amountSyp) || 0;
+      if (val <= 0) continue;
+      if (r.category === 'solar_commission') {
+        sums.solar += val;
+      } else if (r.category === 'pharmacy_subscription') {
+        sums.pharmacy += val;
+      } else if (r.category === 'merchant_subscription') {
+        sums.merchant += val;
+      } else {
+        sums.other += val;
+      }
+    }
+
+    const total = sums.solar + sums.pharmacy + sums.merchant + sums.other;
+    const orderedKeys: IncomeSliceKey[] = ['solar', 'pharmacy', 'merchant', 'other'];
+    const radius = 64;
+    const circumference = 2 * Math.PI * radius;
+    let cumulativeFraction = 0;
+
+    const slices = orderedKeys.map((key) => {
+      const value = sums[key];
+      const fraction = total > 0 ? value / total : 0;
+      const dashLength = fraction * circumference;
+      const dashOffset = -cumulativeFraction * circumference;
+      cumulativeFraction += fraction;
+      return {
+        key,
+        ...INCOME_SLICE_META[key],
+        value,
+        pct: fraction * 100,
+        dashLength,
+        dashOffset,
+      };
+    });
+
+    return {
+      total,
+      radius,
+      circumference,
+      slices,
+    };
+  }, [financialRecords, chartCurrency]);
 
   const monthlyData = useMemo<MonthBucket[]>(() => {
     const currentMonthKey = getDamascusTodayIso().slice(0, 7);
@@ -665,9 +776,9 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
         )}
         {sheetError && <p className="text-xs text-rose-300 font-semibold">{sheetError}</p>}
 
-        {/* KPI Totals Summary Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-          <div className="rounded-xl bg-white/5 border border-white/10 p-3.5 space-y-1">
+        {/* KPI Totals Summary Strip (including automatic ROI %) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
+          <div className="rounded-xl bg-white/5 border border-emerald-400/20 p-3.5 space-y-1">
             <div className="text-[11px] font-bold text-emerald-200">
               {isAr ? 'إجمالي الإيرادات المحصّلة' : 'Total Collected Revenue'}
             </div>
@@ -679,19 +790,26 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
             </div>
           </div>
 
-          <div className="rounded-xl bg-white/5 border border-white/10 p-3.5 space-y-1">
-            <div className="text-[11px] font-bold text-rose-200">
-              {isAr ? 'إجمالي المصاريف' : 'Total Expenses'}
+          <div className="rounded-xl bg-white/5 border border-orange-400/20 p-3.5 space-y-1">
+            <div className="text-[11px] font-bold text-orange-200">
+              {isAr ? 'إجمالي المصاريف والبدلات' : 'Total Expenses & Allowances'}
             </div>
-            <div className="text-xl font-extrabold text-rose-300 font-mono-tabular">
+            <div className="text-xl font-extrabold text-orange-300 font-mono-tabular">
               {formatUsd(totals.expenseUsd)}
             </div>
             <div className="text-xs font-semibold text-white/75 font-mono-tabular">
               {formatSyp(totals.expenseSyp, isAr)}
             </div>
+            {(totals.allowanceUsd > 0 || totals.allowanceSyp > 0) && (
+              <div className="text-[10px] text-orange-200/80 font-mono-tabular pt-0.5">
+                {isAr
+                  ? `منها بدلات مسوقين: ${formatUsd(totals.allowanceUsd)}`
+                  : `Allowances: ${formatUsd(totals.allowanceUsd)}`}
+              </div>
+            )}
           </div>
 
-          <div className="rounded-xl bg-white/5 border border-white/10 p-3.5 space-y-1">
+          <div className="rounded-xl bg-white/5 border border-amber-400/20 p-3.5 space-y-1">
             <div className="text-[11px] font-bold text-amber-200">
               {isAr ? 'صافي الربح' : 'Net Profit'}
             </div>
@@ -705,6 +823,53 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
             <div className="text-xs font-semibold text-white/75 font-mono-tabular">
               {formatSyp(totals.netSyp, isAr)}
             </div>
+          </div>
+
+          <div className="rounded-xl bg-emerald-950/70 border border-emerald-400/35 p-3.5 space-y-1">
+            <div className="text-[11px] font-bold text-emerald-200">
+              {isAr ? 'العائد على الاستثمار (ROI)' : 'Return on Investment (ROI)'}
+            </div>
+            {(() => {
+              const activeRoi =
+                chartCurrency === 'usd'
+                  ? totals.roiUsdPct
+                  : totals.roiSypPct;
+              const secondaryRoi =
+                chartCurrency === 'usd' ? totals.roiSypPct : totals.roiUsdPct;
+              const displayRoi = activeRoi ?? secondaryRoi;
+              const colorCls =
+                displayRoi === null
+                  ? 'text-white/60'
+                  : displayRoi >= 0
+                    ? 'text-emerald-300'
+                    : 'text-rose-300';
+              return (
+                <>
+                  <div className={`text-xl font-extrabold font-mono-tabular ${colorCls}`}>
+                    {displayRoi === null
+                      ? '—'
+                      : `${displayRoi > 0 ? '+' : ''}${displayRoi.toFixed(1)}%`}
+                  </div>
+                  <div className="text-[10px] font-semibold text-white/65 leading-snug">
+                    {displayRoi === null
+                      ? isAr
+                        ? 'أضيفي مصروفاً لحساب نسبة العائد'
+                        : 'Add an expense to compute ROI'
+                      : isAr
+                        ? `((الإيرادات - المصاريف) ÷ المصاريف) × 100 · ${
+                            activeRoi !== null
+                              ? chartCurrency === 'usd'
+                                ? 'USD'
+                                : 'ل.س'
+                              : chartCurrency === 'usd'
+                                ? 'ل.س'
+                                : 'USD'
+                          }`
+                        : `((Rev - Exp) ÷ Exp) × 100`}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -1039,6 +1204,175 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
         </div>
       </div>
 
+      {/* Interactive Income Sources Donut Chart (Solar / Pharmacies / Merchants) */}
+      <div className="rounded-2xl bg-[#042316]/90 border border-white/10 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-white/10">
+          <div>
+            <h4 className="text-sm font-extrabold text-white">
+              {isAr
+                ? 'توزيع مصادر الدخل (طاقة شمسية · صيدليات · تجار)'
+                : 'Income Source Distribution (Solar · Pharmacies · Merchants)'}
+            </h4>
+            <p className="text-[11px] text-white/60 mt-0.5">
+              {isAr
+                ? `نِسَب المساهمة حسب ${chartCurrency === 'usd' ? 'الدولار الأمريكي ($)' : 'الليرة السورية الجديدة'}`
+                : `Share of collected income in ${chartCurrency === 'usd' ? 'USD ($)' : 'New SYP'}`}
+            </p>
+          </div>
+          <span className="text-[11px] font-bold text-emerald-300 font-mono-tabular">
+            {isAr ? 'الإجمالي:' : 'Total:'}{' '}
+            {chartCurrency === 'usd'
+              ? formatUsd(incomeSourceData.total)
+              : formatSyp(incomeSourceData.total, isAr)}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+          <div className="md:col-span-5 flex items-center justify-center">
+            <div className="relative w-48 h-48 sm:w-52 sm:h-52">
+              <svg
+                viewBox="0 0 180 180"
+                className="w-full h-full -rotate-90 select-none"
+                role="img"
+                aria-label={isAr ? 'مخطط دائري لتوزيع مصادر الدخل' : 'Income sources donut chart'}
+              >
+                <circle
+                  cx="90"
+                  cy="90"
+                  r={incomeSourceData.radius}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.08)"
+                  strokeWidth="22"
+                />
+                {incomeSourceData.total > 0 &&
+                  incomeSourceData.slices.map((slice) => {
+                    if (slice.value <= 0) return null;
+                    const isActive = hoveredSliceKey === slice.key;
+                    const isDimmed = hoveredSliceKey !== null && !isActive;
+                    return (
+                      <circle
+                        key={slice.key}
+                        cx="90"
+                        cy="90"
+                        r={incomeSourceData.radius}
+                        fill="none"
+                        stroke={slice.color}
+                        strokeWidth={isActive ? 26 : 22}
+                        strokeDasharray={`${slice.dashLength} ${incomeSourceData.circumference}`}
+                        strokeDashoffset={slice.dashOffset}
+                        strokeLinecap="butt"
+                        opacity={isDimmed ? 0.35 : 0.96}
+                        className="transition-all duration-200 cursor-pointer"
+                        onMouseEnter={() => setHoveredSliceKey(slice.key)}
+                        onMouseLeave={() => setHoveredSliceKey(null)}
+                        onClick={() =>
+                          setHoveredSliceKey((prev) => (prev === slice.key ? null : slice.key))
+                        }
+                      />
+                    );
+                  })}
+              </svg>
+
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-4">
+                {(() => {
+                  const active = hoveredSliceKey
+                    ? incomeSourceData.slices.find((s) => s.key === hoveredSliceKey)
+                    : null;
+                  if (active) {
+                    return (
+                      <>
+                        <span className="text-[11px] font-bold text-white/80 leading-tight">
+                          {isAr ? active.ar : active.en}
+                        </span>
+                        <span className="text-lg font-extrabold text-white font-mono-tabular mt-0.5">
+                          {active.pct.toFixed(1)}%
+                        </span>
+                        <span className="text-[10px] text-emerald-200 font-mono-tabular">
+                          {chartCurrency === 'usd'
+                            ? formatUsd(active.value)
+                            : formatSyp(active.value, isAr)}
+                        </span>
+                      </>
+                    );
+                  }
+                  return (
+                    <>
+                      <span className="text-[11px] font-bold text-white/65">
+                        {isAr ? 'إجمالي الإيرادات' : 'Total Revenue'}
+                      </span>
+                      <span className="text-base sm:text-lg font-extrabold text-emerald-300 font-mono-tabular mt-0.5">
+                        {chartCurrency === 'usd'
+                          ? formatUsd(incomeSourceData.total)
+                          : formatSyp(incomeSourceData.total, isAr)}
+                      </span>
+                      {incomeSourceData.total === 0 && (
+                        <span className="text-[10px] text-white/50 mt-0.5">
+                          {isAr ? 'لا توجد إيرادات بعد' : 'No income yet'}
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+          </div>
+
+          <div className="md:col-span-7 space-y-2.5">
+            {incomeSourceData.slices.map((slice) => {
+              const isActive = hoveredSliceKey === slice.key;
+              return (
+                <button
+                  key={slice.key}
+                  type="button"
+                  onMouseEnter={() => setHoveredSliceKey(slice.key)}
+                  onMouseLeave={() => setHoveredSliceKey(null)}
+                  onClick={() =>
+                    setHoveredSliceKey((prev) => (prev === slice.key ? null : slice.key))
+                  }
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-start transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-white/10 border-emerald-400/45'
+                      : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.07]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="flex items-center gap-2 font-bold text-white">
+                      <span
+                        className="w-3 h-3 rounded-xs shrink-0"
+                        style={{ backgroundColor: slice.color }}
+                      />
+                      <span>{isAr ? slice.ar : slice.en}</span>
+                    </span>
+                    <div className="flex items-center gap-2.5 font-mono-tabular">
+                      <span className="text-white/90 font-bold">
+                        {chartCurrency === 'usd'
+                          ? formatUsd(slice.value)
+                          : formatSyp(slice.value, isAr)}
+                      </span>
+                      <span
+                        className="min-w-[48px] text-end text-[11px] font-extrabold"
+                        style={{ color: slice.color }}
+                      >
+                        {slice.pct.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(slice.value > 0 ? 2 : 0, Math.min(100, slice.pct))}%`,
+                        backgroundColor: slice.color,
+                      }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
       {/* Add Transaction Form */}
       <form
         onSubmit={(e) => void handleAddRecord(e)}
@@ -1076,8 +1410,8 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
               onChange={(e) => setRecordType(e.target.value as FinancialRecordType)}
               className="w-full h-10 px-3 rounded-xl bg-[#042316] border border-white/20 text-xs text-white focus:outline-none focus:border-emerald-400"
             >
-              <option value="income">{isAr ? 'إيراد محصّل' : 'Revenue / Income'}</option>
-              <option value="expense">{isAr ? 'مصروف تشغيلي' : 'Expense'}</option>
+              <option value="income">{isAr ? 'إيراد محصّل / اشتراك' : 'Revenue / Income'}</option>
+              <option value="expense">{isAr ? 'مصروف تشغيلي / بدل مسوقين' : 'Expense / Allowance'}</option>
             </select>
           </div>
 

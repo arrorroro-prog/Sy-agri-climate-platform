@@ -418,10 +418,12 @@
           "type": "string",
           "enum": [
             "pharmacy_subscription",
+            "merchant_subscription",
             "solar_commission",
             "irrigation_commission",
             "other_income",
             "operating_expense",
+            "marketer_allowance",
             "marketing_expense",
             "hosting_expense"
           ]
@@ -659,13 +661,16 @@
     "/partnerCommissions/{regId}": {
       "schema": {
         "title": "PartnerCommission",
-        "description": "Confidential partner commission percentage strictly accessible only by Super Admin.",
+        "description": "Confidential partner commission percentage, marketer name, and CRM follow-up log strictly accessible only by Super Admin.",
         "type": "object",
         "properties": {
           "registrationId": { "type": "string", "maxLength": 128 },
           "partnerCode": { "type": "string", "maxLength": 32 },
           "commissionPct": { "type": "number" },
           "notes": { "type": "string", "maxLength": 300 },
+          "marketerName": { "type": "string", "maxLength": 120 },
+          "followUpNotes": { "type": "string", "maxLength": 500 },
+          "nextRenewalDate": { "type": "string", "maxLength": 10 },
           "updatedAt": { "type": "string", "format": "date-time" }
         },
         "required": ["registrationId", "partnerCode", "commissionPct", "notes", "updatedAt"]

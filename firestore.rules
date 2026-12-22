@@ -399,8 +399,9 @@ service cloud.firestore {
         ])
         && data.recordType in ['income', 'expense']
         && data.category in [
-          'pharmacy_subscription', 'solar_commission', 'irrigation_commission',
-          'other_income', 'operating_expense', 'marketing_expense', 'hosting_expense'
+          'pharmacy_subscription', 'merchant_subscription', 'solar_commission',
+          'irrigation_commission', 'other_income', 'operating_expense',
+          'marketer_allowance', 'marketing_expense', 'hosting_expense'
         ]
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
         && (data.amountUsd is int || data.amountUsd is float) && data.amountUsd >= 0 && data.amountUsd <= 10000000
@@ -519,12 +520,18 @@ service cloud.firestore {
 
     function isValidPartnerCommission(data) {
       return data.keys().hasAll(['registrationId', 'partnerCode', 'commissionPct', 'notes', 'updatedAt'])
-        && data.keys().hasOnly(['registrationId', 'partnerCode', 'commissionPct', 'notes', 'updatedAt'])
+        && data.keys().hasOnly([
+          'registrationId', 'partnerCode', 'commissionPct', 'notes',
+          'marketerName', 'followUpNotes', 'nextRenewalDate', 'updatedAt'
+        ])
         && isValidId(data.registrationId)
         && data.partnerCode is string && data.partnerCode.size() <= 32
         && (data.commissionPct is int || data.commissionPct is float)
         && data.commissionPct >= 0 && data.commissionPct <= 100
         && data.notes is string && data.notes.size() <= 300
+        && (!('marketerName' in data) || (data.marketerName is string && data.marketerName.size() <= 120))
+        && (!('followUpNotes' in data) || (data.followUpNotes is string && data.followUpNotes.size() <= 500))
+        && (!('nextRenewalDate' in data) || (data.nextRenewalDate is string && (data.nextRenewalDate == '' || (data.nextRenewalDate.size() == 10 && data.nextRenewalDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))))
         && data.updatedAt is timestamp;
     }
 

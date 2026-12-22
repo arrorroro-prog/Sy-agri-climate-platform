@@ -15,6 +15,8 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  AlertTriangle,
+  BarChart3,
   BellPlus,
   CalendarClock,
   Check,
@@ -32,6 +34,7 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
+  Save,
   ShieldCheck,
   Sparkles,
   Sprout,
@@ -182,9 +185,15 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   >('registrations');
   const [statusMsg, setStatusMsg] = useState('');
   const [commissionDrafts, setCommissionDrafts] = useState<Record<string, string>>({});
+  const [marketerDrafts, setMarketerDrafts] = useState<Record<string, string>>({});
+  const [followUpDrafts, setFollowUpDrafts] = useState<Record<string, string>>({});
+  const [renewalDateDrafts, setRenewalDateDrafts] = useState<Record<string, string>>({});
+  const [savingCrmRegId, setSavingCrmRegId] = useState<string | null>(null);
   const [verifyingRegId, setVerifyingRegId] = useState<string | null>(null);
   const [approvingRegId, setApprovingRegId] = useState<string | null>(null);
   const [staffUpdatingUid, setStaffUpdatingUid] = useState<string | null>(null);
+  const [govChartFilter, setGovChartFilter] = useState<'approved' | 'all'>('approved');
+  const [hoveredGovId, setHoveredGovId] = useState<string | null>(null);
   const [radarAlertActive, setRadarAlertActive] = useState(false);
   const [confirmResetVisits, setConfirmResetVisits] = useState(false);
   const [resettingVisits, setResettingVisits] = useState(false);
@@ -746,8 +755,120 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     return map;
   }, [allApprovedRoles]);
 
+  const todayDamascusIso = useMemo(() => getDamascusDayKey(new Date()), []);
+
+  const getRenewalAlert = (dateStr: string | undefined) => {
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      return { status: 'none' as const, daysDiff: null as number | null };
+    }
+    const [ty, tm, td] = todayDamascusIso.split('-').map(Number);
+    const [ry, rm, rd] = dateStr.split('-').map(Number);
+    const todayUtc = Date.UTC(ty || 2026, (tm || 1) - 1, td || 1);
+    const targetUtc = Date.UTC(ry || 2026, (rm || 1) - 1, rd || 1);
+    const daysDiff = Math.round((targetUtc - todayUtc) / 86_400_000);
+    if (daysDiff < 0) return { status: 'overdue' as const, daysDiff };
+    if (daysDiff <= 7) return { status: 'soon' as const, daysDiff };
+    return { status: 'upcoming' as const, daysDiff };
+  };
+
+  const dueSoonCount = useMemo(() => {
+    let count = 0;
+    for (const reg of registrations) {
+      const comm = commissionByRegId.get(reg.id);
+      const alert = getRenewalAlert(comm?.nextRenewalDate);
+      if (alert.status === 'overdue' || alert.status === 'soon') {
+        count += 1;
+      }
+    }
+    return count;
+  }, [registrations, commissionByRegId, todayDamascusIso]);
+
+  const govPartnerDistribution = useMemo(() => {
+    const source =
+      govChartFilter === 'approved'
+        ? registrations.filter((r) => r.status === 'approved')
+        : registrations;
+    const total = source.length;
+    const rows = SYRIA_GOVERNORATES.map((gov) => {
+      const matching = source.filter((r) => r.governorateId === gov.id);
+      return {
+        id: gov.id,
+        nameAr: gov.nameAr,
+        nameEn: gov.nameEn,
+        count: matching.length,
+        pct: total > 0 ? (matching.length / total) * 100 : 0,
+        names: matching.slice(0, 3).map((r) => r.fullName),
+      };
+    }).sort((a, b) => b.count - a.count || a.nameAr.localeCompare(b.nameAr, 'ar'));
+    const maxCount = Math.max(1, ...rows.map((r) => r.count));
+    return { rows, total, maxCount };
+  }, [registrations, govChartFilter]);
+
+  const buildCrmPayloadFields = (reg: RegistrationRecord, commRecord?: PartnerCommissionRecord) => {
+    const rawMarketer =
+      marketerDrafts[reg.id] !== undefined
+        ? marketerDrafts[reg.id]
+        : commRecord?.marketerName || '';
+    const rawFollowUp =
+      followUpDrafts[reg.id] !== undefined
+        ? followUpDrafts[reg.id]
+        : commRecord?.followUpNotes || '';
+    const rawRenewal =
+      renewalDateDrafts[reg.id] !== undefined
+        ? renewalDateDrafts[reg.id]
+        : commRecord?.nextRenewalDate || '';
+    const validRenewal = /^\d{4}-\d{2}-\d{2}$/.test(rawRenewal.trim()) ? rawRenewal.trim() : '';
+    return {
+      marketerName: sanitizeText(rawMarketer, 120),
+      followUpNotes: sanitizeText(rawFollowUp, 500),
+      nextRenewalDate: validRenewal,
+    };
+  };
+
+  const handleSavePartnerCrm = async (reg: RegistrationRecord) => {
+    const prev = commissionByRegId.get(reg.id);
+    const rawDraftPct =
+      commissionDrafts[reg.id] !== undefined
+        ? commissionDrafts[reg.id]
+        : prev !== undefined
+          ? String(prev.commissionPct)
+          : '0';
+    const parsedPct = rawDraftPct.trim() === '' ? 0 : Number(rawDraftPct);
+    if (!Number.isFinite(parsedPct) || parsedPct < 0 || parsedPct > 100) {
+      setStatusMsg(
+        isAr
+          ? 'يرجى إدخال نسبة عمولة صحيحة بين 0 و 100%.'
+          : 'Please enter a valid commission rate (0–100%).'
+      );
+      return;
+    }
+
+    const crmFields = buildCrmPayloadFields(reg, prev);
+    setSavingCrmRegId(reg.id);
+    try {
+      await setDoc(doc(db, 'partnerCommissions', reg.id), {
+        registrationId: reg.id,
+        partnerCode: sanitizeText(reg.partnerCode || prev?.partnerCode || '', 32),
+        commissionPct: Number(parsedPct.toFixed(2)),
+        notes: sanitizeText(prev?.notes || '', 300),
+        ...crmFields,
+        updatedAt: serverTimestamp(),
+      });
+      setStatusMsg(
+        isAr
+          ? `تم حفظ سجل المتابعة (CRM) والمسوق وتاريخ التجديد للشريك «${reg.fullName}».`
+          : `Saved CRM follow-up, marketer, and renewal date for ${reg.fullName}.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `partnerCommissions/${reg.id}`);
+    } finally {
+      setSavingCrmRegId(null);
+    }
+  };
+
   const handleVerifyRegistration = async (reg: RegistrationRecord) => {
-    const rawDraft = commissionDrafts[reg.id] ?? String(commissionByRegId.get(reg.id)?.commissionPct ?? '');
+    const prev = commissionByRegId.get(reg.id);
+    const rawDraft = commissionDrafts[reg.id] ?? String(prev?.commissionPct ?? '');
     const parsedPct = Number(rawDraft);
     if (rawDraft.trim() === '' || !Number.isFinite(parsedPct) || parsedPct < 0 || parsedPct > 100) {
       setStatusMsg(
@@ -758,6 +879,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       return;
     }
 
+    const crmFields = buildCrmPayloadFields(reg, prev);
     setVerifyingRegId(reg.id);
     try {
       const commRef = doc(db, 'partnerCommissions', reg.id);
@@ -765,9 +887,10 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       const batch = writeBatch(db);
       batch.set(commRef, {
         registrationId: reg.id,
-        partnerCode: sanitizeText(reg.partnerCode || '', 32),
+        partnerCode: sanitizeText(reg.partnerCode || prev?.partnerCode || '', 32),
         commissionPct: Number(parsedPct.toFixed(2)),
-        notes: sanitizeText(commissionByRegId.get(reg.id)?.notes || '', 300),
+        notes: sanitizeText(prev?.notes || '', 300),
+        ...crmFields,
         updatedAt: serverTimestamp(),
       });
       if (reg.status !== 'approved') {
@@ -784,7 +907,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       await batch.commit();
       setStatusMsg(
         isAr
-          ? `تم توثيق ملف ${reg.fullName} وحفظ نسبة العمولة السرية (${parsedPct.toFixed(2)}%) للإدارة العليا فقط.`
+          ? `تم توثيق ملف ${reg.fullName} وحفظ نسبة العمولة السرية (${parsedPct.toFixed(2)}%) وبيانات المتابعة للإدارة العليا فقط.`
           : `Verified ${reg.fullName} and stored confidential commission (${parsedPct.toFixed(2)}%).`
       );
     } catch (error) {
@@ -832,6 +955,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         const parsedDraft = draftStr !== undefined && draftStr.trim() !== '' ? Number(draftStr) : null;
         if (commSnap.exists()) {
           const prev = commSnap.data() as Omit<PartnerCommissionRecord, 'id'>;
+          const crmFields = buildCrmPayloadFields(reg, { id: reg.id, ...prev });
           tx.set(commRef, {
             registrationId: reg.id,
             partnerCode,
@@ -840,21 +964,34 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                 ? Number(parsedDraft.toFixed(2))
                 : prev.commissionPct,
             notes: sanitizeText(prev.notes || '', 300),
+            ...crmFields,
             updatedAt: serverTimestamp(),
           });
-        } else if (
-          parsedDraft !== null &&
-          Number.isFinite(parsedDraft) &&
-          parsedDraft >= 0 &&
-          parsedDraft <= 100
-        ) {
-          tx.set(commRef, {
-            registrationId: reg.id,
-            partnerCode,
-            commissionPct: Number(parsedDraft.toFixed(2)),
-            notes: '',
-            updatedAt: serverTimestamp(),
-          });
+        } else {
+          const crmFields = buildCrmPayloadFields(reg);
+          const hasCrmData =
+            Boolean(crmFields.marketerName) ||
+            Boolean(crmFields.followUpNotes) ||
+            Boolean(crmFields.nextRenewalDate);
+          if (
+            (parsedDraft !== null &&
+              Number.isFinite(parsedDraft) &&
+              parsedDraft >= 0 &&
+              parsedDraft <= 100) ||
+            hasCrmData
+          ) {
+            tx.set(commRef, {
+              registrationId: reg.id,
+              partnerCode,
+              commissionPct:
+                parsedDraft !== null && Number.isFinite(parsedDraft) && parsedDraft >= 0 && parsedDraft <= 100
+                  ? Number(parsedDraft.toFixed(2))
+                  : 0,
+              notes: '',
+              ...crmFields,
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
 
         tx.set(markerRef, {
@@ -1222,11 +1359,20 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             <button
               type="button"
               onClick={() => setTab('registrations')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 ${
                 tab === 'registrations' ? 'gloss-emerald text-white' : 'text-white/75'
               }`}
             >
-              {isAr ? `الشركاء والتوثيق (${pendingCount})` : `Partners Pipeline (${pendingCount})`}
+              <span>
+                {isAr
+                  ? `إدارة الاعتمادات (${pendingCount})`
+                  : `Partners CRM (${pendingCount})`}
+              </span>
+              {dueSoonCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-extrabold font-mono-tabular">
+                  {dueSoonCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -1851,12 +1997,28 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               </span>
             </div>
 
+            {dueSoonCount > 0 && (
+              <div className="rounded-xl bg-amber-500/15 border border-amber-400/45 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100">
+                <div className="flex items-center gap-2 font-bold">
+                  <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>
+                    {isAr
+                      ? `تنبيه تجديد CRM: يوجد ${dueSoonCount} شريك/شركاء موعد تجديدهم خلال 7 أيام أو متأخر.`
+                      : `CRM Renewal Alert: ${dueSoonCount} partner(s) due within 7 days or overdue.`}
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-amber-200/90">
+                  {isAr ? 'مُبرَزون باللون الكهرماني/الأحمر في الجدول أدناه' : 'Highlighted in the table below'}
+                </span>
+              </div>
+            )}
+
             {registrations.length === 0 ? (
               <p className="text-sm text-white/70">
                 {isAr ? 'لا توجد طلبات مسجلة حالياً.' : 'No registration applications yet.'}
               </p>
             ) : (
-              <table className="w-full text-start text-xs sm:text-sm border-collapse min-w-[920px]">
+              <table className="w-full text-start text-xs sm:text-sm border-collapse min-w-[940px]">
                 <thead>
                   <tr className="border-b border-white/15 text-emerald-200">
                     <th className="py-2.5 px-3 text-start">{isAr ? 'الشريك والرمز' : 'Partner & Code'}</th>
@@ -1874,8 +2036,18 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                     const commValue =
                       commissionDrafts[reg.id] ??
                       (commRecord ? String(commRecord.commissionPct) : '');
+                    const marketerValue =
+                      marketerDrafts[reg.id] ?? commRecord?.marketerName ?? '';
+                    const followUpValue =
+                      followUpDrafts[reg.id] ?? commRecord?.followUpNotes ?? '';
+                    const renewalValue =
+                      renewalDateDrafts[reg.id] ?? commRecord?.nextRenewalDate ?? '';
+                    const renewalAlert = getRenewalAlert(renewalValue);
+                    const isDueHighlight =
+                      renewalAlert.status === 'overdue' || renewalAlert.status === 'soon';
                     const isVerifying = verifyingRegId === reg.id;
                     const isApproving = approvingRegId === reg.id;
+                    const isSavingCrm = savingCrmRegId === reg.id;
                     const roleLabel =
                       reg.entityType === 'pharmacy'
                         ? isAr
@@ -1901,125 +2073,247 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                                   ? 'مزارع'
                                   : 'Farmer';
 
+                    const rowTint =
+                      renewalAlert.status === 'overdue'
+                        ? 'bg-rose-500/[0.08]'
+                        : renewalAlert.status === 'soon'
+                          ? 'bg-amber-500/[0.07]'
+                          : '';
+
                     return (
-                      <tr key={reg.id} className="align-top hover:bg-white/[0.03]">
-                        <td className="py-3 px-3">
-                          <div className="font-bold text-white flex flex-wrap items-center gap-1.5">
-                            <span>{reg.fullName}</span>
-                            {reg.partnerCode && (
-                              <span
-                                dir="ltr"
-                                className="px-2 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-mono-tabular font-bold"
-                              >
-                                {reg.partnerCode}
+                      <React.Fragment key={reg.id}>
+                        <tr className={`align-top hover:bg-white/[0.04] ${rowTint}`}>
+                          <td className="py-3 px-3">
+                            <div className="font-bold text-white flex flex-wrap items-center gap-1.5">
+                              <span>{reg.fullName}</span>
+                              {reg.partnerCode && (
+                                <span
+                                  dir="ltr"
+                                  className="px-2 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-mono-tabular font-bold"
+                                >
+                                  {reg.partnerCode}
+                                </span>
+                              )}
+                              {isDueHighlight && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
+                                    renewalAlert.status === 'overdue'
+                                      ? 'bg-rose-500/25 border border-rose-400/60 text-rose-100'
+                                      : 'bg-amber-400/25 border border-amber-300/60 text-amber-100'
+                                  }`}
+                                >
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  {renewalAlert.status === 'overdue'
+                                    ? isAr
+                                      ? `متأخر ${Math.abs(renewalAlert.daysDiff || 0)} يوم`
+                                      : `Overdue ${Math.abs(renewalAlert.daysDiff || 0)}d`
+                                    : renewalAlert.daysDiff === 0
+                                      ? isAr
+                                        ? 'تجديد اليوم'
+                                        : 'Due Today'
+                                      : isAr
+                                        ? `تجديد خلال ${renewalAlert.daysDiff} يوم`
+                                        : `Due in ${renewalAlert.daysDiff}d`}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-white/65 mt-0.5">
+                              {reg.cropOrSpecialty} · <span dir="ltr" className="font-mono-tabular">{reg.phone}</span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="font-semibold text-emerald-100">{roleLabel}</div>
+                            <div className="text-[11px] text-white/65 mt-0.5">
+                              {isAr ? g.nameAr : g.nameEn} · {reg.localityAddress}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-[11px] text-white/75">
+                            <div className="font-semibold text-white/90">
+                              {reg.enteredByName || reg.ownerEmail}
+                            </div>
+                            <div className="font-mono-tabular text-white/60 mt-0.5">
+                              {formatDamascusDateTime(reg.enteredAt || reg.createdAt, isAr)}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3">
+                            {reg.status === 'approved' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold whitespace-nowrap">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                {isAr ? '3. معتمد نهائياً' : '3. Approved'}
+                              </span>
+                            ) : reg.status === 'verified' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-bold whitespace-nowrap">
+                                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                                {isAr ? '2. موثّق' : '2. Verified'}
+                              </span>
+                            ) : reg.status === 'rejected' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-red-500/20 border border-red-400/40 text-red-200 text-[11px] font-bold whitespace-nowrap">
+                                <XCircle className="w-3.5 h-3.5 shrink-0" />
+                                {isAr ? 'مرفوض' : 'Rejected'}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-bold whitespace-nowrap">
+                                {isAr ? '1. مسجّل' : '1. Registered'}
                               </span>
                             )}
-                          </div>
-                          <div className="text-[11px] text-white/65 mt-0.5">
-                            {reg.cropOrSpecialty} · <span dir="ltr" className="font-mono-tabular">{reg.phone}</span>
-                          </div>
-                        </td>
-                        <td className="py-3 px-3">
-                          <div className="font-semibold text-emerald-100">{roleLabel}</div>
-                          <div className="text-[11px] text-white/65 mt-0.5">
-                            {isAr ? g.nameAr : g.nameEn} · {reg.localityAddress}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-[11px] text-white/75">
-                          <div className="font-semibold text-white/90">
-                            {reg.enteredByName || reg.ownerEmail}
-                          </div>
-                          <div className="font-mono-tabular text-white/60 mt-0.5">
-                            {formatDamascusDateTime(reg.enteredAt || reg.createdAt, isAr)}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3">
-                          {reg.status === 'approved' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold whitespace-nowrap">
-                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                              {isAr ? '3. معتمد نهائياً' : '3. Approved'}
-                            </span>
-                          ) : reg.status === 'verified' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-bold whitespace-nowrap">
-                              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                              {isAr ? '2. موثّق' : '2. Verified'}
-                            </span>
-                          ) : reg.status === 'rejected' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-red-500/20 border border-red-400/40 text-red-200 text-[11px] font-bold whitespace-nowrap">
-                              <XCircle className="w-3.5 h-3.5 shrink-0" />
-                              {isAr ? 'مرفوض' : 'Rejected'}
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-bold whitespace-nowrap">
-                              {isAr ? '1. مسجّل' : '1. Registered'}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-3">
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="number"
-                              min={0}
-                              max={100}
-                              step="0.5"
-                              dir="ltr"
-                              value={commValue}
-                              onChange={(e) =>
-                                setCommissionDrafts((prev) => ({
-                                  ...prev,
-                                  [reg.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="%"
-                              className="w-20 h-8 px-2 rounded-lg bg-[#042316] border border-amber-400/40 text-white text-xs font-mono-tabular focus:outline-none focus:border-amber-300"
-                            />
-                            <button
-                              type="button"
-                              disabled={isVerifying}
-                              onClick={() => void handleVerifyRegistration(reg)}
-                              className="h-8 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
-                            >
-                              {isVerifying ? '...' : isAr ? 'توثيق' : 'Verify'}
-                            </button>
-                          </div>
-                          {commRecord && (
-                            <div className="text-[10px] text-amber-200/90 mt-1 font-mono-tabular">
-                              {isAr ? `المحفوظة: ${commRecord.commissionPct}%` : `Saved: ${commRecord.commissionPct}%`}
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                step="0.5"
+                                dir="ltr"
+                                value={commValue}
+                                onChange={(e) =>
+                                  setCommissionDrafts((prev) => ({
+                                    ...prev,
+                                    [reg.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="%"
+                                className="w-20 h-8 px-2 rounded-lg bg-[#042316] border border-amber-400/40 text-white text-xs font-mono-tabular focus:outline-none focus:border-amber-300"
+                              />
+                              <button
+                                type="button"
+                                disabled={isVerifying}
+                                onClick={() => void handleVerifyRegistration(reg)}
+                                className="h-8 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                              >
+                                {isVerifying ? '...' : isAr ? 'توثيق' : 'Verify'}
+                              </button>
                             </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-end">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isApproving}
-                              onClick={() => void handleApproveRegistration(reg)}
-                              className="px-3 py-1.5 rounded-lg gloss-emerald disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>
-                                {isApproving
-                                  ? '...'
-                                  : reg.status === 'approved'
-                                    ? isAr
-                                      ? 'تحديث النشر'
-                                      : 'Republish'
-                                    : isAr
-                                      ? 'اعتماد نهائي'
-                                      : 'Final Approve'}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleRejectRegistration(reg)}
-                              className="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              <span>{isAr ? 'رفض' : 'Reject'}</span>
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+                            {commRecord && (
+                              <div className="text-[10px] text-amber-200/90 mt-1 font-mono-tabular">
+                                {isAr ? `المحفوظة: ${commRecord.commissionPct}%` : `Saved: ${commRecord.commissionPct}%`}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-end">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isApproving}
+                                onClick={() => void handleApproveRegistration(reg)}
+                                className="px-3 py-1.5 rounded-lg gloss-emerald disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>
+                                  {isApproving
+                                    ? '...'
+                                    : reg.status === 'approved'
+                                      ? isAr
+                                        ? 'تحديث النشر'
+                                        : 'Republish'
+                                      : isAr
+                                        ? 'اعتماد نهائي'
+                                        : 'Final Approve'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleRejectRegistration(reg)}
+                                className="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>{isAr ? 'رفض' : 'Reject'}</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                        {/* Confidential CRM Follow-Up, Marketer & Renewal Row (Super Admin Only) */}
+                        <tr className={`${rowTint || 'bg-[#042316]/45'}`}>
+                          <td colSpan={6} className="px-3 pb-3 pt-1">
+                            <div className="rounded-xl bg-[#042316]/85 border border-white/10 p-2.5 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                              <div className="md:col-span-3">
+                                <label className="block text-[10px] font-bold text-emerald-200 mb-1">
+                                  {isAr ? 'المسوق المسؤول (سري)' : 'Assigned Marketer (Secret)'}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={marketerValue}
+                                  maxLength={120}
+                                  onChange={(e) =>
+                                    setMarketerDrafts((prev) => ({
+                                      ...prev,
+                                      [reg.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={isAr ? 'اسم المسوق الميداني...' : 'Marketer name...'}
+                                  className="w-full h-8 px-2.5 rounded-lg bg-[#052E1C] border border-white/15 text-xs text-white focus:outline-none focus:border-emerald-400"
+                                />
+                              </div>
+
+                              <div className="md:col-span-2">
+                                <label className="block text-[10px] font-bold text-amber-200 mb-1">
+                                  {isAr ? 'تاريخ التجديد القادم' : 'Next Renewal Date'}
+                                </label>
+                                <input
+                                  type="date"
+                                  value={renewalValue}
+                                  onChange={(e) =>
+                                    setRenewalDateDrafts((prev) => ({
+                                      ...prev,
+                                      [reg.id]: e.target.value,
+                                    }))
+                                  }
+                                  className={`w-full h-8 px-2 rounded-lg bg-[#052E1C] border text-xs font-mono-tabular text-white focus:outline-none ${
+                                    renewalAlert.status === 'overdue'
+                                      ? 'border-rose-400/80'
+                                      : renewalAlert.status === 'soon'
+                                        ? 'border-amber-400/80'
+                                        : 'border-white/15 focus:border-emerald-400'
+                                  }`}
+                                />
+                              </div>
+
+                              <div className="md:col-span-5">
+                                <label className="block text-[10px] font-bold text-emerald-200 mb-1">
+                                  {isAr
+                                    ? 'ملاحظات المتابعة وسجل CRM (للإدارة العليا فقط)'
+                                    : 'CRM Follow-Up Notes (Super Admin Only)'}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={followUpValue}
+                                  maxLength={500}
+                                  onChange={(e) =>
+                                    setFollowUpDrafts((prev) => ({
+                                      ...prev,
+                                      [reg.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={
+                                    isAr
+                                      ? 'آخر اتصال، الاتفاق، حالة الدفع، موعد الزيارة القادمة...'
+                                      : 'Last call, agreement, payment status, next visit...'
+                                  }
+                                  className="w-full h-8 px-2.5 rounded-lg bg-[#052E1C] border border-white/15 text-xs text-white focus:outline-none focus:border-emerald-400"
+                                />
+                              </div>
+
+                              <div className="md:col-span-2 flex justify-end">
+                                <button
+                                  type="button"
+                                  disabled={isSavingCrm}
+                                  onClick={() => void handleSavePartnerCrm(reg)}
+                                  className="h-8 w-full md:w-auto px-3 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                >
+                                  <Save className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    {isSavingCrm
+                                      ? '...'
+                                      : isAr
+                                        ? 'حفظ CRM'
+                                        : 'Save CRM'}
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
@@ -2622,6 +2916,112 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 
         {/* Quick Merchant Registration & Publish On Behalf (Super Admin Only) */}
         <AdminQuickMerchantTool lang={lang} onStatusMessage={setStatusMsg} />
+
+        {/* Marketing & Data Analytics: 14 Governorates Approved Partners Horizontal Bar Chart (Super Admin Only) */}
+        <section className="mt-6 rounded-2xl bg-[#042316]/90 border border-emerald-400/30 p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
+            <div>
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300 mb-0.5">
+                <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {isAr
+                    ? 'التسويق وتحليل البيانات · حصراً للمشرفة العليا'
+                    : 'Marketing & Data Analytics · Super Admin Only'}
+                </span>
+              </div>
+              <h3 className="text-base sm:text-lg font-extrabold text-white">
+                {isAr
+                  ? 'توزيع الشركاء المعتمدين على المحافظات السورية (14 محافظة)'
+                  : 'Approved Partners Distribution Across 14 Syrian Governorates'}
+              </h3>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="inline-flex rounded-xl bg-white/5 border border-white/10 p-1 gap-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setGovChartFilter('approved')}
+                  className={`px-3 py-1 rounded-lg cursor-pointer transition-colors ${
+                    govChartFilter === 'approved'
+                      ? 'gloss-emerald text-white'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  {isAr ? 'المعتمدون نهائياً' : 'Approved'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGovChartFilter('all')}
+                  className={`px-3 py-1 rounded-lg cursor-pointer transition-colors ${
+                    govChartFilter === 'all'
+                      ? 'gloss-emerald text-white'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  {isAr ? 'جميع المسجلين' : 'All Registered'}
+                </button>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 text-xs font-extrabold font-mono-tabular">
+                {isAr
+                  ? `الإجمالي: ${govPartnerDistribution.total}`
+                  : `Total: ${govPartnerDistribution.total}`}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2.5" dir={isAr ? 'rtl' : 'ltr'}>
+            {govPartnerDistribution.rows.map((row) => {
+              const widthPct =
+                row.count > 0 ? Math.max(6, (row.count / govPartnerDistribution.maxCount) * 100) : 0;
+              const isHovered = hoveredGovId === row.id;
+              return (
+                <div
+                  key={row.id}
+                  onMouseEnter={() => setHoveredGovId(row.id)}
+                  onMouseLeave={() => setHoveredGovId(null)}
+                  className={`relative rounded-xl px-3 py-2 border transition-colors ${
+                    isHovered
+                      ? 'bg-white/10 border-emerald-400/45'
+                      : 'bg-white/[0.03] border-white/10'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 text-xs">
+                    <span className="w-24 sm:w-28 font-bold text-white shrink-0 truncate">
+                      {isAr ? row.nameAr : row.nameEn}
+                    </span>
+                    <div className="flex-1 h-4 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${widthPct}%`,
+                          background:
+                            row.count > 0
+                              ? 'linear-gradient(90deg, #10b981 0%, #34d399 100%)'
+                              : 'transparent',
+                        }}
+                      />
+                    </div>
+                    <div className="w-16 flex items-center justify-end gap-1 font-mono-tabular shrink-0">
+                      <span className="font-extrabold text-emerald-300">{row.count}</span>
+                      <span className="text-[10px] text-white/55">
+                        ({row.pct.toFixed(0)}%)
+                      </span>
+                    </div>
+                  </div>
+                  {isHovered && row.names.length > 0 && (
+                    <div className="mt-1.5 text-[10px] text-emerald-100/90 truncate">
+                      {isAr ? 'شركاء: ' : 'Partners: '}
+                      {row.names.join(' · ')}
+                      {row.count > row.names.length
+                        ? ` +${row.count - row.names.length}`
+                        : ''}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
 
         {/* Quick Marketing Kit (Super Admin Only) */}
         <AdminQuickMarketingKit lang={lang} onStatusMessage={setStatusMsg} />

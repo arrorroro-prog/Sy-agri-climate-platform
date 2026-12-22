@@ -341,10 +341,12 @@ export type FinancialRecordType = 'income' | 'expense';
 
 export type FinancialCategory =
   | 'pharmacy_subscription'
+  | 'merchant_subscription'
   | 'solar_commission'
   | 'irrigation_commission'
   | 'other_income'
   | 'operating_expense'
+  | 'marketer_allowance'
   | 'marketing_expense'
   | 'hosting_expense';
 
@@ -432,6 +434,9 @@ export interface PartnerCommissionRecord {
   partnerCode: string;
   commissionPct: number;
   notes: string;
+  marketerName?: string;
+  followUpNotes?: string;
+  nextRenewalDate?: string;
   updatedAt?: unknown;
 }
 
