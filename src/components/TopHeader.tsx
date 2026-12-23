@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Bell,
+  BookOpen,
   MessageSquare,
   Sprout,
   Globe,
@@ -39,6 +40,7 @@ interface TopHeaderProps {
   onDismissRoleNotice: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
+  activeMainTab?: MainTabId;
   onSelectTab: (tab: MainTabId) => void;
   notifications: NotificationRecord[];
   unreadCount: number;
@@ -138,6 +140,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onDismissRoleNotice,
   onSignIn,
   onSignOut,
+  activeMainTab,
   onSelectTab,
   notifications,
   unreadCount,
@@ -445,11 +448,33 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           {isAr ? 'الزراعة الذكية · سوريا' : 'Syria Smart AgriClimate'}
         </button>
 
-        {/* Zone 2: Clean Desktop Navigation Link */}
+        {/* Zone 2: Clean Desktop Navigation Links */}
         <nav
           aria-label={isAr ? 'روابط سريعة' : 'Quick links'}
-          className="hidden md:flex items-center gap-6"
+          className="hidden md:flex items-center gap-3 lg:gap-5"
         >
+          <button
+            type="button"
+            onClick={() => {
+              onSelectTab('studies');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            aria-current={activeMainTab === 'studies' ? 'page' : undefined}
+            className={`px-3 py-1.5 rounded-lg text-xs lg:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              activeMainTab === 'studies'
+                ? 'gloss-emerald text-white shadow-xs'
+                : 'text-[#052E1C]/85 hover:text-emerald-700 hover:bg-emerald-50/80'
+            }`}
+          >
+            <BookOpen
+              className={`w-4 h-4 shrink-0 ${
+                activeMainTab === 'studies' ? 'text-white' : 'text-emerald-700'
+              }`}
+              aria-hidden="true"
+            />
+            <span>{isAr ? 'الدراسات' : 'Studies'}</span>
+          </button>
+
           <button
             type="button"
             onClick={onOpenPackages}
@@ -668,8 +693,25 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         </div>
       </div>
 
-      {/* Compact Mobile Link Row for Partner & Pharmacy Packages */}
-      <div className="md:hidden border-t border-[#052E1C]/10 bg-white/75 px-4 py-1.5 flex items-center justify-end">
+      {/* Compact Mobile Link Row for Studies & Partner Packages */}
+      <div className="md:hidden border-t border-[#052E1C]/10 bg-white/80 px-4 py-1.5 flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => {
+            onSelectTab('studies');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          aria-current={activeMainTab === 'studies' ? 'page' : undefined}
+          className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+            activeMainTab === 'studies'
+              ? 'gloss-emerald text-white shadow-xs'
+              : 'text-[#052E1C] hover:text-emerald-700 bg-[#F3EFE6]/75'
+          }`}
+        >
+          <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{isAr ? 'الدراسات' : 'Studies'}</span>
+        </button>
+
         <button
           type="button"
           onClick={onOpenPackages}

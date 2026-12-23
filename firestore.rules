@@ -162,6 +162,7 @@ service cloud.firestore {
           'pricePerTon', 'governorateId', 'harvestWindow', 'notesAr', 'notesEn',
           'isApproved', 'status', 'qualityGrade', 'pricePerKgSyp', 'whatsappPhone',
           'imageDataUrl', 'quantityLabel', 'isFeatured', 'isMerchantVerified',
+          'isAdminVerifiedDeal', 'dealCode',
           'paymentMethod', 'deliveryOption', 'regionName', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
@@ -183,6 +184,8 @@ service cloud.firestore {
         && (!('quantityLabel' in data) || (data.quantityLabel is string && data.quantityLabel.size() <= 80))
         && (!('isFeatured' in data) || data.isFeatured is bool)
         && (!('isMerchantVerified' in data) || data.isMerchantVerified is bool)
+        && (!('isAdminVerifiedDeal' in data) || data.isAdminVerifiedDeal is bool)
+        && (!('dealCode' in data) || (data.dealCode is string && data.dealCode.size() <= 32))
         && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 120))
         && (!('deliveryOption' in data) || (data.deliveryOption is string && data.deliveryOption.size() <= 120))
         && (!('regionName' in data) || (data.regionName is string && data.regionName.size() <= 80))
@@ -556,6 +559,40 @@ service cloud.firestore {
         && data.seq is int && data.seq >= 1;
     }
 
+    function isValidDealTicket(data) {
+      return data.keys().hasAll([
+          'dealCode', 'dealType', 'governorateId', 'regionName', 'itemSpecs',
+          'quantityValue', 'quantityUnit', 'guidePrice', 'ownerName', 'ownerPhone',
+          'notes', 'status', 'publishedToMarket', 'marketListingId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'dealCode', 'dealType', 'governorateId', 'regionName', 'itemSpecs',
+          'quantityValue', 'quantityUnit', 'guidePrice', 'ownerName', 'ownerPhone',
+          'notes', 'status', 'publishedToMarket', 'marketListingId', 'createdAt', 'updatedAt'
+        ])
+        && data.dealCode is string && data.dealCode.size() >= 13 && data.dealCode.size() <= 24
+        && data.dealCode.matches('^ELSO-DEAL-[0-9]{3,6}$')
+        && data.dealType in ['crop_supply', 'crop_demand', 'solar_request']
+        && data.governorateId is string
+        && data.governorateId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && data.regionName is string && data.regionName.size() <= 80
+        && data.itemSpecs is string && data.itemSpecs.size() >= 2 && data.itemSpecs.size() <= 160
+        && (data.quantityValue is int || data.quantityValue is float) && data.quantityValue > 0 && data.quantityValue <= 10000000
+        && data.quantityUnit in ['ton', 'kg', 'kw']
+        && data.guidePrice is string && data.guidePrice.size() >= 1 && data.guidePrice.size() <= 60
+        && data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 120
+        && data.ownerPhone is string && data.ownerPhone.size() >= 6 && data.ownerPhone.size() <= 32
+        && data.notes is string && data.notes.size() <= 400
+        && data.status in ['active', 'in_progress', 'closed']
+        && data.publishedToMarket is bool
+        && data.marketListingId is string && data.marketListingId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Registrations (PII Protected: Owner, Data Entry own entries, or Super Admin only)
@@ -710,6 +747,8 @@ service cloud.firestore {
             && incoming().isApproved == false
             && (!('status' in incoming()) || incoming().status == 'pending')
             && (!('isFeatured' in incoming()) || incoming().isFeatured == false)
+            && (!('isAdminVerifiedDeal' in incoming()) || incoming().isAdminVerifiedDeal == false)
+            && (!('dealCode' in incoming()) || incoming().dealCode == '')
             && (
               !('isMerchantVerified' in incoming())
               || incoming().isMerchantVerified == false
@@ -995,10 +1034,10 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 17. Monotonic Sequence Counters (elsoLeadSeq public create/inc; partnerCodeSeq strictly Super Admin)
+    // 17. Monotonic Sequence Counters (elsoLeadSeq public create/inc; partnerCodeSeq & dealTicketSeq strictly Super Admin)
     match /counters/{counterId} {
       allow get: if (isValidId(counterId) && counterId == 'elsoLeadSeq')
-        || (isSuperAdmin() && isValidId(counterId) && counterId == 'partnerCodeSeq');
+        || (isSuperAdmin() && isValidId(counterId) && (counterId == 'partnerCodeSeq' || counterId == 'dealTicketSeq'));
       allow list: if false;
 
       allow create: if (
@@ -1012,6 +1051,12 @@ service cloud.firestore {
           && counterId == 'partnerCodeSeq'
           && isValidPartnerCodeCounter(incoming())
           && incoming().seq == 1
+        ) || (
+          isSuperAdmin()
+          && isValidId(counterId)
+          && counterId == 'dealTicketSeq'
+          && isValidPartnerCodeCounter(incoming())
+          && (incoming().seq == 1 || incoming().seq == 105)
         );
 
       allow update: if (
@@ -1022,10 +1067,30 @@ service cloud.firestore {
         ) || (
           isSuperAdmin()
           && isValidId(counterId)
-          && counterId == 'partnerCodeSeq'
+          && (counterId == 'partnerCodeSeq' || counterId == 'dealTicketSeq')
           && isValidPartnerCodeCounter(incoming())
           && incoming().seq == existing().seq + 1
         );
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 17b. Admin Verified Deal Tickets (PII Protected: Super Admin read/write/delete ONLY)
+    match /dealTickets/{ticketId} {
+      allow get, list: if isSuperAdmin();
+
+      allow create: if isSuperAdmin()
+        && isValidId(ticketId)
+        && isValidDealTicket(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(ticketId)
+        && isValidDealTicket(incoming())
+        && incoming().dealCode == existing().dealCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
 
       allow delete: if isSuperAdmin();
     }

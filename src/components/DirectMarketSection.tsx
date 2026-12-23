@@ -66,6 +66,7 @@ interface DirectMarketSectionProps {
   marketPricesCsvUrl?: string;
   shippingRatesCsvUrl?: string;
   exchangeRateSyp?: number;
+  adminWhatsappPhone?: string;
   onRequireSignIn: () => void;
   onStartMarketChat: (listing: MarketListingRecord) => void;
   embedded?: boolean;
@@ -101,6 +102,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   marketPricesCsvUrl = '',
   shippingRatesCsvUrl = '',
   exchangeRateSyp = 145,
+  adminWhatsappPhone = '',
   onRequireSignIn,
   onStartMarketChat,
   embedded = false,
@@ -667,6 +669,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     const isDemand = item.listingType === 'factory_demand';
     const isFeatured = Boolean(item.isFeatured);
     const isVerifiedMerchant = Boolean(item.isMerchantVerified);
+    const isAdminVerifiedDeal = Boolean(item.isAdminVerifiedDeal);
     const safeImg = getSafeImageSrc(item.imageDataUrl);
     const gradeText =
       !isDemand && item.qualityGrade === 'grade_2'
@@ -690,7 +693,18 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       : isAr
         ? `مرحباً ${item.sellerName}، شاهدت عرضك لـ (${meta.ar} - ${displayQty} بسعر ${displayPrice}) عبر بورصة المحاصيل السورية وأرغب بالتواصل.`
         : `Hello ${item.sellerName}, I saw your ${meta.en} listing (${displayQty} @ ${displayPrice}) on the Syrian Crop Exchange.`;
-    const waUrl = item.whatsappPhone ? buildWhatsAppUrl(item.whatsappPhone, waMessage) : null;
+    // CRITICAL: Never expose direct seller phone for Admin-verified brokered deals!
+    const waUrl =
+      !isAdminVerifiedDeal && item.whatsappPhone
+        ? buildWhatsAppUrl(item.whatsappPhone, waMessage)
+        : null;
+    const elsoDealMessage = isAr
+      ? `مرحباً إدارة ELSO، أرغب بطلب إتمام الصفقة الموثقة رقم (${item.dealCode || 'ELSO-DEAL'}) — ${meta.ar} (${displayQty}) في محافظة ${gov.nameAr}.`
+      : `Hello ELSO Admin, I would like to complete verified deal (${item.dealCode || 'ELSO-DEAL'}) — ${meta.en} (${displayQty}) in ${gov.nameEn}.`;
+    const elsoAdminWaUrl =
+      isAdminVerifiedDeal && adminWhatsappPhone
+        ? buildWhatsAppUrl(adminWhatsappPhone, elsoDealMessage)
+        : null;
     const fbQuote = buildFacebookPromoText(item);
     const fbShareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
       PLATFORM_SHARE_URL
@@ -771,7 +785,12 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                   : 'For Sale'}
             </span>
 
-            {isDemand && isVerifiedMerchant ? (
+            {isAdminVerifiedDeal ? (
+              <span className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-600 text-white inline-flex items-center gap-1 shadow-xs">
+                <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? 'موثق من الإدارة ✓' : 'Verified by Admin ✓'}</span>
+              </span>
+            ) : isDemand && isVerifiedMerchant ? (
               <span className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-600 text-white inline-flex items-center gap-1 shadow-xs">
                 <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>{isAr ? 'تاجر موثق' : 'Verified'}</span>
@@ -799,13 +818,21 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                       ? meta.ar
                       : meta.en}
                 </h3>
-                <p className="text-xs font-bold text-[#052E1C]/80 mt-0.5 inline-flex items-center gap-1">
+                <p className="text-xs font-bold text-[#052E1C]/80 mt-0.5 flex flex-wrap items-center gap-1.5">
                   <span>{item.sellerName}</span>
-                  {isDemand && isVerifiedMerchant && (
+                  {(isAdminVerifiedDeal || (isDemand && isVerifiedMerchant)) && (
                     <BadgeCheck
                       className="w-4 h-4 text-emerald-600 shrink-0"
-                      aria-label={isAr ? 'تاجر موثق' : 'Verified Merchant'}
+                      aria-label={isAr ? 'موثق من الإدارة' : 'Verified by Admin'}
                     />
+                  )}
+                  {isAdminVerifiedDeal && item.dealCode && (
+                    <span
+                      dir="ltr"
+                      className="px-1.5 py-0.5 rounded bg-[#052E1C] text-emerald-300 text-[10px] font-mono-tabular font-bold"
+                    >
+                      {item.dealCode}
+                    </span>
                   )}
                 </p>
               </div>
@@ -946,7 +973,32 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
               </button>
             )}
             <div className="flex flex-col sm:flex-row gap-2">
-              {waUrl ? (
+              {isAdminVerifiedDeal ? (
+                elsoAdminWaUrl ? (
+                  <a
+                    href={elsoAdminWaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 px-3.5 py-2.5 rounded-lg gloss-emerald text-white text-xs font-extrabold flex items-center justify-center gap-1.5 transition-opacity hover:opacity-95 whitespace-nowrap"
+                  >
+                    <BadgeCheck className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isAr ? 'اطلب إتمام الصفقة عبر ELSO' : 'Complete Deal via ELSO'}
+                    </span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onStartMarketChat(item)}
+                    className="flex-1 px-3.5 py-2.5 rounded-lg gloss-emerald text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <BadgeCheck className="w-4 h-4 shrink-0" />
+                    <span>
+                      {isAr ? 'اطلب إتمام الصفقة عبر ELSO' : 'Complete Deal via ELSO'}
+                    </span>
+                  </button>
+                )
+              ) : waUrl ? (
                 <a
                   href={waUrl}
                   target="_blank"
@@ -975,7 +1027,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                 </button>
               )}
 
-              {waUrl && (
+              {!isAdminVerifiedDeal && waUrl && (
                 <button
                   type="button"
                   onClick={() => onStartMarketChat(item)}

@@ -7,6 +7,7 @@ export type MainTabId =
   | 'solar'
   | 'exchange'
   | 'market'
+  | 'studies'
   | 'data_admin';
 
 export type CropType = 'citrus' | 'olives' | 'wheat' | 'cotton' | 'vegetables';
@@ -180,6 +181,8 @@ export interface MarketListingRecord {
   quantityLabel?: string;
   isFeatured?: boolean;
   isMerchantVerified?: boolean;
+  isAdminVerifiedDeal?: boolean;
+  dealCode?: string;
   paymentMethod?: string;
   deliveryOption?: string;
   regionName?: string;
@@ -450,4 +453,28 @@ export interface PartnerJoinRequestRecord {
   phone: string;
   status: PartnerJoinRequestStatus;
   createdAt?: unknown;
+}
+
+export type DealTicketType = 'crop_supply' | 'crop_demand' | 'solar_request';
+export type DealTicketUnit = 'ton' | 'kg' | 'kw';
+export type DealTicketStatus = 'active' | 'in_progress' | 'closed';
+
+export interface DealTicketRecord {
+  id: string;
+  dealCode: string; // ELSO-DEAL-105
+  dealType: DealTicketType;
+  governorateId: string;
+  regionName: string;
+  itemSpecs: string;
+  quantityValue: number;
+  quantityUnit: DealTicketUnit;
+  guidePrice: string;
+  ownerName: string; // Confidential - Super Admin only
+  ownerPhone: string; // Confidential - Super Admin only
+  notes: string;
+  status: DealTicketStatus;
+  publishedToMarket: boolean;
+  marketListingId: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }

@@ -52,6 +52,7 @@ import {
   ChatThreadRecord,
   DailyClimatePoint,
   DataHubConfigRecord,
+  DealTicketRecord,
   ElsoLeadRecord,
   FinancialRecord,
   Language,
@@ -95,6 +96,7 @@ interface SuperAdminConsoleProps {
   partnerJoinRequests?: PartnerJoinRequestRecord[];
   allApprovedRoles?: ApprovedRoleRecord[];
   elsoLeads?: ElsoLeadRecord[];
+  dealTickets?: DealTicketRecord[];
   usersLoading?: boolean;
   onRefreshUsers?: () => void;
   marketListings: MarketListingRecord[];
@@ -157,6 +159,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   partnerJoinRequests = [],
   allApprovedRoles = [],
   elsoLeads = [],
+  dealTickets = [],
   usersLoading = false,
   onRefreshUsers,
   marketListings,
@@ -1406,7 +1409,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                 tab === 'elso' ? 'bg-amber-400 text-[#052E1C]' : 'text-emerald-200 hover:text-white'
               }`}
             >
-              <span>{isAr ? 'إحالات ELSO والعمولات' : 'ELSO Leads & 3%'}</span>
+              <span>{isAr ? 'إدارة الصفقات (Deal Tickets)' : 'Deal Tickets & ELSO'}</span>
               {elsoLeads.filter((l) => l.status === 'new').length > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-[#052E1C] text-[10px] font-extrabold font-mono-tabular">
                   {elsoLeads.filter((l) => l.status === 'new').length}
@@ -2897,6 +2900,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           <AdminElsoLeadsTab
             lang={lang}
             elsoLeads={elsoLeads}
+            dealTickets={dealTickets}
             exchangeRateSyp={parseSafeExchangeRate(
               exchangeRateSyp || dataHubConfig.exchangeRateSyp || 145
             )}

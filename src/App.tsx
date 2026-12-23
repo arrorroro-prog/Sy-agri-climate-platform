@@ -46,6 +46,7 @@ import {
   UnlockedFarmProfile,
   UserProfileRecord,
   VisitorActionType,
+  DealTicketRecord,
   ElsoLeadRecord,
   FinancialRecord,
   PartnerCommissionRecord,
@@ -69,6 +70,7 @@ import {
 import { playNotificationChime } from './utils/audioAlert';
 import {
   ArrowDown,
+  BookOpen,
   CheckCircle2,
   CloudRain,
   Database,
@@ -92,6 +94,7 @@ import { EcosystemSection } from './components/EcosystemSection';
 import { ElsoSizingEngine } from './components/ElsoSizingEngine';
 import { ElsoApplicationType } from './data/elsoDataset';
 import { DirectMarketSection } from './components/DirectMarketSection';
+import { StudiesMethodologySection } from './components/StudiesMethodologySection';
 import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
 import { GuidedChatDrawer } from './components/GuidedChatDrawer';
@@ -207,6 +210,7 @@ function MainPlatform() {
   const [allMarketListings, setAllMarketListings] = useState<MarketListingRecord[]>([]);
   const [marketOrders, setMarketOrders] = useState<MarketOrderRecord[]>([]);
   const [elsoLeads, setElsoLeads] = useState<ElsoLeadRecord[]>([]);
+  const [dealTickets, setDealTickets] = useState<DealTicketRecord[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<UserProfileRecord[]>([]);
   const [financialRecords, setFinancialRecords] = useState<FinancialRecord[]>([]);
   const [partnerCommissions, setPartnerCommissions] = useState<PartnerCommissionRecord[]>([]);
@@ -1210,6 +1214,19 @@ function MainPlatform() {
       (err) => handleSnapshotError(err, OperationType.LIST, 'approvedRoles(admin)')
     );
 
+    const unsubDealTickets = onSnapshot(
+      query(collection(db, 'dealTickets'), limit(200)),
+      (snap) => {
+        setDealTickets(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<DealTicketRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleSnapshotError(err, OperationType.LIST, 'dealTickets(admin)')
+    );
+
     return () => {
       unsubAllReg();
       unsubAllMarket();
@@ -1222,6 +1239,7 @@ function MainPlatform() {
       unsubCommissions();
       unsubJoinRequests();
       unsubApprovedRoles();
+      unsubDealTickets();
     };
   }, [authReady, isSuperAdmin, firestoreOnline]);
 
@@ -1687,6 +1705,12 @@ function MainPlatform() {
         icon: <UserPlus className="w-4 h-4 shrink-0" />,
       },
       {
+        id: 'studies',
+        labelAr: 'الدراسات',
+        labelEn: 'Studies',
+        icon: <BookOpen className="w-4 h-4 shrink-0" />,
+      },
+      {
         id: 'data_admin',
         labelAr: activeRole === 'admin' && isSuperAdmin ? 'البيانات والإدارة' : 'البيانات والاستشارات',
         labelEn: activeRole === 'admin' && isSuperAdmin ? 'Data & Admin' : 'Data & Requests',
@@ -1723,7 +1747,8 @@ function MainPlatform() {
     activeMainTab !== 'agronomy' &&
     activeMainTab !== 'solar' &&
     activeMainTab !== 'exchange' &&
-    activeMainTab !== 'market';
+    activeMainTab !== 'market' &&
+    activeMainTab !== 'studies';
 
   if (isJuryView) {
     return (
@@ -1765,6 +1790,7 @@ function MainPlatform() {
         onDismissRoleNotice={() => setRoleNotice('')}
         onSignIn={handleSignIn}
         onSignOut={() => void handleSignOutToFarmer()}
+        activeMainTab={activeMainTab}
         onSelectTab={(tab) => navigateToTab(tab)}
         notifications={notifications}
         unreadCount={unreadCount}
@@ -2215,6 +2241,7 @@ function MainPlatform() {
                       dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL
                     }
                     exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
+                    adminWhatsappPhone={dataHubConfig.adminWhatsappPhone || ''}
                     onRequireSignIn={handleSignIn}
                     onStartMarketChat={(listing) =>
                       openGuidedChat(
@@ -2286,6 +2313,17 @@ function MainPlatform() {
                 </div>
               )}
 
+              {/* TAB: STUDIES & METHODOLOGY (الدراسات والمنهجية المتقدمة) */}
+              {activeMainTab === 'studies' && (
+                <StudiesMethodologySection
+                  lang={lang}
+                  onBackToHome={() => {
+                    navigateToTab('overview');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
+              )}
+
               {/* TAB 6: DATA & ADMIN (البيانات والإدارة — Engineer & Super Admin only; hidden from data_entry & public) */}
               {activeMainTab === 'data_admin' && activeRole !== 'farmer' && activeRole !== 'data_entry' && (
                 <div className="space-y-5">
@@ -2299,6 +2337,7 @@ function MainPlatform() {
                       partnerJoinRequests={partnerJoinRequests}
                       allApprovedRoles={allApprovedRoles}
                       elsoLeads={elsoLeads}
+                      dealTickets={dealTickets}
                       usersLoading={usersLoading}
                       onRefreshUsers={() => void handleRefreshRegisteredUsers()}
                       marketListings={allMarketListings}

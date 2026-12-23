@@ -160,6 +160,8 @@
         "quantityLabel": { "type": "string", "maxLength": 80 },
         "isFeatured": { "type": "boolean" },
         "isMerchantVerified": { "type": "boolean" },
+        "isAdminVerifiedDeal": { "type": "boolean" },
+        "dealCode": { "type": "string", "maxLength": 32 },
         "paymentMethod": { "type": "string", "maxLength": 120 },
         "deliveryOption": { "type": "string", "maxLength": 120 },
         "regionName": { "type": "string", "maxLength": 80 },
@@ -693,6 +695,37 @@
         "required": ["fullName", "governorateId", "requestedRole", "phone", "status", "createdAt"]
       },
       "description": "Public quick-join leads for ELSO partner network (Super Admin read/manage only)."
+    },
+    "/dealTickets/{ticketId}": {
+      "schema": {
+        "title": "DealTicket",
+        "description": "Confidential Admin-issued Deal Tickets with sequential ELSO-DEAL-XXX reference code (Super Admin read/manage only).",
+        "type": "object",
+        "properties": {
+          "dealCode": { "type": "string", "minLength": 13, "maxLength": 24, "pattern": "^ELSO-DEAL-[0-9]{3,6}$" },
+          "dealType": { "type": "string", "enum": ["crop_supply", "crop_demand", "solar_request"] },
+          "governorateId": { "type": "string", "maxLength": 40 },
+          "regionName": { "type": "string", "maxLength": 80 },
+          "itemSpecs": { "type": "string", "minLength": 2, "maxLength": 160 },
+          "quantityValue": { "type": "number" },
+          "quantityUnit": { "type": "string", "enum": ["ton", "kg", "kw"] },
+          "guidePrice": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "ownerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+          "ownerPhone": { "type": "string", "minLength": 6, "maxLength": 32 },
+          "notes": { "type": "string", "maxLength": 400 },
+          "status": { "type": "string", "enum": ["active", "in_progress", "closed"] },
+          "publishedToMarket": { "type": "boolean" },
+          "marketListingId": { "type": "string", "maxLength": 128 },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": [
+          "dealCode", "dealType", "governorateId", "regionName", "itemSpecs",
+          "quantityValue", "quantityUnit", "guidePrice", "ownerName", "ownerPhone",
+          "notes", "status", "publishedToMarket", "marketListingId", "createdAt", "updatedAt"
+        ]
+      },
+      "description": "Super Admin only confidential Deal Tickets."
     }
   }
 }

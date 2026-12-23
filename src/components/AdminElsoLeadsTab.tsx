@@ -21,15 +21,17 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
-import { ElsoLeadRecord, ElsoLeadStatus, Language } from '../types';
+import { DealTicketRecord, ElsoLeadRecord, ElsoLeadStatus, Language } from '../types';
 import { getGovernorateById } from '../data/syriaData';
 import { ELSO_APPLICATIONS } from '../data/elsoDataset';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl } from '../utils/imageCompress';
+import { AdminQuickDealPublisher } from './AdminQuickDealPublisher';
 
 interface AdminElsoLeadsTabProps {
   lang: Language;
   elsoLeads: ElsoLeadRecord[];
+  dealTickets?: DealTicketRecord[];
   exchangeRateSyp?: number;
   onSaveExchangeRateSyp?: (nextRate: number) => Promise<void>;
   onStatusMessage: (msg: string) => void;
@@ -105,6 +107,7 @@ function formatSyp(val: number, isAr: boolean): string {
 export const AdminElsoLeadsTab: React.FC<AdminElsoLeadsTabProps> = ({
   lang,
   elsoLeads,
+  dealTickets = [],
   exchangeRateSyp,
   onSaveExchangeRateSyp,
   onStatusMessage,
@@ -373,6 +376,13 @@ export const AdminElsoLeadsTab: React.FC<AdminElsoLeadsTabProps> = ({
 
   return (
     <div className="space-y-5">
+      {/* Quick Verified Deal Publisher (Deal Tickets ELSO-DEAL-XXX) */}
+      <AdminQuickDealPublisher
+        lang={lang}
+        dealTickets={dealTickets}
+        onStatusMessage={onStatusMessage}
+      />
+
       {/* Header + Exchange Rate Strip */}
       <div className="rounded-2xl bg-[#042316]/90 border border-amber-400/30 p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
