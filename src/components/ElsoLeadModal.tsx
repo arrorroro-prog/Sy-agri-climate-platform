@@ -59,7 +59,7 @@ export const ElsoLeadModal: React.FC<ElsoLeadModalProps> = ({
   const isAr = lang === 'ar';
   const appMeta = ELSO_APPLICATIONS[applicationType];
 
-  const [farmerName, setFarmerName] = useState(defaultFarmerName);
+  const [farmerName, setFarmerName] = useState('');
   const [governorateId, setGovernorateId] = useState(initialGov.id);
   const [regionName, setRegionName] = useState(defaultRegionName);
   const [farmerPhone, setFarmerPhone] = useState(defaultFarmerPhone);
@@ -390,11 +390,16 @@ export const ElsoLeadModal: React.FC<ElsoLeadModalProps> = ({
                 <input
                   required
                   type="text"
+                  autoComplete="off"
                   minLength={2}
                   maxLength={120}
                   value={farmerName}
                   onChange={(e) => setFarmerName(e.target.value)}
-                  placeholder={isAr ? 'مثال: أحمد الحسن — مزرعة الندى' : 'e.g. Ahmad Hassan'}
+                  placeholder={
+                    isAr
+                      ? 'مثال: شركة الساحل للتجارة / مزرعة النور'
+                      : 'e.g. Al-Sahel Trading Co. / Al-Nour Farm'
+                  }
                   className="w-full h-10 px-3 rounded-xl border border-[#052E1C]/20 bg-white text-sm text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
                 />
               </div>

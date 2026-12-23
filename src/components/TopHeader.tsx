@@ -25,6 +25,7 @@ import { GovernorateInfo, Language, MainTabId, NotificationRecord, PlatformRole 
 import { getGovernorateById } from '../data/syriaData';
 import { ARCHIVE_GOVERNORATES } from '../services/climateService';
 import { playClockTick, playHourlyChime } from '../utils/audioAlert';
+import { resolveAccountDisplayName } from '../firebase';
 
 interface TopHeaderProps {
   lang: Language;
@@ -785,7 +786,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </div>
 
             <div className="text-[11px] font-semibold text-[#052E1C]/70">
-              {user.displayName || user.email} · {isAr ? 'مشرفة معتمدة' : 'Verified Admin'}
+              {resolveAccountDisplayName(user.email, user.displayName)} ·{' '}
+              {isAr ? 'مشرفة معتمدة' : 'Verified Admin'}
             </div>
           </div>
         </div>

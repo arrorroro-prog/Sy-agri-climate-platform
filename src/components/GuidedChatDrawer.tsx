@@ -363,11 +363,16 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
                 </label>
                 <input
                   required
+                  autoComplete="off"
                   minLength={2}
                   maxLength={120}
                   value={visitorName}
                   onChange={(e) => setVisitorName(e.target.value)}
-                  placeholder={isAr ? 'أدخل اسمك الكامل' : 'Enter your full name'}
+                  placeholder={
+                    isAr
+                      ? 'مثال: شركة الساحل للتجارة / مزرعة النور'
+                      : 'e.g. Al-Sahel Trading Co. / Al-Nour Farm'
+                  }
                   className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm focus:outline-none focus:border-emerald-600"
                 />
               </div>

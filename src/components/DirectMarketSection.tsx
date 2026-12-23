@@ -483,9 +483,6 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       return;
     }
     setListingType(type);
-    if (type === 'factory_demand' && !sellerName && approvedRole?.displayName) {
-      setSellerName(approvedRole.displayName);
-    }
     setSubmitMsg('');
     setSubmitError('');
     setShowForm(true);
@@ -600,7 +597,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       await addDoc(collection(db, path), {
         ownerUid: user.uid,
         sellerName: sanitizeText(
-          sellerName || approvedRole?.displayName || user.displayName || (isAr ? 'مزارع' : 'Farmer'),
+          sellerName.trim() || (isAr ? 'مزارع' : 'Farmer'),
           120
         ),
         listingType,
@@ -1336,18 +1333,15 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                 </label>
                 <input
                   required
+                  autoComplete="off"
                   minLength={2}
                   maxLength={120}
                   value={sellerName}
                   onChange={(e) => setSellerName(e.target.value)}
                   placeholder={
-                    listingType === 'factory_demand'
-                      ? isAr
-                        ? 'مثال: مؤسسة الشام لتجارة الخضار'
-                        : 'e.g. Al-Sham Produce Trading'
-                      : isAr
-                        ? 'مثال: مزرعة الساحل الخضراء'
-                        : 'e.g. Green Coast Farm'
+                    isAr
+                      ? 'مثال: شركة الساحل للتجارة / مزرعة النور'
+                      : 'e.g. Al-Sahel Trading Co. / Al-Nour Farm'
                   }
                   className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm"
                 />
@@ -2265,7 +2259,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         <ReserveQuantityModal
           lang={lang}
           listing={reserveTarget}
-          defaultBuyerName={approvedRole?.displayName || user?.displayName || ''}
+          defaultBuyerName=""
           shippingRatesCsvUrl={shippingRatesCsvUrl}
           exchangeRateSyp={exchangeRateSyp}
           adminWhatsappPhone={adminWhatsappPhone}
@@ -2277,7 +2271,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         <MarketDealTicketModal
           lang={lang}
           listing={ticketTarget}
-          defaultName={approvedRole?.displayName || user?.displayName || ''}
+          defaultName=""
           adminWhatsappPhone={adminWhatsappPhone}
           onClose={() => setTicketTarget(null)}
         />

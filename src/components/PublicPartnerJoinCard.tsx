@@ -314,12 +314,17 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
                 </label>
                 <input
                   type="text"
+                  autoComplete="off"
                   required
                   minLength={2}
                   maxLength={120}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder={isAr ? 'مثال: أحمد العلي' : 'e.g. Ahmad Al-Ali'}
+                  placeholder={
+                    isAr
+                      ? 'مثال: شركة الساحل للتجارة / مزرعة النور'
+                      : 'e.g. Al-Sahel Trading Co. / Al-Nour Farm'
+                  }
                   className="w-full h-11 px-3.5 rounded-xl border border-[#052E1C]/20 bg-[#FBF9F5] text-sm focus:outline-none focus:border-emerald-600"
                 />
               </div>

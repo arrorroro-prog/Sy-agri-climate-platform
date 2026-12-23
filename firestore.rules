@@ -792,8 +792,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isSuperAdmin()
-        || (isVerified() && existing().ownerUid == request.auth.uid && existing().status == 'pending');
+      allow delete: if isSuperAdmin();
     }
 
     // 2. Public Map Markers (Approved Farmers & Agricultural Pharmacies on Syria Map)

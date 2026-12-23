@@ -82,7 +82,7 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
 }) => {
   const isAr = lang === 'ar';
 
-  const [fullName, setFullName] = useState(user.displayName?.trim() || '');
+  const [fullName, setFullName] = useState('');
   const [governorateId, setGovernorateId] = useState(
     defaultGovernorateId || 'damascus'
   );
@@ -628,23 +628,16 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                   <input
                     id="reg-modal-fullname"
                     type="text"
+                    autoComplete="off"
                     required
                     minLength={2}
                     maxLength={120}
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder={
-                      entityType === 'merchant'
-                        ? isAr
-                          ? 'مثال: مؤسسة الشام لتجارة الخضار والفواكه'
-                          : 'e.g. Al-Sham Fresh Produce Trading'
-                        : entityType === 'solar_provider'
-                          ? isAr
-                            ? 'مثال: شركة النور للطاقة الشمسية / م. خالد العلي'
-                            : 'e.g. Al-Noor Solar Energy EPC'
-                          : isAr
-                            ? 'مثال: أحمد محمود العلي'
-                            : 'e.g. Ahmad Al-Ali'
+                      isAr
+                        ? 'مثال: شركة الساحل للتجارة / مزرعة النور'
+                        : 'e.g. Al-Sahel Trading Co. / Al-Nour Farm'
                     }
                     className="w-full h-10 ps-9 pe-3 rounded-xl border border-[#052E1C]/20 bg-white text-sm text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
                   />

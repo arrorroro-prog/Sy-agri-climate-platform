@@ -32,6 +32,20 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const SUPER_ADMIN_EMAIL = 'a.r.r.orroro@gmail.com';
+export const SUPER_ADMIN_DISPLAY_NAME = 'المهندسة ربا';
+
+export function resolveAccountDisplayName(
+  email?: string | null,
+  fallbackName?: string | null
+): string {
+  if (email && email.toLowerCase() === SUPER_ADMIN_EMAIL) {
+    return SUPER_ADMIN_DISPLAY_NAME;
+  }
+  const clean = fallbackName?.trim();
+  if (clean) return clean;
+  if (email) return email.split('@')[0] || 'User';
+  return 'User';
+}
 
 export function isSuperAdminUser(user: User | null): boolean {
   if (!user || !user.email || !user.emailVerified) return false;

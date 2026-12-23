@@ -56,6 +56,7 @@ import {
   clampSyriaLatLng,
   db,
   handleFirestoreError,
+  resolveAccountDisplayName,
   sanitizeText,
 } from '../firebase';
 import { ELSO_CLIMATE_2021_2025 } from '../data/elsoDataset';
@@ -498,7 +499,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
 
     const path = 'registrations';
     const enteredByName = sanitizeText(
-      approvedRole?.displayName || user.displayName || user.email || 'Staff',
+      approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName),
       120
     );
     try {
@@ -659,7 +660,10 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
     try {
       await addDoc(collection(db, path), {
         authorUid: user.uid,
-        authorName: sanitizeText(approvedRole?.displayName || user.displayName || 'Agronomist', 120),
+        authorName: sanitizeText(
+          approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName),
+          120
+        ),
         governorateId: sanitizeText(governorateId, 40),
         category: advCategory,
         crop: sanitizeText(advCrop, 60),
@@ -862,7 +866,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                     </span>
                     <span className="text-emerald-700/70">·</span>
                     <span>
-                      {approvedRole?.displayName || user?.displayName || user?.email}
+                      {approvedRole?.displayName || resolveAccountDisplayName(user?.email, user?.displayName)}
                     </span>
                   </div>
                 </div>
@@ -940,22 +944,15 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                   </label>
                   <input
                     required
+                    autoComplete="off"
                     minLength={2}
                     maxLength={120}
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder={
-                      entityType === 'farmland'
-                        ? isAr
-                          ? 'مثال: أرض سهل الغاب - قطعة 14'
-                          : 'e.g. Ghab Plain Land - Plot 14'
-                        : entityType === 'merchant'
-                          ? isAr
-                            ? 'مثال: مكتب النور لتجارة المحاصيل'
-                            : 'e.g. Al-Noor Agro Trading'
-                          : isAr
-                            ? 'مثال: مزرعة الساحل للزيتون'
-                            : 'e.g. Coastal Olive Farm'
+                      isAr
+                        ? 'مثال: شركة الساحل للتجارة / مزرعة النور'
+                        : 'e.g. Al-Sahel Trading Co. / Al-Nour Farm'
                     }
                     className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm focus:outline-none focus:border-emerald-600"
                   />
@@ -1497,8 +1494,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                 <span className="text-xs text-[#052E1C]/65 flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span>
                     {isAr
-                      ? `يتم تسجيل ملف الشريك باسم المُدخل: ${approvedRole?.displayName || user?.displayName || user?.email || ''}`
-                      : `Logging entry under: ${approvedRole?.displayName || user?.displayName || user?.email || ''}`}
+                      ? `يتم تسجيل ملف الشريك باسم المُدخل: ${approvedRole?.displayName || resolveAccountDisplayName(user?.email, user?.displayName)}`
+                      : `Logging entry under: ${approvedRole?.displayName || resolveAccountDisplayName(user?.email, user?.displayName)}`}
                   </span>
                   {onOpenPrivacyPolicy && (
                     <button

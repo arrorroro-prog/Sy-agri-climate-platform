@@ -673,10 +673,15 @@ export const FeaturedPartnerBanner: React.FC<FeaturedPartnerBannerProps> = ({
                     <input
                       required
                       type="text"
+                      autoComplete="off"
                       maxLength={120}
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
-                      placeholder={isAr ? 'الاسم الكامل' : 'Full name'}
+                      placeholder={
+                        isAr
+                          ? 'مثال: شركة الساحل للتجارة / مزرعة النور'
+                          : 'e.g. Al-Sahel Trading Co. / Al-Nour Farm'
+                      }
                       className="w-full h-10 px-3 rounded-xl bg-white border border-[#052E1C]/20 text-sm text-[#052E1C] focus:outline-none focus:border-emerald-600"
                     />
                   </div>

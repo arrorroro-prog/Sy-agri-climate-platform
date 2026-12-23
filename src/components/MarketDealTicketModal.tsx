@@ -43,7 +43,7 @@ export const MarketDealTicketModal: React.FC<MarketDealTicketModalProps> = ({
       ? `${formatSypPrice(listing.pricePerKgSyp, isAr)} / ${isAr ? 'كغ' : 'kg'}`
       : listing.pricePerTon;
 
-  const [fullName, setFullName] = useState(defaultName);
+  const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -297,11 +297,16 @@ export const MarketDealTicketModal: React.FC<MarketDealTicketModalProps> = ({
                 <input
                   required
                   type="text"
+                  autoComplete="off"
                   minLength={2}
                   maxLength={120}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder={isAr ? 'أدخل اسمك الكامل' : 'Enter your full name'}
+                  placeholder={
+                    isAr
+                      ? 'مثال: شركة الساحل للتجارة / مزرعة النور'
+                      : 'e.g. Al-Sahel Trading Co. / Al-Nour Farm'
+                  }
                   className="w-full h-10 px-3 rounded-xl border border-[#052E1C]/20 bg-white text-sm text-[#052E1C] focus:outline-none focus:border-emerald-600"
                 />
               </div>

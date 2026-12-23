@@ -61,7 +61,7 @@ export const ReserveQuantityModal: React.FC<ReserveQuantityModalProps> = ({
       ? Math.round(listing.pricePerKgSyp)
       : 0;
 
-  const [buyerName, setBuyerName] = useState(defaultBuyerName);
+  const [buyerName, setBuyerName] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
   const [quantityValue, setQuantityValue] = useState('1');
   const [quantityUnit, setQuantityUnit] = useState<'kg' | 'ton'>('ton');
@@ -637,11 +637,16 @@ export const ReserveQuantityModal: React.FC<ReserveQuantityModalProps> = ({
                   <input
                     required
                     type="text"
+                    autoComplete="off"
                     minLength={2}
                     maxLength={120}
                     value={buyerName}
                     onChange={(e) => setBuyerName(e.target.value)}
-                    placeholder={isAr ? 'مثال: محمد العلي / متجر الخير' : 'e.g. Ahmad Ali'}
+                    placeholder={
+                      isAr
+                        ? 'مثال: شركة الساحل للتجارة / مزرعة النور'
+                        : 'e.g. Al-Sahel Trading Co. / Al-Nour Farm'
+                    }
                     className="w-full h-10 px-3 rounded-xl border border-[#052E1C]/20 bg-white text-sm text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
                   />
                 </div>

@@ -89,7 +89,13 @@ import {
   fetchGovernorateForecast,
   getFrostPreventiveGuidance,
 } from '../services/climateService';
-import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import {
+  OperationType,
+  db,
+  handleFirestoreError,
+  resolveAccountDisplayName,
+  sanitizeText,
+} from '../firebase';
 import {
   TRAFFIC_SOURCE_LABELS,
   VISITOR_ACTION_LABELS,
@@ -238,7 +244,74 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   const [confirmResetVisits, setConfirmResetVisits] = useState(false);
   const [resettingVisits, setResettingVisits] = useState(false);
   const [editingReg, setEditingReg] = useState<RegistrationRecord | null>(null);
+  const [deletingReg, setDeletingReg] = useState<RegistrationRecord | null>(null);
+  const [deletingRegBusy, setDeletingRegBusy] = useState(false);
   const [syncingPhoneIndex, setSyncingPhoneIndex] = useState(false);
+
+  useEffect(() => {
+    if (!deletingReg) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deletingRegBusy) setDeletingReg(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deletingReg, deletingRegBusy]);
+
+  const handleConfirmDeleteRegistration = async () => {
+    if (!deletingReg || deletingRegBusy) return;
+    const target = deletingReg;
+    setDeletingRegBusy(true);
+    try {
+      const normalizedPhone = normalizeSyrianPhone(target.phone);
+      const phoneHash = await computePhoneHash(target.phone);
+      const hasOtherWithSamePhone = normalizedPhone
+        ? registrations.some(
+            (r) =>
+              r.id !== target.id &&
+              normalizeSyrianPhone(r.phone) === normalizedPhone
+          )
+        : false;
+
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'registrations', target.id));
+      batch.delete(doc(db, 'mapMarkers', target.id));
+      batch.delete(doc(db, 'solarProviders', target.id));
+      batch.delete(doc(db, 'partnerCommissions', target.id));
+
+      if (phoneHash && !hasOtherWithSamePhone) {
+        batch.delete(doc(db, 'phoneRegistry', phoneHash));
+        const pendingMatch = pendingUpdateByNormPhone.get(normalizedPhone);
+        if (pendingMatch) {
+          batch.delete(doc(db, 'profileUpdateRequests', pendingMatch.id));
+        }
+      }
+
+      await batch.commit();
+
+      if (editingReg?.id === target.id) {
+        setEditingReg(null);
+      }
+      setDeletingReg(null);
+      setStatusMsg(
+        isAr
+          ? `تم حذف سجل «${target.fullName}» نهائياً وإزالة بصمة رقم هاتفه وتحديث الخريطة والإحصائيات بنجاح.`
+          : `Permanently deleted ${target.fullName}, cleared phone hash, and updated map & statistics.`
+      );
+    } catch (error) {
+      setStatusMsg(
+        isAr
+          ? `تعذر حذف سجل «${target.fullName}» حالياً. يرجى المحاولة مرة أخرى.`
+          : `Could not delete ${target.fullName} right now. Please try again.`
+      );
+      handleFirestoreError(
+        error,
+        OperationType.DELETE,
+        `registrations/${target.id}`
+      );
+    } finally {
+      setDeletingRegBusy(false);
+    }
+  };
 
   const pendingUpdateByNormPhone = useMemo(() => {
     const map = new Map<string, ProfileUpdateRequestRecord>();
@@ -2628,6 +2701,14 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                               </button>
                               <button
                                 type="button"
+                                onClick={() => setDeletingReg(reg)}
+                                className="px-2.5 py-1.5 rounded-lg bg-rose-600/25 hover:bg-rose-600/45 border border-rose-400/50 text-rose-100 text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>{isAr ? 'حذف 🗑️' : 'Delete'}</span>
+                              </button>
+                              <button
+                                type="button"
                                 disabled={isApproving}
                                 onClick={() => void handleApproveRegistration(reg)}
                                 className="px-3 py-1.5 rounded-lg gloss-emerald disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
@@ -3146,7 +3227,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                             {u.email}
                           </td>
                           <td className="py-3 px-3 font-bold text-white whitespace-nowrap">
-                            {u.displayName}
+                            {resolveAccountDisplayName(u.email, u.displayName)}
                           </td>
                           <td className="py-3 px-3 font-mono-tabular text-xs text-white/75 whitespace-nowrap">
                             {formatDamascusDateTime(u.lastLoginAt, isAr)}
@@ -4031,6 +4112,106 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           onClose={() => setEditingReg(null)}
           onSaved={(msg) => setStatusMsg(msg)}
         />
+      )}
+
+      {deletingReg && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-reg-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingRegBusy) setDeletingReg(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[#052E1C] border border-rose-400/50 text-white shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-white/10 bg-[#042316]/90">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-400/50 text-rose-200 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <h3
+                  id="delete-reg-modal-title"
+                  className="text-sm sm:text-base font-extrabold text-white truncate"
+                >
+                  {isAr ? 'تأكيد الحذف النهائي' : 'Confirm Permanent Deletion'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={deletingRegBusy}
+                onClick={() => setDeletingReg(null)}
+                aria-label={isAr ? 'إغلاق' : 'Close'}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs sm:text-sm text-white/90 leading-relaxed">
+                {isAr
+                  ? 'تحذير: هذا الإجراء نهائي ولا يمكن التراجع عنه. سيتم حذف السجل التالي نهائياً من قاعدة البيانات والخريطة التفاعلية وإزالة بصمة رقم الهاتف من دليل الهواتف المعمّى:'
+                  : 'Warning: This action is permanent and cannot be undone. The following record will be permanently deleted from the database, map, and hashed phone registry:'}
+              </p>
+
+              <div className="rounded-xl bg-rose-500/12 border border-rose-400/35 p-3.5 space-y-1 text-xs">
+                <div className="font-extrabold text-rose-100 text-sm">
+                  {deletingReg.fullName}
+                  {deletingReg.partnerCode ? ` (${deletingReg.partnerCode})` : ''}
+                </div>
+                <div className="text-white/75 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span>{getPartnerCategoryMeta(deletingReg.entityType)[isAr ? 'labelAr' : 'labelEn']}</span>
+                  <span>·</span>
+                  <span>{getGovernorateById(deletingReg.governorateId)[isAr ? 'nameAr' : 'nameEn']}</span>
+                  {typeof deletingReg.areaDunams === 'number' && deletingReg.areaDunams > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>
+                        {formatAreaDunams(deletingReg.areaDunams)} {isAr ? 'دونم' : 'dunams'}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div dir="ltr" className="font-mono-tabular text-rose-200/90 text-[11px] text-start">
+                  {deletingReg.phone}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-white/10">
+                <button
+                  type="button"
+                  disabled={deletingRegBusy}
+                  onClick={() => setDeletingReg(null)}
+                  className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {isAr ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingRegBusy}
+                  onClick={() => void handleConfirmDeleteRegistration()}
+                  className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  {deletingRegBusy ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-4 h-4" />
+                  )}
+                  <span>
+                    {deletingRegBusy
+                      ? isAr
+                        ? 'جاري الحذف...'
+                        : 'Deleting...'
+                      : isAr
+                        ? 'تأكيد الحذف'
+                        : 'Confirm Delete'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );

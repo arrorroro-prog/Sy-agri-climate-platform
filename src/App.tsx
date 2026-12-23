@@ -21,6 +21,7 @@ import {
   handleSnapshotError,
   isSuperAdminUser,
   logoutUser,
+  resolveAccountDisplayName,
   retryFirestoreConnection,
   sanitizeText,
   signInWithGoogle,
@@ -872,17 +873,14 @@ function MainPlatform() {
     const userRef = doc(db, 'users', currentUser.uid);
     const safeEmail = sanitizeText(currentUser.email, 160);
     const safeName = sanitizeText(
-      currentUser.displayName || safeEmail.split('@')[0] || 'User',
+      resolveAccountDisplayName(safeEmail, currentUser.displayName),
       120
     );
     try {
       const snap = await getDoc(userRef);
       if (snap.exists()) {
         await updateDoc(userRef, {
-          displayName: sanitizeText(
-            currentUser.displayName || (snap.data()?.displayName as string) || safeName,
-            120
-          ),
+          displayName: safeName,
           hasCompletedRegistration: true,
           lastLoginAt: serverTimestamp(),
         });
@@ -921,7 +919,7 @@ function MainPlatform() {
     const userRef = doc(db, 'users', user.uid);
     const safeEmail = sanitizeText(user.email, 160);
     const safeName = sanitizeText(
-      user.displayName || safeEmail.split('@')[0] || 'User',
+      resolveAccountDisplayName(safeEmail, user.displayName),
       120
     );
 
@@ -939,10 +937,7 @@ function MainPlatform() {
           });
         } else {
           await updateDoc(userRef, {
-            displayName: sanitizeText(
-              user.displayName || (snap.data()?.displayName as string) || safeName,
-              120
-            ),
+            displayName: safeName,
             lastLoginAt: serverTimestamp(),
           });
         }
@@ -1959,8 +1954,8 @@ function MainPlatform() {
                 <UserCheck className="w-4 h-4 shrink-0 text-sky-700" />
                 <span>
                   {lang === 'ar'
-                    ? `وضع موظف إدخال البيانات (تسجيل فقط) — ${approvedRole?.displayName || user.displayName || user.email}`
-                    : `Data Entry Staff Mode (Stage 1 only) — ${approvedRole?.displayName || user.displayName || user.email}`}
+                    ? `وضع موظف إدخال البيانات (تسجيل فقط) — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`
+                    : `Data Entry Staff Mode (Stage 1 only) — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -1991,8 +1986,8 @@ function MainPlatform() {
                 <UserCheck className="w-4 h-4 shrink-0" />
                 <span>
                   {lang === 'ar'
-                    ? `وضع المهندس (engineer) — ${user.displayName || user.email}`
-                    : `Engineer Mode — ${user.displayName || user.email}`}
+                    ? `وضع المهندس (engineer) — ${resolveAccountDisplayName(user.email, user.displayName)}`
+                    : `Engineer Mode — ${resolveAccountDisplayName(user.email, user.displayName)}`}
                 </span>
               </div>
               <button
@@ -2346,7 +2341,7 @@ function MainPlatform() {
                     externalAppPreset={elsoPreset}
                     simplifiedMode={activeRole === 'farmer'}
                     embedded={true}
-                    defaultFarmerName={unlockedFarmProfile?.fullName || user?.displayName || ''}
+                    defaultFarmerName=""
                     defaultFarmerPhone={unlockedFarmProfile?.phone || ''}
                     defaultRegionName={unlockedFarmProfile?.localityAddress || ''}
                     defaultFarmAreaDunams={unlockedFarmProfile?.areaDunams || 0}
@@ -2412,7 +2407,7 @@ function MainPlatform() {
                       onOpenChatThread={(threadId) =>
                         openGuidedChat('agronomy', '', 'support_admin', threadId)
                       }
-                      engineerDisplayName={user.displayName || user.email || 'Engineer'}
+                      engineerDisplayName={resolveAccountDisplayName(user.email, user.displayName)}
                       embedded={true}
                     />
                   )}
@@ -2513,7 +2508,7 @@ function MainPlatform() {
                       onOpenChatThread={(threadId) =>
                         openGuidedChat('agronomy', '', 'support_admin', threadId)
                       }
-                      engineerDisplayName={user.displayName || user.email || 'Engineer'}
+                      engineerDisplayName={resolveAccountDisplayName(user.email, user.displayName)}
                       embedded={true}
                     />
                   )}
