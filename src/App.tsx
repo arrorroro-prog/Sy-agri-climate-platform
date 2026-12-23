@@ -42,6 +42,7 @@ import {
   MarketOrderRecord,
   NotificationRecord,
   PlatformRole,
+  ProfileUpdateRequestRecord,
   ReferencePriceRecord,
   RegistrationRecord,
   SolarProviderRecord,
@@ -229,6 +230,7 @@ function MainPlatform() {
   const [financialRecords, setFinancialRecords] = useState<FinancialRecord[]>([]);
   const [partnerCommissions, setPartnerCommissions] = useState<PartnerCommissionRecord[]>([]);
   const [partnerJoinRequests, setPartnerJoinRequests] = useState<PartnerJoinRequestRecord[]>([]);
+  const [profileUpdateRequests, setProfileUpdateRequests] = useState<ProfileUpdateRequestRecord[]>([]);
   const [allApprovedRoles, setAllApprovedRoles] = useState<ApprovedRoleRecord[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [visitorSessions, setVisitorSessions] = useState<VisitorSessionRecord[]>([]);
@@ -1322,6 +1324,19 @@ function MainPlatform() {
       (err) => handleSnapshotError(err, OperationType.LIST, 'adBookingRequests(admin)')
     );
 
+    const unsubProfileUpdateRequests = onSnapshot(
+      query(collection(db, 'profileUpdateRequests'), limit(200)),
+      (snap) => {
+        setProfileUpdateRequests(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ProfileUpdateRequestRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleSnapshotError(err, OperationType.LIST, 'profileUpdateRequests(admin)')
+    );
+
     return () => {
       unsubAllReg();
       unsubAllMarket();
@@ -1337,6 +1352,7 @@ function MainPlatform() {
       unsubDealTickets();
       unsubAllBanners();
       unsubAdBookingRequests();
+      unsubProfileUpdateRequests();
     };
   }, [authReady, isSuperAdmin, firestoreOnline]);
 
@@ -2464,6 +2480,7 @@ function MainPlatform() {
                       financialRecords={financialRecords}
                       partnerCommissions={partnerCommissions}
                       partnerJoinRequests={partnerJoinRequests}
+                      profileUpdateRequests={profileUpdateRequests}
                       allApprovedRoles={allApprovedRoles}
                       elsoLeads={elsoLeads}
                       dealTickets={dealTickets}
@@ -2712,6 +2729,7 @@ function MainPlatform() {
           user={user}
           defaultGovernorateId={selectedGovId}
           defaultEntityType={preferredRegistrationEntityType || 'farmer'}
+          myRegistrations={myRegistrations}
           firestoreOnline={firestoreOnline}
           checkingExisting={checkingMyRegistration}
           onRetryConnection={() => {

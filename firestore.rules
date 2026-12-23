@@ -675,6 +675,63 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPhoneHash(id) {
+      return id is string && id.size() == 64 && id.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidPhoneRegistry(data) {
+      return data.keys().hasAll([
+          'phoneHash', 'displayName', 'areaDunams', 'entityType',
+          'governorateId', 'sourceType', 'sourceId', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'phoneHash', 'displayName', 'areaDunams', 'entityType',
+          'governorateId', 'sourceType', 'sourceId', 'updatedAt'
+        ])
+        && isValidPhoneHash(data.phoneHash)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && (data.areaDunams is int || data.areaDunams is float) && data.areaDunams >= 0 && data.areaDunams <= 100000
+        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport']
+        && data.governorateId is string
+        && data.governorateId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && data.sourceType in ['registration', 'join_request']
+        && data.sourceId is string && data.sourceId.size() >= 1 && data.sourceId.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProfileUpdateRequest(data) {
+      return data.keys().hasAll([
+          'phoneHash', 'fullName', 'phone', 'governorateId',
+          'requestedRole', 'areaDunams', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'phoneHash', 'fullName', 'phone', 'governorateId',
+          'requestedRole', 'areaDunams', 'localityAddress', 'cropOrSpecialty',
+          'coverageScope', 'lat', 'lng', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidPhoneHash(data.phoneHash)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
+        && data.governorateId is string
+        && data.governorateId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && data.requestedRole in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport']
+        && (data.areaDunams is int || data.areaDunams is float) && data.areaDunams >= 0 && data.areaDunams <= 100000
+        && (!('localityAddress' in data) || (data.localityAddress is string && data.localityAddress.size() >= 2 && data.localityAddress.size() <= 200))
+        && (!('cropOrSpecialty' in data) || (data.cropOrSpecialty is string && data.cropOrSpecialty.size() >= 2 && data.cropOrSpecialty.size() <= 80))
+        && (!('coverageScope' in data) || data.coverageScope in ['local', 'governorate', 'national'])
+        && (!('lat' in data) || ((data.lat is int || data.lat is float) && data.lat >= 32.0 && data.lat <= 37.6))
+        && (!('lng' in data) || ((data.lng is int || data.lng is float) && data.lng >= 35.5 && data.lng <= 42.6))
+        && data.status in ['pending', 'applied', 'dismissed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Registrations (PII Protected: Owner, Data Entry own entries, or Super Admin only)
@@ -1273,6 +1330,51 @@ service cloud.firestore {
         && isValidId(reqId)
         && isValidAdBookingRequest(incoming())
         && incoming().createdAt == existing().createdAt;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 22. Hashed Phone Registry (Exact-match get only; zero list scraping; Super Admin update/delete)
+    match /phoneRegistry/{phoneHash} {
+      allow get: if isValidPhoneHash(phoneHash);
+      allow list: if isSuperAdmin();
+
+      allow create: if isValidPhoneHash(phoneHash)
+        && isValidPhoneRegistry(incoming())
+        && incoming().phoneHash == phoneHash
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidPhoneHash(phoneHash)
+        && isValidPhoneRegistry(incoming())
+        && incoming().phoneHash == phoneHash
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 23. Deduplicated Profile Update Requests (Keyed by SHA-256 phoneHash; Super Admin read/manage only — PII protected)
+    match /profileUpdateRequests/{phoneHash} {
+      allow get, list: if isSuperAdmin();
+
+      allow create: if isValidPhoneHash(phoneHash)
+        && isValidProfileUpdateRequest(incoming())
+        && incoming().phoneHash == phoneHash
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidPhoneHash(phoneHash)
+        && isValidProfileUpdateRequest(incoming())
+        && incoming().phoneHash == existing().phoneHash
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            incoming().status == 'pending'
+            && incoming().createdAt == request.time
+          )
+        );
 
       allow delete: if isSuperAdmin();
     }

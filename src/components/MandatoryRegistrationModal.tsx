@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { addDoc, collection, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -18,7 +18,7 @@ import {
   UserCheck,
   User as UserIcon,
 } from 'lucide-react';
-import { CoverageScope, EntityType, Language, UnlockedFarmProfile } from '../types';
+import { CoverageScope, EntityType, Language, PhoneRegistryRecord, RegistrationRecord, UnlockedFarmProfile } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import {
   UNIFIED_PARTNER_CATEGORIES,
@@ -32,6 +32,14 @@ import {
   handleFirestoreError,
   sanitizeText,
 } from '../firebase';
+import {
+  buildPhoneRegistryPayload,
+  buildProfileUpdateRequestPayload,
+  computePhoneHash,
+  formatAreaDunams,
+  lookupPhoneRegistry,
+  normalizeSyrianPhone,
+} from '../utils/phoneRegistry';
 import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
 
 interface MandatoryRegistrationModalProps {
@@ -39,6 +47,7 @@ interface MandatoryRegistrationModalProps {
   user: User;
   defaultGovernorateId: string;
   defaultEntityType?: EntityType;
+  myRegistrations?: RegistrationRecord[];
   firestoreOnline: boolean | null;
   checkingExisting: boolean;
   onRetryConnection: () => void;
@@ -61,6 +70,7 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
   user,
   defaultGovernorateId,
   defaultEntityType = 'farmer',
+  myRegistrations = [],
   firestoreOnline,
   checkingExisting,
   onRetryConnection,
@@ -109,6 +119,63 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
     governorateId: string;
     areaDunams: number;
   } | null>(null);
+  const [matchedPhoneRecord, setMatchedPhoneRecord] = useState<PhoneRegistryRecord | null>(null);
+  const [matchedOwnReg, setMatchedOwnReg] = useState<RegistrationRecord | null>(null);
+  const [updateMode, setUpdateMode] = useState(false);
+
+  useEffect(() => {
+    const normalized = normalizeSyrianPhone(phone);
+    if (normalized.length < 8) {
+      setMatchedPhoneRecord(null);
+      setMatchedOwnReg(null);
+      setUpdateMode(false);
+      return;
+    }
+
+    const ownHit = myRegistrations.find(
+      (r) => normalizeSyrianPhone(r.phone) === normalized
+    );
+    if (ownHit) {
+      setMatchedOwnReg(ownHit);
+      setMatchedPhoneRecord({
+        phoneHash: '',
+        displayName: ownHit.fullName,
+        areaDunams: ownHit.areaDunams,
+        entityType: ownHit.entityType,
+        governorateId: ownHit.governorateId,
+        sourceType: 'registration',
+        sourceId: ownHit.id,
+      });
+      return;
+    }
+
+    setMatchedOwnReg(null);
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void lookupPhoneRegistry(phone).then((record) => {
+        if (cancelled) return;
+        setMatchedPhoneRecord(record);
+        if (!record) setUpdateMode(false);
+      });
+    }, 500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [phone, myRegistrations]);
+
+  const handleActivateUpdateMode = () => {
+    if (!matchedPhoneRecord) return;
+    setFullName(matchedPhoneRecord.displayName || fullName);
+    if (SYRIA_GOVERNORATES.some((g) => g.id === matchedPhoneRecord.governorateId)) {
+      setGovernorateId(matchedPhoneRecord.governorateId);
+    }
+    setEntityType(matchedPhoneRecord.entityType);
+    setAreaDunams(String(matchedPhoneRecord.areaDunams ?? 0));
+    setUpdateMode(true);
+    setErrorMsg('');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -201,25 +268,76 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
 
     setSubmitting(true);
     try {
-      await addDoc(collection(db, 'registrations'), {
-        ownerUid: user.uid,
-        ownerEmail: sanitizeText(user.email, 160),
-        entityType,
-        fullName: cleanName,
-        phone: cleanPhone,
-        governorateId: gov.id,
-        localityAddress: localityLabel,
-        cropOrSpecialty: sanitizeText(specialtyLabel, 80),
-        season: 'all',
-        areaDunams: safeAreaDunams,
-        irrigationSystem: entityType === 'farmer' ? 'drip' : 'advisory',
-        lat: safeCoords.lat,
-        lng: safeCoords.lng,
-        coverageScope,
-        status: 'pending',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const phoneHash = await computePhoneHash(cleanPhone);
+
+      if (updateMode && matchedOwnReg && matchedOwnReg.status === 'pending') {
+        await updateDoc(doc(db, 'registrations', matchedOwnReg.id), {
+          fullName: cleanName,
+          phone: cleanPhone,
+          governorateId: gov.id,
+          localityAddress: localityLabel,
+          cropOrSpecialty: sanitizeText(specialtyLabel, 80),
+          season: 'all',
+          areaDunams: safeAreaDunams,
+          irrigationSystem: entityType === 'farmer' ? 'drip' : 'advisory',
+          lat: safeCoords.lat,
+          lng: safeCoords.lng,
+          coverageScope,
+          updatedAt: serverTimestamp(),
+        });
+      } else if (updateMode && matchedPhoneRecord && phoneHash) {
+        await setDoc(
+          doc(db, 'profileUpdateRequests', phoneHash),
+          buildProfileUpdateRequestPayload({
+            phoneHash,
+            fullName: cleanName,
+            phone: cleanPhone,
+            governorateId: gov.id,
+            requestedRole: entityType,
+            areaDunams: safeAreaDunams,
+            localityAddress: localityLabel,
+            cropOrSpecialty: sanitizeText(specialtyLabel, 80),
+            coverageScope,
+            lat: safeCoords.lat,
+            lng: safeCoords.lng,
+          })
+        );
+      } else {
+        const regRef = await addDoc(collection(db, 'registrations'), {
+          ownerUid: user.uid,
+          ownerEmail: sanitizeText(user.email, 160),
+          entityType,
+          fullName: cleanName,
+          phone: cleanPhone,
+          governorateId: gov.id,
+          localityAddress: localityLabel,
+          cropOrSpecialty: sanitizeText(specialtyLabel, 80),
+          season: 'all',
+          areaDunams: safeAreaDunams,
+          irrigationSystem: entityType === 'farmer' ? 'drip' : 'advisory',
+          lat: safeCoords.lat,
+          lng: safeCoords.lng,
+          coverageScope,
+          status: 'pending',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        if (phoneHash) {
+          await setDoc(
+            doc(db, 'phoneRegistry', phoneHash),
+            buildPhoneRegistryPayload({
+              phoneHash,
+              displayName: cleanName,
+              areaDunams: safeAreaDunams,
+              entityType,
+              governorateId: gov.id,
+              sourceType: 'registration',
+              sourceId: regRef.id,
+            })
+          ).catch(() => undefined);
+        }
+      }
 
       const unlockedFarmerProfile: UnlockedFarmProfile | undefined =
         entityType === 'farmer'
@@ -581,6 +699,27 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                     className="w-full h-10 ps-9 pe-3 rounded-xl border border-[#052E1C]/20 bg-white text-sm font-mono-tabular text-[#052E1C] focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
                   />
                 </div>
+                {matchedPhoneRecord && (
+                  <div
+                    role="status"
+                    className="mt-2 rounded-xl border border-amber-400/60 bg-amber-50 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950"
+                  >
+                    <p className="font-bold leading-relaxed">
+                      {isAr
+                        ? `رقم الهاتف مسجل مسبقاً باسم ${matchedPhoneRecord.displayName} بمساحة ${formatAreaDunams(matchedPhoneRecord.areaDunams)} دونم — هل تود تحديث بياناتك ومساحتك الحالية؟`
+                        : `This phone is already registered under ${matchedPhoneRecord.displayName} (${formatAreaDunams(matchedPhoneRecord.areaDunams)} dunams) — update your existing record?`}
+                    </p>
+                    {!updateMode && (
+                      <button
+                        type="button"
+                        onClick={handleActivateUpdateMode}
+                        className="px-3 py-1.5 rounded-lg bg-[#052E1C] text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        {isAr ? 'تحديث بياناتي ومساحتي' : 'Update Existing'}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Account Type (7 Unified Categories) */}
@@ -775,11 +914,15 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                   <span>
                     {submitting
                       ? isAr
-                        ? 'جاري الإرسال...'
-                        : 'Submitting...'
-                      : isAr
-                        ? 'إرسال'
-                        : 'Submit'}
+                        ? 'جاري الحفظ...'
+                        : 'Saving...'
+                      : updateMode
+                        ? isAr
+                          ? 'حفظ التحديث في نفس السجل'
+                          : 'Save Update'
+                        : isAr
+                          ? 'إرسال'
+                          : 'Submit'}
                   </span>
                 </button>
 

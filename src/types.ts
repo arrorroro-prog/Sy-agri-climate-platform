@@ -120,6 +120,35 @@ export interface RegistrationRecord {
   updatedAt?: unknown;
 }
 
+export interface PhoneRegistryRecord {
+  phoneHash: string;
+  displayName: string;
+  areaDunams: number;
+  entityType: EntityType;
+  governorateId: string;
+  sourceType: 'registration' | 'join_request';
+  sourceId: string;
+  updatedAt?: unknown;
+}
+
+export interface ProfileUpdateRequestRecord {
+  id: string;
+  phoneHash: string;
+  fullName: string;
+  phone: string;
+  governorateId: string;
+  requestedRole: EntityType;
+  areaDunams: number;
+  localityAddress?: string;
+  cropOrSpecialty?: string;
+  coverageScope?: CoverageScope;
+  lat?: number;
+  lng?: number;
+  status: 'pending' | 'applied' | 'dismissed';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface MapMarkerRecord {
   id: string;
   registrationId: string;

@@ -5,6 +5,7 @@ import {
   collection,
   doc,
   serverTimestamp,
+  setDoc,
   updateDoc,
 } from 'firebase/firestore';
 import {
@@ -61,6 +62,15 @@ import { ELSO_CLIMATE_2021_2025 } from '../data/elsoDataset';
 import { fetchGovernorateForecast, getFrostPreventiveGuidance } from '../services/climateService';
 import { PublicPartnerJoinCard } from './PublicPartnerJoinCard';
 import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
+import {
+  buildPhoneRegistryPayload,
+  buildProfileUpdateRequestPayload,
+  computePhoneHash,
+  formatAreaDunams,
+  lookupPhoneRegistry,
+  normalizeSyrianPhone,
+} from '../utils/phoneRegistry';
+import { PhoneRegistryRecord } from '../types';
 
 const CROP_KC_MAP: Record<string, number> = {
   citrus: 0.7,
@@ -224,6 +234,42 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
     govId?: string;
     areaDunams?: number;
   } | null>(null);
+  const [matchedStaffPhoneRecord, setMatchedStaffPhoneRecord] =
+    useState<PhoneRegistryRecord | null>(null);
+  const [staffUpdateMode, setStaffUpdateMode] = useState(false);
+
+  useEffect(() => {
+    const normalized = normalizeSyrianPhone(phone);
+    if (!canEnterDetailedRegistration || normalized.length < 8) {
+      setMatchedStaffPhoneRecord(null);
+      setStaffUpdateMode(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void lookupPhoneRegistry(phone).then((rec) => {
+        if (cancelled) return;
+        setMatchedStaffPhoneRecord(rec);
+        if (!rec) setStaffUpdateMode(false);
+      });
+    }, 500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [phone, canEnterDetailedRegistration]);
+
+  const handleEnterStaffUpdateMode = () => {
+    if (!matchedStaffPhoneRecord) return;
+    setFullName(matchedStaffPhoneRecord.displayName || fullName);
+    handleGovChange(matchedStaffPhoneRecord.governorateId);
+    setEntityType(matchedStaffPhoneRecord.entityType);
+    setAreaDunams(String(matchedStaffPhoneRecord.areaDunams ?? 0));
+    setStaffUpdateMode(true);
+    setFeedback(null);
+  };
 
   // Pharmacy Advisory Form State
   const [advCategory, setAdvCategory] = useState<'preventive' | 'supply'>('preventive');
@@ -456,12 +502,79 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
       120
     );
     try {
-      await addDoc(collection(db, path), {
+      const cleanName = sanitizeText(fullName, 120);
+      const cleanPhone = sanitizeText(phone, 32);
+      const phoneHash = await computePhoneHash(cleanPhone);
+
+      if (staffUpdateMode && matchedStaffPhoneRecord && phoneHash) {
+        if (isSuperAdmin && matchedStaffPhoneRecord.sourceType === 'registration' && matchedStaffPhoneRecord.sourceId) {
+          await updateDoc(doc(db, path, matchedStaffPhoneRecord.sourceId), {
+            entityType,
+            fullName: cleanName,
+            phone: cleanPhone,
+            governorateId: sanitizeText(governorateId, 40),
+            localityAddress: safeLocality,
+            cropOrSpecialty: resolvedCropOrSpecialty,
+            season: resolvedSeason,
+            areaDunams: safeArea,
+            irrigationSystem: resolvedIrrigation,
+            lat: coords.lat,
+            lng: coords.lng,
+            coverageScope,
+            updatedAt: serverTimestamp(),
+          });
+          await setDoc(
+            doc(db, 'phoneRegistry', phoneHash),
+            buildPhoneRegistryPayload({
+              phoneHash,
+              displayName: cleanName,
+              areaDunams: safeArea,
+              entityType,
+              governorateId,
+              sourceType: 'registration',
+              sourceId: matchedStaffPhoneRecord.sourceId,
+            })
+          ).catch(() => undefined);
+        } else {
+          await setDoc(
+            doc(db, 'profileUpdateRequests', phoneHash),
+            buildProfileUpdateRequestPayload({
+              phoneHash,
+              fullName: cleanName,
+              phone: cleanPhone,
+              governorateId,
+              requestedRole: entityType,
+              areaDunams: safeArea,
+              localityAddress: safeLocality,
+              cropOrSpecialty: resolvedCropOrSpecialty,
+              coverageScope,
+              lat: coords.lat,
+              lng: coords.lng,
+            })
+          );
+        }
+        setStaffUpdateMode(false);
+        setMatchedStaffPhoneRecord(null);
+        setFullName('');
+        setPhone('');
+        setLocalityAddress('');
+        setAreaDunams('');
+        setFeedback({
+          type: 'ok',
+          msg: isAr
+            ? 'تم حفظ تحديث بيانات العضو ومساحته في نفس السجل بنجاح دون إنشاء تكرار.'
+            : 'Updated existing partner record successfully without creating duplicates.',
+        });
+        setSubmitting(false);
+        return;
+      }
+
+      const createdRegRef = await addDoc(collection(db, path), {
         ownerUid: user.uid,
         ownerEmail: sanitizeText(user.email || 'user@syria-agri.local', 160),
         entityType,
-        fullName: sanitizeText(fullName, 120),
-        phone: sanitizeText(phone, 32),
+        fullName: cleanName,
+        phone: cleanPhone,
         governorateId: sanitizeText(governorateId, 40),
         localityAddress: safeLocality,
         cropOrSpecialty: resolvedCropOrSpecialty,
@@ -478,6 +591,21 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      if (phoneHash) {
+        await setDoc(
+          doc(db, 'phoneRegistry', phoneHash),
+          buildPhoneRegistryPayload({
+            phoneHash,
+            displayName: cleanName,
+            areaDunams: safeArea,
+            entityType,
+            governorateId,
+            sourceType: 'registration',
+            sourceId: createdRegRef.id,
+          })
+        ).catch(() => undefined);
+      }
 
       if (entityType === 'farmer') {
         const cloudProfile = buildUnlockedProfile(true);
@@ -853,6 +981,28 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                     className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular focus:outline-none focus:border-emerald-600"
                   />
                 </div>
+
+                {matchedStaffPhoneRecord && (
+                  <div
+                    role="status"
+                    className="sm:col-span-2 rounded-xl border border-amber-400/60 bg-amber-50 p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs text-amber-950"
+                  >
+                    <p className="font-bold leading-relaxed">
+                      {isAr
+                        ? `رقم الهاتف مسجل مسبقاً باسم ${matchedStaffPhoneRecord.displayName} بمساحة ${formatAreaDunams(matchedStaffPhoneRecord.areaDunams)} دونم — هل تود تحديث بياناتك ومساحتك الحالية؟`
+                        : `Phone already registered under ${matchedStaffPhoneRecord.displayName} (${formatAreaDunams(matchedStaffPhoneRecord.areaDunams)} dunams) — update existing record?`}
+                    </p>
+                    {!staffUpdateMode && (
+                      <button
+                        type="button"
+                        onClick={handleEnterStaffUpdateMode}
+                        className="px-3 py-1.5 rounded-lg bg-[#052E1C] text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        {isAr ? 'تحديث السجل الحالي' : 'Update Existing Record'}
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
@@ -1369,9 +1519,13 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                     ? isAr
                       ? 'جاري الحفظ...'
                       : 'Saving...'
-                    : isAr
-                      ? 'حفظ الشريك (المرحلة 1: تسجيل)'
-                      : 'Save Partner (Stage 1: Register)'}
+                    : staffUpdateMode
+                      ? isAr
+                        ? 'حفظ التحديث في نفس السجل'
+                        : 'Save Update to Same Record'
+                      : isAr
+                        ? 'حفظ الشريك (المرحلة 1: تسجيل)'
+                        : 'Save Partner (Stage 1: Register)'}
                 </button>
               </div>
             </form>

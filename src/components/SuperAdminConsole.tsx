@@ -31,6 +31,7 @@ import {
   Globe,
   MapPin,
   MessageSquareText,
+  Pencil,
   QrCode,
   Radio,
   RefreshCw,
@@ -66,6 +67,7 @@ import {
   PartnerCommissionRecord,
   PartnerJoinRequestRecord,
   PartnerJoinRequestStatus,
+  ProfileUpdateRequestRecord,
   ReferencePriceRecord,
   RegistrationRecord,
   SponsoredBannerRecord,
@@ -100,8 +102,15 @@ import { AdminQuickMarketingKit } from './AdminQuickMarketingKit';
 import { AdminQuickMerchantTool } from './AdminQuickMerchantTool';
 import { AdminSponsoredBannersSection } from './AdminSponsoredBannersSection';
 import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
+import { AdminEditRegistrationModal } from './AdminEditRegistrationModal';
 import { DEFAULT_SHIPPING_RATES_CSV_URL } from '../utils/shippingRatesCsv';
 import { downloadCsvUtf8Bom, getDamascusDateStamp } from '../utils/csvExport';
+import {
+  buildPhoneRegistryPayload,
+  computePhoneHash,
+  formatAreaDunams,
+  normalizeSyrianPhone,
+} from '../utils/phoneRegistry';
 
 interface SuperAdminConsoleProps {
   lang: Language;
@@ -110,6 +119,7 @@ interface SuperAdminConsoleProps {
   financialRecords?: FinancialRecord[];
   partnerCommissions?: PartnerCommissionRecord[];
   partnerJoinRequests?: PartnerJoinRequestRecord[];
+  profileUpdateRequests?: ProfileUpdateRequestRecord[];
   allApprovedRoles?: ApprovedRoleRecord[];
   elsoLeads?: ElsoLeadRecord[];
   dealTickets?: DealTicketRecord[];
@@ -175,6 +185,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   financialRecords = [],
   partnerCommissions = [],
   partnerJoinRequests = [],
+  profileUpdateRequests = [],
   allApprovedRoles = [],
   elsoLeads = [],
   dealTickets = [],
@@ -226,6 +237,115 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   const [radarAlertActive, setRadarAlertActive] = useState(false);
   const [confirmResetVisits, setConfirmResetVisits] = useState(false);
   const [resettingVisits, setResettingVisits] = useState(false);
+  const [editingReg, setEditingReg] = useState<RegistrationRecord | null>(null);
+  const [syncingPhoneIndex, setSyncingPhoneIndex] = useState(false);
+
+  const pendingUpdateByNormPhone = useMemo(() => {
+    const map = new Map<string, ProfileUpdateRequestRecord>();
+    for (const req of profileUpdateRequests) {
+      if (req.status !== 'pending') continue;
+      const key = normalizeSyrianPhone(req.phone);
+      if (key) map.set(key, req);
+    }
+    return map;
+  }, [profileUpdateRequests]);
+
+  const unmatchedPendingUpdates = useMemo(() => {
+    const regPhones = new Set(
+      registrations.map((r) => normalizeSyrianPhone(r.phone)).filter(Boolean)
+    );
+    return profileUpdateRequests.filter(
+      (req) =>
+        req.status === 'pending' &&
+        !regPhones.has(normalizeSyrianPhone(req.phone))
+    );
+  }, [profileUpdateRequests, registrations]);
+
+  const handleSyncPhoneRegistry = async () => {
+    setSyncingPhoneIndex(true);
+    try {
+      let syncedCount = 0;
+      const ops: Array<{ hash: string; payload: ReturnType<typeof buildPhoneRegistryPayload> }> = [];
+      const seenHashes = new Set<string>();
+
+      for (const reg of registrations) {
+        const hash = await computePhoneHash(reg.phone);
+        if (!hash || seenHashes.has(hash)) continue;
+        seenHashes.add(hash);
+        ops.push({
+          hash,
+          payload: buildPhoneRegistryPayload({
+            phoneHash: hash,
+            displayName: reg.fullName,
+            areaDunams: reg.areaDunams,
+            entityType: reg.entityType,
+            governorateId: reg.governorateId,
+            sourceType: 'registration',
+            sourceId: reg.id,
+          }),
+        });
+      }
+
+      for (const req of partnerJoinRequests) {
+        const hash = await computePhoneHash(req.phone);
+        if (!hash || seenHashes.has(hash)) continue;
+        seenHashes.add(hash);
+        ops.push({
+          hash,
+          payload: buildPhoneRegistryPayload({
+            phoneHash: hash,
+            displayName: req.fullName,
+            areaDunams: 0,
+            entityType: req.requestedRole,
+            governorateId: req.governorateId,
+            sourceType: 'join_request',
+            sourceId: req.id,
+          }),
+        });
+      }
+
+      const CHUNK = 400;
+      for (let i = 0; i < ops.length; i += CHUNK) {
+        const slice = ops.slice(i, i + CHUNK);
+        const batch = writeBatch(db);
+        for (const item of slice) {
+          batch.set(doc(db, 'phoneRegistry', item.hash), item.payload);
+        }
+        await batch.commit();
+        syncedCount += slice.length;
+      }
+
+      setStatusMsg(
+        isAr
+          ? `تمت مزامنة دليل الهواتف المعمّى بنجاح (${syncedCount} سجل) لتفعيل كشف التكرار التلقائي.`
+          : `Synced hashed phone registry (${syncedCount} record(s)) for smart duplicate detection.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'phoneRegistry');
+    } finally {
+      setSyncingPhoneIndex(false);
+    }
+  };
+
+  const handleDismissProfileUpdate = async (req: ProfileUpdateRequestRecord) => {
+    try {
+      await updateDoc(doc(db, 'profileUpdateRequests', req.id), {
+        status: 'dismissed',
+        updatedAt: serverTimestamp(),
+      });
+      setStatusMsg(
+        isAr
+          ? `تم إغلاق طلب تحديث «${req.fullName}».`
+          : `Dismissed update request for ${req.fullName}.`
+      );
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `profileUpdateRequests/${req.id}`
+      );
+    }
+  };
 
   useEffect(() => {
     if (!lastNewVisitorEvent) {
@@ -1279,6 +1399,22 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         return partnerCode;
       });
 
+      const regPhoneHash = await computePhoneHash(reg.phone);
+      if (regPhoneHash) {
+        await setDoc(
+          doc(db, 'phoneRegistry', regPhoneHash),
+          buildPhoneRegistryPayload({
+            phoneHash: regPhoneHash,
+            displayName: reg.fullName,
+            areaDunams: reg.areaDunams,
+            entityType: reg.entityType,
+            governorateId: reg.governorateId,
+            sourceType: 'registration',
+            sourceId: reg.id,
+          })
+        ).catch(() => undefined);
+      }
+
       setStatusMsg(
         isAr
           ? `تم الاعتماد النهائي لـ ${reg.fullName} وإصدار رمز الشريك الرسمي ${issuedCode} ونشره على المنصة.`
@@ -2212,6 +2348,23 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={syncingPhoneIndex}
+                  onClick={() => void handleSyncPhoneRegistry()}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 disabled:opacity-50 border border-emerald-400/40 text-emerald-100 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncingPhoneIndex ? 'animate-spin' : ''}`} />
+                  <span>
+                    {syncingPhoneIndex
+                      ? isAr
+                        ? 'جاري المزامنة...'
+                        : 'Syncing...'
+                      : isAr
+                        ? 'مزامنة دليل الهواتف'
+                        : 'Sync Phone Index'}
+                  </span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleExportRegistrationsCsv}
                   className="px-2.5 py-1.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-300/45 text-amber-100 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
                 >
@@ -2297,6 +2450,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                           ? 'bg-amber-500/[0.07]'
                           : '';
 
+                    const matchedPendingUpdate =
+                      pendingUpdateByNormPhone.get(normalizeSyrianPhone(reg.phone)) || null;
+
                     return (
                       <React.Fragment key={reg.id}>
                         <tr className={`align-top hover:bg-white/[0.04] ${rowTint}`}>
@@ -2309,6 +2465,12 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                                   className="px-2 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-mono-tabular font-bold"
                                 >
                                   {reg.partnerCode}
+                                </span>
+                              )}
+                              {matchedPendingUpdate && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/25 border border-amber-300/60 text-amber-100 text-[10px] font-extrabold">
+                                  <Pencil className="w-3 h-3 shrink-0" />
+                                  {isAr ? 'طلب تحديث وارد' : 'Update Requested'}
                                 </span>
                               )}
                               {isDueHighlight && (
@@ -2335,7 +2497,15 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                               )}
                             </div>
                             <div className="text-[11px] text-white/65 mt-0.5">
-                              {reg.cropOrSpecialty} · <span dir="ltr" className="font-mono-tabular">{reg.phone}</span>
+                              {reg.cropOrSpecialty} ·{' '}
+                              <span dir="ltr" className="font-mono-tabular">{reg.phone}</span>
+                              {typeof reg.areaDunams === 'number' && reg.areaDunams > 0 && (
+                                <span className="text-emerald-200/90 font-semibold">
+                                  {' '}
+                                  · {formatAreaDunams(reg.areaDunams)}{' '}
+                                  {isAr ? 'دونم' : 'dunams'}
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className="py-3 px-3">
@@ -2443,7 +2613,19 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                             )}
                           </td>
                           <td className="py-3 px-3 text-end">
-                            <div className="inline-flex items-center gap-1.5">
+                            <div className="inline-flex flex-wrap justify-end items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingReg(reg)}
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                                  matchedPendingUpdate
+                                    ? 'bg-amber-400 hover:bg-amber-300 text-[#052E1C]'
+                                    : 'bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-amber-100'
+                                }`}
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>{isAr ? 'تعديل ✏️' : 'Edit'}</span>
+                              </button>
                               <button
                                 type="button"
                                 disabled={isApproving}
@@ -2652,6 +2834,48 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                   })}
                 </tbody>
               </table>
+            )}
+
+            {unmatchedPendingUpdates.length > 0 && (
+              <div className="mt-4 rounded-xl bg-amber-500/12 border border-amber-400/40 p-4 space-y-2.5">
+                <div className="text-xs font-extrabold text-amber-200 flex items-center gap-1.5">
+                  <Pencil className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isAr
+                      ? `طلبات تحديث بيانات واردة لطلبات انضمام عامة (${unmatchedPendingUpdates.length})`
+                      : `Pending Self-Service Updates for Public Leads (${unmatchedPendingUpdates.length})`}
+                  </span>
+                </div>
+                <div className="divide-y divide-amber-400/20">
+                  {unmatchedPendingUpdates.map((req) => (
+                    <div
+                      key={req.id}
+                      className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-white/90"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="font-bold">
+                          {req.fullName}{' '}
+                          <span className="text-amber-200/90 font-mono-tabular" dir="ltr">
+                            ({req.phone})
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-white/70">
+                          {isAr
+                            ? `${getGovernorateById(req.governorateId).nameAr} · المساحة: ${formatAreaDunams(req.areaDunams)} دونم · ${getPartnerCategoryMeta(req.requestedRole).labelAr}`
+                            : `${getGovernorateById(req.governorateId).nameEn} · Area: ${formatAreaDunams(req.areaDunams)} dunams · ${getPartnerCategoryMeta(req.requestedRole).labelEn}`}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleDismissProfileUpdate(req)}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        {isAr ? 'تمت المراجعة' : 'Mark Reviewed'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -3794,6 +4018,19 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {editingReg && (
+        <AdminEditRegistrationModal
+          lang={lang}
+          registration={editingReg}
+          existingRole={approvedRoleByUid.get(editingReg.ownerUid)}
+          pendingUpdate={
+            pendingUpdateByNormPhone.get(normalizeSyrianPhone(editingReg.phone)) || null
+          }
+          onClose={() => setEditingReg(null)}
+          onSaved={(msg) => setStatusMsg(msg)}
+        />
       )}
     </section>
   );

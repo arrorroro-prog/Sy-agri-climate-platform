@@ -794,6 +794,50 @@
         "required": ["companyName", "businessActivity", "governorateId", "phone", "placement", "status", "createdAt"]
       },
       "description": "Confidential ad booking leads managed inside Admin Sponsored Banners section."
+    },
+    "/phoneRegistry/{phoneHash}": {
+      "schema": {
+        "title": "PhoneRegistry",
+        "description": "SHA-256 hashed phone index enabling exact-match duplicate checks without exposing raw phone numbers, emails, UIDs, or allowing list scraping.",
+        "type": "object",
+        "properties": {
+          "phoneHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+          "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
+          "areaDunams": { "type": "number", "minimum": 0, "maximum": 100000 },
+          "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport"] },
+          "governorateId": { "type": "string", "minLength": 2, "maxLength": 40 },
+          "sourceType": { "type": "string", "enum": ["registration", "join_request"] },
+          "sourceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["phoneHash", "displayName", "areaDunams", "entityType", "governorateId", "sourceType", "sourceId", "updatedAt"]
+      },
+      "description": "Exact-hash lookup index for smart duplicate registration detection (no public list)."
+    },
+    "/profileUpdateRequests/{phoneHash}": {
+      "schema": {
+        "title": "ProfileUpdateRequest",
+        "description": "Deduplicated self-service update request keyed by SHA-256 phone hash so repeat submissions overwrite the same pending record instead of creating duplicates (Super Admin read/manage only).",
+        "type": "object",
+        "properties": {
+          "phoneHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+          "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+          "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
+          "governorateId": { "type": "string", "minLength": 2, "maxLength": 40 },
+          "requestedRole": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport"] },
+          "areaDunams": { "type": "number", "minimum": 0, "maximum": 100000 },
+          "localityAddress": { "type": "string", "minLength": 2, "maxLength": 200 },
+          "cropOrSpecialty": { "type": "string", "minLength": 2, "maxLength": 80 },
+          "coverageScope": { "type": "string", "enum": ["local", "governorate", "national"] },
+          "lat": { "type": "number", "minimum": 32.0, "maximum": 37.6 },
+          "lng": { "type": "number", "minimum": 35.5, "maximum": 42.6 },
+          "status": { "type": "string", "enum": ["pending", "applied", "dismissed"] },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["phoneHash", "fullName", "phone", "governorateId", "requestedRole", "areaDunams", "status", "createdAt", "updatedAt"]
+      },
+      "description": "PII-protected deduplicated update requests managed strictly by Super Admin."
     }
   }
 }

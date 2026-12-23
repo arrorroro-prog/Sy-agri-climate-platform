@@ -1,13 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { CheckCircle2, Handshake, Lock, Send, ShieldCheck, UserCheck } from 'lucide-react';
-import { CoverageScope, EntityType, Language } from '../types';
+import { addDoc, collection, doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { CheckCircle2, Handshake, Lock, RefreshCw, Send, ShieldCheck, UserCheck } from 'lucide-react';
+import { CoverageScope, EntityType, Language, PhoneRegistryRecord } from '../types';
 import { SYRIA_GOVERNORATES } from '../data/syriaData';
 import {
   UNIFIED_PARTNER_CATEGORIES,
   resolveOptionalGpsCoordinates,
 } from '../data/partnerCategories';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import {
+  buildPhoneRegistryPayload,
+  buildProfileUpdateRequestPayload,
+  computePhoneHash,
+  formatAreaDunams,
+  lookupPhoneRegistry,
+  normalizeSyrianPhone,
+} from '../utils/phoneRegistry';
 import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
 
 interface PublicPartnerJoinCardProps {
@@ -42,6 +50,7 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
     defaultRequestedRole || 'farmer'
   );
   const [phone, setPhone] = useState('');
+  const [areaDunams, setAreaDunams] = useState('');
   const [coverageScope, setCoverageScope] = useState<CoverageScope>(
     defaultRequestedRole === 'factory' || defaultRequestedRole === 'transport'
       ? 'national'
@@ -52,6 +61,50 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [submittedAsUpdate, setSubmittedAsUpdate] = useState(false);
+  const [matchedRecord, setMatchedRecord] = useState<PhoneRegistryRecord | null>(null);
+  const [checkingPhone, setCheckingPhone] = useState(false);
+  const [updateMode, setUpdateMode] = useState(false);
+
+  useEffect(() => {
+    const normalized = normalizeSyrianPhone(phone);
+    if (normalized.length < 8) {
+      setMatchedRecord(null);
+      setUpdateMode(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setCheckingPhone(true);
+      void lookupPhoneRegistry(phone)
+        .then((record) => {
+          if (cancelled) return;
+          setMatchedRecord(record);
+          if (!record) setUpdateMode(false);
+        })
+        .finally(() => {
+          if (!cancelled) setCheckingPhone(false);
+        });
+    }, 500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [phone]);
+
+  const handleEnterUpdateMode = () => {
+    if (!matchedRecord) return;
+    setFullName(matchedRecord.displayName || fullName);
+    if (SYRIA_GOVERNORATES.some((g) => g.id === matchedRecord.governorateId)) {
+      setGovernorateId(matchedRecord.governorateId);
+    }
+    setRequestedRole(matchedRecord.entityType);
+    setAreaDunams(String(matchedRecord.areaDunams ?? 0));
+    setUpdateMode(true);
+    setErrorMsg('');
+  };
 
   useEffect(() => {
     if (preselectSeq > 0 && defaultRequestedRole) {
@@ -99,8 +152,43 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
       return;
     }
 
+    const parsedArea = areaDunams.trim() === '' ? 0 : Number(areaDunams);
+    const safeAreaDunams = Number.isFinite(parsedArea)
+      ? Math.max(0, Math.min(100000, parsedArea))
+      : 0;
+
     setSubmitting(true);
     try {
+      const phoneHash = await computePhoneHash(cleanPhone);
+
+      if (updateMode && matchedRecord && phoneHash) {
+        const updatePayload = buildProfileUpdateRequestPayload({
+          phoneHash,
+          fullName: cleanName,
+          phone: cleanPhone,
+          governorateId: safeGovId,
+          requestedRole,
+          areaDunams: safeAreaDunams,
+          coverageScope,
+          ...(gpsResult.hasExplicitCoords &&
+          typeof gpsResult.lat === 'number' &&
+          typeof gpsResult.lng === 'number'
+            ? { lat: gpsResult.lat, lng: gpsResult.lng }
+            : {}),
+        });
+        await setDoc(doc(db, 'profileUpdateRequests', phoneHash), updatePayload);
+        setSubmittedAsUpdate(true);
+        setSubmitted(true);
+        setUpdateMode(false);
+        setMatchedRecord(null);
+        setFullName('');
+        setPhone('');
+        setAreaDunams('');
+        setLatInput('');
+        setLngInput('');
+        return;
+      }
+
       const payload: Record<string, unknown> = {
         fullName: cleanName,
         governorateId: safeGovId,
@@ -115,10 +203,28 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
         payload.lng = gpsResult.lng;
       }
 
-      await addDoc(collection(db, 'partnerJoinRequests'), payload);
+      const docRef = await addDoc(collection(db, 'partnerJoinRequests'), payload);
+
+      if (phoneHash) {
+        await setDoc(
+          doc(db, 'phoneRegistry', phoneHash),
+          buildPhoneRegistryPayload({
+            phoneHash,
+            displayName: cleanName,
+            areaDunams: safeAreaDunams,
+            entityType: requestedRole,
+            governorateId: safeGovId,
+            sourceType: 'join_request',
+            sourceId: docRef.id,
+          })
+        ).catch(() => undefined);
+      }
+
+      setSubmittedAsUpdate(false);
       setSubmitted(true);
       setFullName('');
       setPhone('');
+      setAreaDunams('');
       setLatInput('');
       setLngInput('');
     } catch (err) {
@@ -128,7 +234,11 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
           : 'Could not submit your request right now. Please try again.'
       );
       try {
-        handleFirestoreError(err, OperationType.CREATE, 'partnerJoinRequests');
+        handleFirestoreError(
+          err,
+          OperationType.WRITE,
+          updateMode ? 'profileUpdateRequests' : 'partnerJoinRequests'
+        );
       } catch {
         // Keep public error UX friendly
       }
@@ -167,16 +277,29 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
               <CheckCircle2 className="w-6 h-6" />
             </div>
             <h4 className="text-base sm:text-lg font-extrabold text-[#052E1C]">
-              {isAr ? 'تم استلام طلب الانضمام بنجاح' : 'Join Request Received'}
+              {submittedAsUpdate
+                ? isAr
+                  ? 'تم حفظ تحديث بياناتك في نفس السجل بنجاح'
+                  : 'Profile Update Saved to Same Record'
+                : isAr
+                  ? 'تم استلام طلب الانضمام بنجاح'
+                  : 'Join Request Received'}
             </h4>
             <p className="text-xs sm:text-sm text-emerald-900 max-w-md mx-auto leading-relaxed">
-              {isAr
-                ? 'شكراً لتواصلك مع شبكة ELSO. وصل طلبك إلى الإدارة وسنتواصل معك عبر الهاتف أو الواتساب لاستكمال خطوات التوثيق والاعتماد.'
-                : 'Thank you for reaching out to the ELSO network. Our team has received your request and will contact you shortly via phone or WhatsApp.'}
+              {submittedAsUpdate
+                ? isAr
+                  ? 'تم تحديث بياناتك ومساحتك الحالية دون إنشاء أي سجل مكرر، وأُرسلت التعديلات مباشرة لإدارة المنصة لاعتمادها على الخريطة.'
+                  : 'Your updated details and area have been saved without creating a duplicate and sent to administration.'
+                : isAr
+                  ? 'شكراً لتواصلك مع شبكة ELSO. وصل طلبك إلى الإدارة وسنتواصل معك عبر الهاتف أو الواتساب لاستكمال خطوات التوثيق والاعتماد.'
+                  : 'Thank you for reaching out to the ELSO network. Our team has received your request and will contact you shortly via phone or WhatsApp.'}
             </p>
             <button
               type="button"
-              onClick={() => setSubmitted(false)}
+              onClick={() => {
+                setSubmitted(false);
+                setSubmittedAsUpdate(false);
+              }}
               className="mt-2 px-5 py-2 rounded-lg bg-[#052E1C] text-white text-xs font-bold hover:opacity-90 cursor-pointer"
             >
               {isAr ? 'إرسال طلب تواصل آخر' : 'Send Another Request'}
@@ -250,8 +373,64 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
                   placeholder="+963 9XX XXX XXX"
                   className="w-full h-11 px-3.5 rounded-xl border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular focus:outline-none focus:border-emerald-600"
                 />
+                {checkingPhone && (
+                  <p className="mt-1 text-[11px] text-[#052E1C]/60">
+                    {isAr ? 'جاري التحقق من الرقم...' : 'Checking phone number...'}
+                  </p>
+                )}
               </div>
+
+              {(requestedRole === 'farmer' || requestedRole === 'farmland' || updateMode) && (
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
+                    {isAr ? 'المساحة الزراعية (بالدونم — اختياري)' : 'Cultivated Area (Dunams — optional)'}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100000}
+                    step="0.5"
+                    dir="ltr"
+                    value={areaDunams}
+                    onChange={(e) => setAreaDunams(e.target.value)}
+                    placeholder={isAr ? 'مثال: 15' : 'e.g. 15'}
+                    className="w-full h-11 px-3.5 rounded-xl border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+              )}
             </div>
+
+            {matchedRecord && (
+              <div
+                role="status"
+                className="rounded-xl border border-amber-400/60 bg-amber-50 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950"
+              >
+                <div className="space-y-0.5 min-w-0">
+                  <p className="font-extrabold leading-relaxed">
+                    {isAr
+                      ? `رقم الهاتف مسجل مسبقاً باسم ${matchedRecord.displayName} بمساحة ${formatAreaDunams(matchedRecord.areaDunams)} دونم — هل تود تحديث بياناتك ومساحتك الحالية؟`
+                      : `This phone number is already registered under ${matchedRecord.displayName} with ${formatAreaDunams(matchedRecord.areaDunams)} dunams — would you like to update your existing record?`}
+                  </p>
+                  {updateMode && (
+                    <p className="text-[11px] font-semibold text-emerald-800">
+                      {isAr
+                        ? 'أنت الآن في وضع التحديث: عدّل المساحة أو البيانات ثم اضغط «حفظ التحديث في نفس السجل».'
+                        : 'Update mode active: edit your area/details and save into the same record.'}
+                    </p>
+                  )}
+                </div>
+                {!updateMode && (
+                  <button
+                    type="button"
+                    onClick={handleEnterUpdateMode}
+                    className="px-3.5 py-2 rounded-lg bg-[#052E1C] hover:opacity-95 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isAr ? 'تحديث بياناتي ومساحتي الحالية' : 'Update My Existing Data'}</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             <PartnerGpsCoverageFields
               lang={lang}
@@ -298,11 +477,15 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
                 <span>
                   {submitting
                     ? isAr
-                      ? 'جاري الإرسال...'
-                      : 'Sending...'
-                    : isAr
-                      ? 'إرسال طلب الانضمام'
-                      : 'Submit Join Request'}
+                      ? 'جاري الحفظ...'
+                      : 'Saving...'
+                    : updateMode
+                      ? isAr
+                        ? 'حفظ التحديث في نفس السجل'
+                        : 'Save Update to Same Record'
+                      : isAr
+                        ? 'إرسال طلب الانضمام'
+                        : 'Submit Join Request'}
                 </span>
               </button>
             </div>
