@@ -114,6 +114,49 @@ const MERCHANT_ACTIVITY_OPTIONS = [
   { ar: 'حبوب وزيوت', en: 'Grains & Oils' },
 ];
 
+type SortingServiceId =
+  | 'sorting_waxing_packing'
+  | 'manual_sorting_packing'
+  | 'cold_storage_rooms';
+
+const SORTING_SERVICE_OPTIONS: Array<{
+  id: SortingServiceId;
+  ar: string;
+  en: string;
+  kwhPerTon: number;
+  dailyHours: number;
+  noteAr: string;
+  noteEn: string;
+}> = [
+  {
+    id: 'sorting_waxing_packing',
+    ar: 'فرز وتشميع وتوضيب',
+    en: 'Sorting, Waxing & Packing',
+    kwhPerTon: 11,
+    dailyHours: 8,
+    noteAr: 'يشمل خطوط الغسيل والتشميع والتجفيف والفرز والتعبئة',
+    noteEn: 'Covers washing, waxing, drying, grading & packing lines',
+  },
+  {
+    id: 'manual_sorting_packing',
+    ar: 'فرز يدوي وتعبئة',
+    en: 'Manual Sorting & Packing',
+    kwhPerTon: 4,
+    dailyHours: 8,
+    noteAr: 'يشمل سيور المناولة الخفيفة والإنارة والموازين والتوضيب',
+    noteEn: 'Covers light conveyors, lighting, scales & packing',
+  },
+  {
+    id: 'cold_storage_rooms',
+    ar: 'غرف تبريد وتخزين',
+    en: 'Cold Storage & Chilling Rooms',
+    kwhPerTon: 19,
+    dailyHours: 14,
+    noteAr: 'يشمل التبريد الأولي وضواغط غرف التبريد المعزولة',
+    noteEn: 'Covers pre-cooling & insulated cold-room compressors',
+  },
+];
+
 const getEntityRoleLabel = (entityType: EntityType, isAr: boolean): string => {
   const meta = getPartnerCategoryMeta(entityType);
   return isAr ? meta.labelAr : meta.labelEn;
@@ -221,6 +264,9 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   const [soilType, setSoilType] = useState(SOIL_TYPE_OPTIONS[0].ar);
   const [waterSource, setWaterSource] = useState(WATER_SOURCE_OPTIONS[0].ar);
   const [merchantActivity, setMerchantActivity] = useState(MERCHANT_ACTIVITY_OPTIONS[0].ar);
+  const [dailyCapacityTons, setDailyCapacityTons] = useState('');
+  const [sortingService, setSortingService] = useState<SortingServiceId>('sorting_waxing_packing');
+  const [targetCrops, setTargetCrops] = useState('');
   const [et0ByGov, setEt0ByGov] = useState<Record<string, number>>({});
   const [lat, setLat] = useState(selectedGov.lat);
   const [lng, setLng] = useState(selectedGov.lng);
@@ -307,6 +353,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         setCropOrSpecialty('تغذية وتصنيع غذائي');
       } else if (preferredEntityType === 'transport') {
         setCropOrSpecialty('نقل زراعي وبرادات');
+      } else if (preferredEntityType === 'sorting_center') {
+        setCropOrSpecialty('فرز وتشميع وتوضيب');
       }
     }
   }, [preferredEntityType, preselectSeq]);
@@ -412,6 +460,24 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
       return;
     }
 
+    const parsedCapacityTons = Number(dailyCapacityTons);
+    if (
+      entityType === 'sorting_center' &&
+      (!fullName.trim() ||
+        phone.trim().length < 6 ||
+        !Number.isFinite(parsedCapacityTons) ||
+        parsedCapacityTons <= 0 ||
+        targetCrops.trim().length < 2)
+    ) {
+      setFeedback({
+        type: 'err',
+        msg: isAr
+          ? 'يرجى تعبئة اسم مركز الفرز والتوضيب، رقم الهاتف، القدرة الاستيعابية اليومية (طن/يوم)، والمحاصيل المستهدفة.'
+          : 'Please provide the sorting center name, phone, daily capacity (tons/day), and target crops.',
+      });
+      return;
+    }
+
     const gpsCheck = resolveOptionalGpsCoordinates(latInput, lngInput, governorateId, isAr);
     if (!gpsCheck.ok) {
       setFeedback({
@@ -437,29 +503,44 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
       entityType === 'engineer' ||
       entityType === 'solar_provider' ||
       entityType === 'factory' ||
-      entityType === 'transport'
+      entityType === 'transport' ||
+      entityType === 'sorting_center'
         ? 0
         : Math.max(0, Math.min(100000, parsedArea || 0));
     const safeDepth = Math.max(1, Math.min(1000, parsedDepth || 40));
+
+    const selectedSortingMeta =
+      SORTING_SERVICE_OPTIONS.find((opt) => opt.id === sortingService) ||
+      SORTING_SERVICE_OPTIONS[0];
+    const safeCapacityTons = Math.max(0.5, Math.min(5000, parsedCapacityTons || 0));
+    const sortingSummary = sanitizeText(
+      `${Number(safeCapacityTons.toFixed(1))} ${isAr ? 'طن/يوم' : 't/day'} · ${
+        isAr ? selectedSortingMeta.ar : selectedSortingMeta.en
+      } · ${targetCrops.trim() || (isAr ? 'حمضيات وفواكه' : 'Citrus & Fruits')}`,
+      80
+    );
 
     const resolvedCropOrSpecialty =
       entityType === 'farmland'
         ? sanitizeText(`${soilType} · ${waterSource}`, 80)
         : entityType === 'merchant'
           ? sanitizeText(merchantActivity, 80)
-          : entityType === 'factory'
-            ? sanitizeText(cropOrSpecialty || 'تصنيع غذائي وتغذية', 80)
-            : entityType === 'transport'
-              ? sanitizeText(cropOrSpecialty || 'نقل زراعي وبرادات', 80)
-              : entityType === 'engineer'
-                ? sanitizeText(cropOrSpecialty || 'استشارات زراعية ميدانية', 80)
-                : sanitizeText(cropOrSpecialty, 80);
+          : entityType === 'sorting_center'
+            ? sortingSummary
+            : entityType === 'factory'
+              ? sanitizeText(cropOrSpecialty || 'تصنيع غذائي وتغذية', 80)
+              : entityType === 'transport'
+                ? sanitizeText(cropOrSpecialty || 'نقل زراعي وبرادات', 80)
+                : entityType === 'engineer'
+                  ? sanitizeText(cropOrSpecialty || 'استشارات زراعية ميدانية', 80)
+                  : sanitizeText(cropOrSpecialty, 80);
 
     const resolvedSeason: SeasonType =
       entityType === 'farmland' ||
       entityType === 'merchant' ||
       entityType === 'factory' ||
-      entityType === 'transport'
+      entityType === 'transport' ||
+      entityType === 'sorting_center'
         ? 'all'
         : season;
 
@@ -762,6 +843,32 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
       : 0;
   const mountingAreaM2 = Number((panelCount550W * 2.58 * 1.5).toFixed(1));
   const arrayKwp = Number((panelCount550W * 0.55).toFixed(2));
+
+  // Sorting & Packing Center live ELSO Smart Estimator (based on daily tonnage & service line)
+  const activeSortingServiceMeta =
+    SORTING_SERVICE_OPTIONS.find((opt) => opt.id === sortingService) ||
+    SORTING_SERVICE_OPTIONS[0];
+  const sortingGovPsh =
+    (ELSO_CLIMATE_2021_2025[governorateId] || ELSO_CLIMATE_2021_2025.damascus)
+      ?.avgPeakSunHours ?? getGovernorateById(governorateId).baseSolarKwh;
+  const rawSortingTons = Number(dailyCapacityTons);
+  const hasCustomSortingTons = Number.isFinite(rawSortingTons) && rawSortingTons > 0;
+  const sortingEstTons = hasCustomSortingTons
+    ? Math.max(0.5, Math.min(5000, rawSortingTons))
+    : 20;
+  const sortingDailyEnergyKwh = Number(
+    (sortingEstTons * activeSortingServiceMeta.kwhPerTon).toFixed(1)
+  );
+  const sortingPeakLoadKw = Math.max(
+    1,
+    Number(((sortingDailyEnergyKwh / activeSortingServiceMeta.dailyHours) * 1.25).toFixed(1))
+  );
+  const sortingPanelCount550W =
+    sortingDailyEnergyKwh > 0 && sortingGovPsh > 0
+      ? Math.max(1, Math.ceil(sortingDailyEnergyKwh / (sortingGovPsh * 0.55 * 0.8)))
+      : 0;
+  const sortingArrayKwp = Number((sortingPanelCount550W * 0.55).toFixed(2));
+  const sortingMountingAreaM2 = Number((sortingPanelCount550W * 2.58 * 1.5).toFixed(1));
   const frostGuidance = getFrostPreventiveGuidance(forecast);
 
   return (
@@ -871,7 +978,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                   </div>
                 </div>
 
-                {/* Unified 7-Category Selector */}
+                {/* Unified 8-Category Selector */}
                 <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#FBF9F5] rounded-xl border border-[#052E1C]/10">
                   {UNIFIED_PARTNER_CATEGORIES.map((cat) => {
                     const selected = entityType === cat.id;
@@ -900,6 +1007,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                             setCropOrSpecialty('تغذية وتصنيع غذائي');
                           } else if (cat.id === 'transport') {
                             setCropOrSpecialty('نقل زراعي وبرادات');
+                          } else if (cat.id === 'sorting_center') {
+                            setCropOrSpecialty('فرز وتشميع وتوضيب');
                           }
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
@@ -926,21 +1035,25 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                       ? isAr
                         ? 'اسم المزارع أو المزرعة'
                         : 'Farmer / Farm Name'
-                      : entityType === 'farmland'
+                      : entityType === 'sorting_center'
                         ? isAr
-                          ? 'اسم أو وصف الأرض الزراعية'
-                          : 'Land Name / Description'
-                        : entityType === 'merchant'
+                          ? 'اسم مركز الفرز والتوضيب'
+                          : 'Sorting & Packing Center Name'
+                        : entityType === 'farmland'
                           ? isAr
-                            ? 'اسم التاجر أو المنشأة التجارية'
-                            : 'Merchant / Business Name'
-                          : entityType === 'solar_provider'
+                            ? 'اسم أو وصف الأرض الزراعية'
+                            : 'Land Name / Description'
+                          : entityType === 'merchant'
                             ? isAr
-                              ? 'اسم الشركة أو مهندس الطاقة الشمسية'
-                              : 'Solar Company / Engineer Name'
-                            : isAr
-                              ? 'الاسم / اسم المكتب أو المركز'
-                              : 'Name / Center Name'}
+                              ? 'اسم التاجر أو المنشأة التجارية'
+                              : 'Merchant / Business Name'
+                            : entityType === 'solar_provider'
+                              ? isAr
+                                ? 'اسم الشركة أو مهندس الطاقة الشمسية'
+                                : 'Solar Company / Engineer Name'
+                              : isAr
+                                ? 'الاسم / اسم المكتب أو المركز'
+                                : 'Name / Center Name'}
                   </label>
                   <input
                     required
@@ -1115,6 +1228,82 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                           </option>
                         ))}
                       </select>
+                    </div>
+                  </>
+                )}
+
+                {/* Role-specific fields for Sorting & Packing Center */}
+                {entityType === 'sorting_center' && (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="sorting-capacity-tons"
+                        className="block text-xs font-bold text-[#052E1C] mb-1.5"
+                      >
+                        {isAr
+                          ? 'القدرة الاستيعابية اليومية (طن/يوم) *'
+                          : 'Daily Capacity (Tons/Day) *'}
+                      </label>
+                      <input
+                        id="sorting-capacity-tons"
+                        type="number"
+                        required
+                        min={0.5}
+                        max={5000}
+                        step="any"
+                        value={dailyCapacityTons}
+                        onChange={(e) => setDailyCapacityTons(e.target.value)}
+                        placeholder={isAr ? 'مثال: 20 طن' : 'e.g. 20 tons'}
+                        className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular focus:outline-none focus:border-indigo-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="sorting-service-type"
+                        className="block text-xs font-bold text-[#052E1C] mb-1.5"
+                      >
+                        {isAr
+                          ? 'الخدمات المتوفرة في المركز *'
+                          : 'Available Center Services *'}
+                      </label>
+                      <select
+                        id="sorting-service-type"
+                        value={sortingService}
+                        onChange={(e) => setSortingService(e.target.value as SortingServiceId)}
+                        className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-semibold focus:outline-none focus:border-indigo-600"
+                      >
+                        {SORTING_SERVICE_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {isAr ? opt.ar : opt.en}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="sorting-target-crops"
+                        className="block text-xs font-bold text-[#052E1C] mb-1.5"
+                      >
+                        {isAr ? 'المحاصيل المستهدفة *' : 'Target Crops *'}
+                      </label>
+                      <input
+                        id="sorting-target-crops"
+                        type="text"
+                        required
+                        autoComplete="off"
+                        minLength={2}
+                        maxLength={60}
+                        value={targetCrops}
+                        onChange={(e) => setTargetCrops(e.target.value)}
+                        placeholder={
+                          isAr
+                            ? 'مثال: حمضيات، تفاح، خضروات للتصدير'
+                            : 'e.g. Citrus, apples, export vegetables'
+                        }
+                        className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm focus:outline-none focus:border-indigo-600"
+                      />
                     </div>
                   </>
                 )}
@@ -1395,6 +1584,128 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                     </div>
                   </div>
                 )
+              )}
+
+              {entityType === 'sorting_center' && (
+                <div
+                  aria-label={
+                    isAr
+                      ? 'التقدير الذكي لتشغيل خطوط الفرز والتبريد (ELSO Smart Estimator)'
+                      : 'ELSO Smart Estimator for Sorting & Cold Storage Lines'
+                  }
+                  className="p-4 rounded-xl bg-[#FBF9F5] border border-indigo-600/25 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#052E1C]/10 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                        <Gauge className="w-4 h-4" aria-hidden="true" />
+                      </span>
+                      <div>
+                        <h4 className="text-xs sm:text-sm font-extrabold text-[#052E1C]">
+                          {isAr
+                            ? 'التقدير الذكي للاحتياج الكهربائي والشمسي لمراكز الفرز (ELSO Smart Estimator)'
+                            : 'ELSO Smart Solar & Power Estimator (Sorting Center)'}
+                        </h4>
+                        <p className="text-[11px] text-[#052E1C]/65">
+                          {isAr
+                            ? `${getGovernorateById(governorateId).nameAr} · ${activeSortingServiceMeta.ar} · ${
+                                hasCustomSortingTons
+                                  ? `بقدرة ${sortingEstTons} طن/يوم`
+                                  : `تقدير استرشادي على مثال ${sortingEstTons} طن/يوم`
+                              }`
+                            : `${getGovernorateById(governorateId).nameEn} · ${activeSortingServiceMeta.en} · ${
+                                hasCustomSortingTons
+                                  ? `${sortingEstTons} tons/day`
+                                  : `Sample preview at ${sortingEstTons} tons/day`
+                              }`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[11px] font-mono-tabular font-bold text-[#052E1C]/80 bg-white px-2.5 py-1 rounded-lg border border-[#052E1C]/10">
+                      <span>{activeSortingServiceMeta.kwhPerTon} kWh/t</span>
+                      <span aria-hidden="true">·</span>
+                      <span>PSH: {sortingGovPsh.toFixed(2)} h</span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="p-3 rounded-lg bg-white border border-indigo-600/15">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-800 mb-1">
+                        <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {isAr ? 'الاحتياج الكهربائي اليومي' : 'Daily Electricity Need'}
+                        </span>
+                      </div>
+                      <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
+                        {sortingDailyEnergyKwh}{' '}
+                        <span className="text-xs font-bold text-[#052E1C]/70">
+                          {isAr ? 'kWh/يوم' : 'kWh/day'}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-[#052E1C]/60 mt-0.5 font-mono-tabular">
+                        {isAr
+                          ? `${sortingEstTons} طن × ${activeSortingServiceMeta.kwhPerTon} ك.و.س/طن`
+                          : `${sortingEstTons} t × ${activeSortingServiceMeta.kwhPerTon} kWh/t`}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-white border border-indigo-600/15">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-700 mb-1">
+                        <Gauge className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {isAr ? 'الاستطاعة التشغيلية المقدّرة' : 'Estimated Operating Load'}
+                        </span>
+                      </div>
+                      <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
+                        {sortingPeakLoadKw}{' '}
+                        <span className="text-xs font-bold text-[#052E1C]/70">kW</span>
+                      </div>
+                      <div className="text-[10px] text-[#052E1C]/60 mt-0.5">
+                        {isAr
+                          ? `تشغيل ${activeSortingServiceMeta.dailyHours} س/يوم (هامش إقلاع 25%)`
+                          : `${activeSortingServiceMeta.dailyHours} h/day (+25% surge margin)`}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-white border border-indigo-600/15">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 mb-1">
+                        <Sun className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {isAr ? 'المنظومة الشمسية المقترحة (550W)' : 'Recommended Solar (550W)'}
+                        </span>
+                      </div>
+                      <div className="text-base sm:text-lg font-extrabold text-[#052E1C] font-mono-tabular">
+                        {sortingPanelCount550W}{' '}
+                        <span className="text-xs font-bold text-[#052E1C]/70">
+                          {isAr ? 'لوح' : 'panels'}
+                        </span>
+                        <span className="text-xs font-bold text-emerald-700 ms-1.5">
+                          ({sortingMountingAreaM2} {isAr ? 'م²' : 'm²'})
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-[#052E1C]/60 mt-0.5 font-mono-tabular">
+                        {isAr
+                          ? `القدرة ${sortingArrayKwp} kWp · معامل خسائر 20%`
+                          : `${sortingArrayKwp} kWp · 20% system derate`}
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] font-semibold text-indigo-900/80 leading-relaxed">
+                    {isAr
+                      ? `${activeSortingServiceMeta.noteAr}. ${
+                          !hasCustomSortingTons
+                            ? 'أدخل القدرة الاستيعابية اليومية بالطن/يوم أعلاه لتحديث الأرقام بدقة لمنشأتك.'
+                            : 'تقدير أولي مبدئي يُستكمل بمعاينة هندسية لمواصفات المحركات والغرف المبردة.'
+                        }`
+                      : `${activeSortingServiceMeta.noteEn}. ${
+                          !hasCustomSortingTons
+                            ? 'Enter your daily tonnage above to update the estimate for your facility.'
+                            : 'Preliminary estimate to be confirmed by an on-site engineering inspection.'
+                        }`}
+                  </p>
+                </div>
               )}
 
               {/* Coverage Scope & Optional GPS Fields (synced with SVG mini-map below) */}

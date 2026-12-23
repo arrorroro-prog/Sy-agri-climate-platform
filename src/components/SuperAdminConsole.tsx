@@ -2832,8 +2832,8 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                                   <div className="md:col-span-4">
                                     <label className="block text-[10px] font-bold text-emerald-200 mb-1">
                                       {isAr
-                                        ? 'الفئة الموحّدة للشريك (7 فئات)'
-                                        : 'Unified Partner Category (7)'}
+                                        ? 'الفئة الموحّدة للشريك (8 فئات)'
+                                        : 'Unified Partner Category (8)'}
                                     </label>
                                     <select
                                       value={draftCategory}

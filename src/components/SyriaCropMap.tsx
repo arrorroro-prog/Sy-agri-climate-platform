@@ -17,6 +17,7 @@ import {
   Store,
   Factory,
   Truck,
+  PackageCheck,
 } from 'lucide-react';
 import {
   CropType,
@@ -67,6 +68,8 @@ function renderCategoryLucideIcon(
       return <Factory className={className} />;
     case 'truck':
       return <Truck className={className} />;
+    case 'package_check':
+      return <PackageCheck className={className} />;
   }
 }
 
@@ -128,6 +131,13 @@ function renderSvgPinGlyph(glyph: PartnerCategoryMeta['glyph']) {
           <path d="M1.1 -1H3.2L4.4 0.7V1.9H1.1Z" />
           <circle cx="-2.4" cy="2.9" r="1.2" fill="#042316" stroke="#FFFFFF" strokeWidth="0.9" />
           <circle cx="2.7" cy="2.9" r="1.2" fill="#042316" stroke="#FFFFFF" strokeWidth="0.9" />
+        </g>
+      );
+    case 'package_check':
+      return (
+        <g fill="none" stroke="#FFFFFF" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="-3.9" y="-3.3" width="7.8" height="6.8" rx="0.9" fill="#FFFFFF" stroke="none" />
+          <path d="M-2 0.2L-0.5 1.7L2.2 -1.3" stroke="#4338CA" strokeWidth="1.45" />
         </g>
       );
   }
@@ -785,7 +795,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-emerald-200 inline-flex items-center gap-1.5">
                       <span className="w-2.5 h-2.5 rounded-sm bg-[#10B981] inline-block" />
-                      {isAr ? 'مفتاح الخريطة (7 فئات موحّدة — اضغط للتصفية)' : 'Map Legend (7 Unified Categories — click to filter)'}
+                      {isAr ? 'مفتاح الخريطة (8 فئات موحّدة — اضغط للتصفية)' : 'Map Legend (8 Unified Categories — click to filter)'}
                     </span>
                     <div className="flex items-center gap-2">
                       {categoryFilter !== 'all' && (
@@ -1026,7 +1036,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   );
                 })}
 
-                {/* CROPS MODE MARKERS (7 Unified Partner Categories: Distinct Color + SVG Icon) */}
+                {/* CROPS MODE MARKERS (8 Unified Partner Categories: Distinct Color + SVG Icon) */}
                 {mapMode === 'crops' &&
                   filteredMarkers.map((marker) => {
                     const pos = latLngToSvg(marker.lat, marker.lng);

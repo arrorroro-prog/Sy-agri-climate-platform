@@ -21,7 +21,8 @@ export type EntityType =
   | 'merchant'
   | 'solar_provider'
   | 'factory'
-  | 'transport';
+  | 'transport'
+  | 'sorting_center';
 export type CoverageScope = 'local' | 'governorate' | 'national';
 export type RegistrationStatus = 'pending' | 'registered' | 'verified' | 'approved' | 'rejected';
 

@@ -64,7 +64,7 @@ service cloud.firestore {
         ])
         && isValidId(data.ownerUid)
         && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
-        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport']
+        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport', 'sorting_center']
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
         && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
@@ -100,7 +100,7 @@ service cloud.firestore {
         ])
         && isValidId(data.registrationId)
         && isValidId(data.ownerUid)
-        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport']
+        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport', 'sorting_center']
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
         && data.localityAddress is string && data.localityAddress.size() >= 2 && data.localityAddress.size() <= 200
@@ -120,7 +120,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && data.keys().hasOnly(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && isValidId(data.uid)
-        && data.role in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport', 'data_entry']
+        && data.role in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport', 'sorting_center', 'data_entry']
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
         && data.grantedAt is timestamp;
@@ -550,7 +550,7 @@ service cloud.firestore {
           'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
           'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
         ]
-        && data.requestedRole in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport']
+        && data.requestedRole in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport', 'sorting_center']
         && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
         && (!('lat' in data) || ((data.lat is int || data.lat is float) && data.lat >= 32.0 && data.lat <= 37.6))
         && (!('lng' in data) || ((data.lng is int || data.lng is float) && data.lng >= 35.5 && data.lng <= 42.6))
@@ -691,7 +691,7 @@ service cloud.firestore {
         && isValidPhoneHash(data.phoneHash)
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && (data.areaDunams is int || data.areaDunams is float) && data.areaDunams >= 0 && data.areaDunams <= 100000
-        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport']
+        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport', 'sorting_center']
         && data.governorateId is string
         && data.governorateId in [
           'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
@@ -720,7 +720,7 @@ service cloud.firestore {
           'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
           'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
         ]
-        && data.requestedRole in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport']
+        && data.requestedRole in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport', 'sorting_center']
         && (data.areaDunams is int || data.areaDunams is float) && data.areaDunams >= 0 && data.areaDunams <= 100000
         && (!('localityAddress' in data) || (data.localityAddress is string && data.localityAddress.size() >= 2 && data.localityAddress.size() <= 200))
         && (!('cropOrSpecialty' in data) || (data.cropOrSpecialty is string && data.cropOrSpecialty.size() >= 2 && data.cropOrSpecialty.size() <= 80))

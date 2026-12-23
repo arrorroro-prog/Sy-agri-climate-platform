@@ -9,7 +9,8 @@ export type UnifiedPartnerCategoryId =
   | 'solar_provider'
   | 'merchant'
   | 'factory'
-  | 'transport';
+  | 'transport'
+  | 'sorting_center';
 
 export interface PartnerCategoryMeta {
   id: UnifiedPartnerCategoryId;
@@ -28,7 +29,15 @@ export interface PartnerCategoryMeta {
   /** Tailwind badge classes for dark Admin surfaces */
   darkBadgeClass: string;
   /** SVG shape glyph key rendered inside map pins */
-  glyph: 'sprout' | 'cross' | 'compass' | 'sun' | 'store' | 'factory' | 'truck';
+  glyph:
+    | 'sprout'
+    | 'cross'
+    | 'compass'
+    | 'sun'
+    | 'store'
+    | 'factory'
+    | 'truck'
+    | 'package_check';
 }
 
 export const UNIFIED_PARTNER_CATEGORIES: PartnerCategoryMeta[] = [
@@ -130,6 +139,20 @@ export const UNIFIED_PARTNER_CATEGORIES: PartnerCategoryMeta[] = [
     darkBadgeClass: 'bg-rose-500/20 border-rose-400/45 text-rose-200',
     glyph: 'truck',
   },
+  {
+    id: 'sorting_center',
+    labelAr: 'مركز فرز وتوضيب',
+    labelEn: 'Sorting & Packing Center',
+    shortAr: 'فرز وتوضيب',
+    shortEn: 'Sorting Center',
+    hintAr: 'فرز وتشميع وتوضيب وتبريد المحاصيل للتصدير والسوق المحلي',
+    hintEn: 'Sorting, waxing, packing & cold storage for crops',
+    color: '#6366F1',
+    ringColor: '#818CF8',
+    lightBadgeClass: 'bg-indigo-50 border-indigo-300 text-indigo-900',
+    darkBadgeClass: 'bg-indigo-500/20 border-indigo-400/45 text-indigo-200',
+    glyph: 'package_check',
+  },
 ];
 
 const CATEGORY_MAP = new Map<UnifiedPartnerCategoryId, PartnerCategoryMeta>(
@@ -146,7 +169,8 @@ export function normalizeCategoryId(
     entityType === 'solar_provider' ||
     entityType === 'merchant' ||
     entityType === 'factory' ||
-    entityType === 'transport'
+    entityType === 'transport' ||
+    entityType === 'sorting_center'
   ) {
     return entityType;
   }

@@ -7,7 +7,7 @@
       "properties": {
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerEmail": { "type": "string", "maxLength": 160 },
-        "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport"] },
+        "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport", "sorting_center"] },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
         "governorateId": { "type": "string", "maxLength": 40 },
@@ -55,7 +55,7 @@
       "properties": {
         "registrationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport"] },
+        "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport", "sorting_center"] },
         "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "governorateId": { "type": "string", "maxLength": 40 },
         "localityAddress": { "type": "string", "minLength": 2, "maxLength": 200 },
@@ -94,7 +94,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "role": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport", "data_entry"] },
+        "role": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport", "sorting_center", "data_entry"] },
         "displayName": { "type": "string", "maxLength": 120 },
         "governorateId": { "type": "string", "maxLength": 40 },
         "grantedAt": { "type": "string", "format": "date-time" }
@@ -690,7 +690,7 @@
         "properties": {
           "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
           "governorateId": { "type": "string", "maxLength": 40 },
-          "requestedRole": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport"] },
+          "requestedRole": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport", "sorting_center"] },
           "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
           "lat": { "type": "number", "minimum": 32.0, "maximum": 37.6 },
           "lng": { "type": "number", "minimum": 35.5, "maximum": 42.6 },
@@ -804,7 +804,7 @@
           "phoneHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
           "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
           "areaDunams": { "type": "number", "minimum": 0, "maximum": 100000 },
-          "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport"] },
+          "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport", "sorting_center"] },
           "governorateId": { "type": "string", "minLength": 2, "maxLength": 40 },
           "sourceType": { "type": "string", "enum": ["registration", "join_request"] },
           "sourceId": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -824,7 +824,7 @@
           "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
           "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
           "governorateId": { "type": "string", "minLength": 2, "maxLength": 40 },
-          "requestedRole": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport"] },
+          "requestedRole": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport", "sorting_center"] },
           "areaDunams": { "type": "number", "minimum": 0, "maximum": 100000 },
           "localityAddress": { "type": "string", "minLength": 2, "maxLength": 200 },
           "cropOrSpecialty": { "type": "string", "minLength": 2, "maxLength": 80 },

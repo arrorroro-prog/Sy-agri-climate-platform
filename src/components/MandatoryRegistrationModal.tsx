@@ -8,6 +8,7 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  PackageCheck,
   Phone,
   ShieldAlert,
   Sprout,
@@ -250,9 +251,13 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                   ? isAr
                     ? 'نقل زراعي وبرادات'
                     : 'Agri & Cold Transport'
-                  : isAr
-                    ? 'صيدلية زراعية / بيطرية'
-                    : 'Agri / Vet Pharmacy';
+                  : entityType === 'sorting_center'
+                    ? isAr
+                      ? 'فرز وتوضيب المحاصيل'
+                      : 'Crop Sorting & Packing'
+                    : isAr
+                      ? 'صيدلية زراعية / بيطرية'
+                      : 'Agri / Vet Pharmacy';
 
     const localityLabel = sanitizeText(
       isAr ? `مركز محافظة ${gov.nameAr}` : `${gov.nameEn} Center`,
@@ -400,6 +405,8 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
         return <Factory className="w-4 h-4 shrink-0" />;
       case 'transport':
         return <Truck className="w-4 h-4 shrink-0" />;
+      case 'sorting_center':
+        return <PackageCheck className="w-4 h-4 shrink-0" />;
       case 'farmer':
       case 'farmland':
       default:
@@ -611,17 +618,21 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                   htmlFor="reg-modal-fullname"
                   className="block text-xs font-bold text-[#052E1C] mb-1.5"
                 >
-                  {entityType === 'merchant' || entityType === 'factory' || entityType === 'transport'
+                  {entityType === 'sorting_center'
                     ? isAr
-                      ? 'الاسم أو اسم الشركة / المنشأة *'
-                      : 'Name or Company / Facility *'
-                    : entityType === 'solar_provider'
+                      ? 'اسم مركز الفرز والتوضيب *'
+                      : 'Sorting & Packing Center Name *'
+                    : entityType === 'merchant' || entityType === 'factory' || entityType === 'transport'
                       ? isAr
-                        ? 'اسم شركة الطاقة الشمسية *'
-                        : 'Solar Energy Company Name *'
-                      : isAr
-                        ? 'الاسم الكامل *'
-                        : 'Full Name *'}
+                        ? 'الاسم أو اسم الشركة / المنشأة *'
+                        : 'Name or Company / Facility *'
+                      : entityType === 'solar_provider'
+                        ? isAr
+                          ? 'اسم شركة الطاقة الشمسية *'
+                          : 'Solar Energy Company Name *'
+                        : isAr
+                          ? 'الاسم الكامل *'
+                          : 'Full Name *'}
                 </label>
                 <div className="relative">
                   <UserIcon className="w-4 h-4 text-[#052E1C]/45 absolute top-3 start-3 pointer-events-none" />
@@ -715,10 +726,10 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                 )}
               </div>
 
-              {/* Account Type (7 Unified Categories) */}
+              {/* Account Type (8 Unified Categories) */}
               <div>
                 <span className="block text-xs font-bold text-[#052E1C] mb-1.5">
-                  {isAr ? 'نوع الحساب (7 فئات موحّدة) *' : 'Account Type (7 Unified Categories) *'}
+                  {isAr ? 'نوع الحساب (8 فئات موحّدة) *' : 'Account Type (8 Unified Categories) *'}
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {roleOptions.map((opt) => {
