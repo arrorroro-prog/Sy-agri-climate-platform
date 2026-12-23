@@ -51,6 +51,7 @@ import {
   FinancialRecord,
   PartnerCommissionRecord,
   PartnerJoinRequestRecord,
+  PublicDealActivityRecord,
   VisitorFeedbackRecord,
   VisitorSessionRecord,
 } from './types';
@@ -94,6 +95,7 @@ import { EcosystemSection } from './components/EcosystemSection';
 import { ElsoSizingEngine } from './components/ElsoSizingEngine';
 import { ElsoApplicationType } from './data/elsoDataset';
 import { DirectMarketSection } from './components/DirectMarketSection';
+import { LiveDealActivityTicker } from './components/PublicDealActivityWidgets';
 import { StudiesMethodologySection } from './components/StudiesMethodologySection';
 import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
@@ -192,6 +194,7 @@ function MainPlatform() {
   const [mapMarkers, setMapMarkers] = useState<MapMarkerRecord[]>([]);
   const [advisories, setAdvisories] = useState<AdvisoryRecord[]>([]);
   const [marketListings, setMarketListings] = useState<MarketListingRecord[]>([]);
+  const [publicDealActivity, setPublicDealActivity] = useState<PublicDealActivityRecord[]>([]);
   const [referencePrices, setReferencePrices] = useState<ReferencePriceRecord[]>([]);
   const [solarProviders, setSolarProviders] = useState<SolarProviderRecord[]>([]);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
@@ -664,6 +667,25 @@ function MainPlatform() {
         )
     );
 
+    const unsubPublicDealActivity = onSnapshot(
+      query(collection(db, 'publicDealActivity'), limit(100)),
+      (snap) => {
+        setPublicDealActivity(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<PublicDealActivityRecord, 'id'>),
+          }))
+        );
+      },
+      (err) =>
+        handleSnapshotError(
+          err,
+          OperationType.LIST,
+          'publicDealActivity',
+          schedulePublicStreamRetry
+        )
+    );
+
     return () => {
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer);
@@ -675,6 +697,7 @@ function MainPlatform() {
       unsubDataHub();
       unsubRefPrices();
       unsubSolarProviders();
+      unsubPublicDealActivity();
     };
   }, [firestoreOnline, publicStreamEpoch]);
 
@@ -2001,6 +2024,16 @@ function MainPlatform() {
                   : 'lg:col-span-12'
               } min-w-0 space-y-5`}
             >
+              {/* TAB 1 (OVERVIEW): Live Deal Activity Pulse (Zero PII / Zero Financials) */}
+              {activeMainTab === 'overview' && (
+                <LiveDealActivityTicker
+                  lang={lang}
+                  activity={publicDealActivity}
+                  compact={true}
+                  onOpenMarket={() => navigateToTab('exchange', 'market-section')}
+                />
+              )}
+
               {/* TAB 1 (OVERVIEW): Farmer Quick Welcome Bento Card (Farmer role only) */}
               {activeMainTab === 'overview' && activeRole === 'farmer' && (
                 <section
@@ -2235,6 +2268,7 @@ function MainPlatform() {
                     isSuperAdmin={isSuperAdmin}
                     approvedRole={approvedRole}
                     listings={marketListings}
+                    dealActivity={publicDealActivity}
                     referencePrices={referencePrices}
                     marketPricesCsvUrl={dataHubConfig.marketPricesCsvUrl || ''}
                     shippingRatesCsvUrl={

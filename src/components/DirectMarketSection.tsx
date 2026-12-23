@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   ImagePlus,
   Loader2,
+  Lock,
   MapPin,
   MessageCircle,
   MessageSquare,
@@ -31,10 +32,16 @@ import {
 } from 'lucide-react';
 import {
   ApprovedRoleRecord,
+  DealTicketStatus,
   Language,
   MarketListingRecord,
+  PublicDealActivityRecord,
   ReferencePriceRecord,
 } from '../types';
+import {
+  LiveDealActivityTicker,
+  PublicMarketActivityChart,
+} from './PublicDealActivityWidgets';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import {
   EXCHANGE_CROPS,
@@ -62,6 +69,7 @@ interface DirectMarketSectionProps {
   isSuperAdmin: boolean;
   approvedRole?: ApprovedRoleRecord | null;
   listings: MarketListingRecord[];
+  dealActivity?: PublicDealActivityRecord[];
   referencePrices?: ReferencePriceRecord[];
   marketPricesCsvUrl?: string;
   shippingRatesCsvUrl?: string;
@@ -98,6 +106,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   isSuperAdmin,
   approvedRole = null,
   listings,
+  dealActivity = [],
   referencePrices = [],
   marketPricesCsvUrl = '',
   shippingRatesCsvUrl = '',
@@ -111,6 +120,17 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const isApprovedMerchant = approvedRole?.role === 'merchant';
   const canPostMerchantDemand = isSuperAdmin || isApprovedMerchant;
   const tts = useArabicTts();
+
+  // Map live status updates by dealCode so cards stay synchronized with Admin Deal Tickets
+  const dealStatusByCode = useMemo(() => {
+    const map = new Map<string, DealTicketStatus>();
+    dealActivity.forEach((item) => {
+      if (item.dealCode) {
+        map.set(item.dealCode, item.status);
+      }
+    });
+    return map;
+  }, [dealActivity]);
 
   // Exact 3 internal portal tabs requested
   const [activeTab, setActiveTab] = useState<ExchangeTabId>('prices');
@@ -670,6 +690,11 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     const isFeatured = Boolean(item.isFeatured);
     const isVerifiedMerchant = Boolean(item.isMerchantVerified);
     const isAdminVerifiedDeal = Boolean(item.isAdminVerifiedDeal);
+    const liveDealStatus: DealTicketStatus =
+      (item.dealCode ? dealStatusByCode.get(item.dealCode) : undefined) ||
+      item.dealStatus ||
+      'active';
+    const isDealClosed = liveDealStatus === 'closed';
     const safeImg = getSafeImageSrc(item.imageDataUrl);
     const gradeText =
       !isDemand && item.qualityGrade === 'grade_2'
@@ -845,6 +870,24 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
               </span>
             </div>
 
+            {/* Interactive Deal Status Badge (live synced from Admin Deal Tickets) */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {liveDealStatus === 'closed' ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#052E1C]/10 border border-[#052E1C]/25 text-[#052E1C] text-[11px] font-extrabold">
+                  <Lock className="w-3 h-3 shrink-0" />
+                  <span>{isAr ? '🔒 تم إغلاق الصفقة بنجاح' : '🔒 Deal Closed Successfully'}</span>
+                </span>
+              ) : liveDealStatus === 'in_progress' ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-extrabold">
+                  <span>{isAr ? '🟠 جاري التفاوض' : '🟠 In Negotiation'}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-900 text-[11px] font-extrabold">
+                  <span>{isAr ? '🟢 متاحة للطلب' : '🟢 Available to Order'}</span>
+                </span>
+              )}
+            </div>
+
             <div className="flex items-baseline justify-between gap-2 py-2.5 px-3 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/8">
               <div>
                 <p className="text-[11px] text-[#052E1C]/60">
@@ -965,15 +1008,40 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
             {!isDemand && (
               <button
                 type="button"
+                disabled={isDealClosed}
                 onClick={() => setReserveTarget(item)}
-                className="w-full px-3.5 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-2xs"
+                className={`w-full px-3.5 py-2.5 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors ${
+                  isDealClosed
+                    ? 'bg-neutral-200 text-neutral-500 cursor-not-allowed border border-neutral-300'
+                    : 'bg-amber-400 hover:bg-amber-300 text-[#052E1C] cursor-pointer shadow-2xs'
+                }`}
               >
-                <Package className="w-4 h-4 shrink-0" />
-                <span>{isAr ? 'احجز كمية 📦' : 'Reserve Quantity 📦'}</span>
+                {isDealClosed ? (
+                  <>
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isAr ? 'تم إغلاق الصفقة بنجاح' : 'Deal Closed'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Package className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? 'احجز كمية 📦' : 'Reserve Quantity 📦'}</span>
+                  </>
+                )}
               </button>
             )}
             <div className="flex flex-col sm:flex-row gap-2">
-              {isAdminVerifiedDeal ? (
+              {isDealClosed ? (
+                <button
+                  type="button"
+                  disabled
+                  className="flex-1 px-3.5 py-2.5 rounded-lg bg-[#052E1C]/10 border border-[#052E1C]/20 text-[#052E1C]/55 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-not-allowed whitespace-nowrap"
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isAr ? '🔒 تم إغلاق الصفقة بنجاح' : '🔒 Deal Closed Successfully'}
+                  </span>
+                </button>
+              ) : isAdminVerifiedDeal ? (
                 elsoAdminWaUrl ? (
                   <a
                     href={elsoAdminWaUrl}
@@ -1027,7 +1095,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                 </button>
               )}
 
-              {!isAdminVerifiedDeal && waUrl && (
+              {!isDealClosed && !isAdminVerifiedDeal && waUrl && (
                 <button
                   type="button"
                   onClick={() => onStartMarketChat(item)}
@@ -1128,6 +1196,9 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
             )}
           </div>
         </div>
+
+        {/* Live Deal Activity Ticker (Zero PII / Zero Financials) */}
+        <LiveDealActivityTicker lang={lang} activity={dealActivity} />
 
         {/* 3 Clear Internal Tabs Navigation */}
         <div className="flex flex-wrap items-center justify-between gap-3 bg-[#F3EFE6] p-2 rounded-2xl border border-[#052E1C]/12">
@@ -2208,6 +2279,9 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
             )}
           </div>
         )}
+
+        {/* Public Market Activity Chart (Active vs Closed by Governorate + Monthly KPI) */}
+        <PublicMarketActivityChart lang={lang} activity={dealActivity} />
       </div>
 
       {reserveTarget && (

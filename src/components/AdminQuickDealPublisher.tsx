@@ -1,11 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
   collection,
-  deleteDoc,
   doc,
   runTransaction,
   serverTimestamp,
-  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -18,6 +16,7 @@ import {
   MessageCircle,
   Phone,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Sun,
   Ticket,
@@ -106,6 +105,30 @@ function formatUnitLabel(unit: DealTicketUnit, isAr: boolean): string {
   return isAr ? 'طن' : 'Ton';
 }
 
+function getDamascusMonthKey(date: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Damascus',
+      year: 'numeric',
+      month: '2-digit',
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    if (y && m) return `${y}-${m}`;
+  } catch {
+    // Fallback to UTC YYYY-MM
+  }
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+function getTicketMonthKey(ticket: DealTicketRecord): string {
+  const ms = getTimestampMs(ticket.updatedAt) || getTimestampMs(ticket.createdAt);
+  if (ms > 0) return getDamascusMonthKey(new Date(ms));
+  return getDamascusMonthKey();
+}
+
 export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = ({
   lang,
   dealTickets,
@@ -131,6 +154,7 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [syncingPublic, setSyncingPublic] = useState(false);
 
   const handleDealTypeChange = (nextType: DealTicketType) => {
     setDealType(nextType);
@@ -258,6 +282,7 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
 
         const dealCode = `ELSO-DEAL-${nextSeq}`;
         const marketListingId = marketRef ? marketRef.id : '';
+        const monthKey = getDamascusMonthKey();
 
         tx.set(ticketRef, {
           dealCode,
@@ -275,6 +300,16 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
           publishedToMarket: isCropPublic,
           marketListingId,
           createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        // Public zero-PII activity feed (strictly 6 non-sensitive fields)
+        tx.set(doc(db, 'publicDealActivity', ticketRef.id), {
+          dealCode,
+          dealType,
+          governorateId,
+          status: 'active',
+          monthKey,
           updatedAt: serverTimestamp(),
         });
 
@@ -333,6 +368,7 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
             isMerchantVerified: dealType === 'crop_demand',
             isAdminVerifiedDeal: true,
             dealCode,
+            dealStatus: 'active',
             deliveryOption: 'تنسيق الشحن والتسليم عبر ELSO',
             paymentMethod: 'اتفاق موثق عبر الإدارة',
             createdAt: serverTimestamp(),
@@ -395,14 +431,37 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
   ) => {
     setBusyId(ticket.id);
     try {
-      await updateDoc(doc(db, 'dealTickets', ticket.id), {
+      const batch = writeBatch(db);
+      const monthKey =
+        nextStatus === 'closed' ? getDamascusMonthKey() : getTicketMonthKey(ticket);
+
+      batch.update(doc(db, 'dealTickets', ticket.id), {
         status: nextStatus,
         updatedAt: serverTimestamp(),
       });
+
+      // Strictly 6 non-sensitive keys for public ticker & market activity chart
+      batch.set(doc(db, 'publicDealActivity', ticket.id), {
+        dealCode: ticket.dealCode,
+        dealType: ticket.dealType,
+        governorateId: ticket.governorateId,
+        status: nextStatus,
+        monthKey,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (ticket.publishedToMarket && ticket.marketListingId) {
+        batch.update(doc(db, 'marketListings', ticket.marketListingId), {
+          dealStatus: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
       onStatusMessage(
         isAr
-          ? `تم تحديث حالة الصفقة ${ticket.dealCode} إلى «${DEAL_STATUS_META[nextStatus].ar}».`
-          : `Updated ${ticket.dealCode} status.`
+          ? `تم تحديث حالة الصفقة ${ticket.dealCode} إلى «${DEAL_STATUS_META[nextStatus].ar}» ومزامنتها مع الواجهة العامة.`
+          : `Updated ${ticket.dealCode} status and synced public feed.`
       );
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `dealTickets/${ticket.id}`);
@@ -414,27 +473,65 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
   const handleDeleteTicket = async (ticket: DealTicketRecord) => {
     setBusyId(ticket.id);
     try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'dealTickets', ticket.id));
+      batch.delete(doc(db, 'publicDealActivity', ticket.id));
       if (ticket.publishedToMarket && ticket.marketListingId) {
-        const batch = writeBatch(db);
-        batch.delete(doc(db, 'dealTickets', ticket.id));
         batch.delete(doc(db, 'marketListings', ticket.marketListingId));
-        await batch.commit();
-      } else {
-        await deleteDoc(doc(db, 'dealTickets', ticket.id));
       }
+      await batch.commit();
+
       setConfirmDeleteId(null);
       if (lastCreatedTicket?.id === ticket.id) {
         setLastCreatedTicket(null);
       }
       onStatusMessage(
         isAr
-          ? `تم حذف الصفقة ${ticket.dealCode}${ticket.publishedToMarket ? ' وإزالتها من السوق العام' : ''}.`
+          ? `تم حذف الصفقة ${ticket.dealCode}${ticket.publishedToMarket ? ' وإزالتها من السوق والنبض العام' : ' وإزالتها من النبض العام'}.`
           : `Deleted deal ${ticket.dealCode}.`
       );
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `dealTickets/${ticket.id}`);
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleBackfillPublicActivity = async () => {
+    if (dealTickets.length === 0) return;
+    setSyncingPublic(true);
+    try {
+      const chunkSize = 150; // Safe below Firestore 500-op batch limit (2 writes per ticket max)
+      for (let i = 0; i < dealTickets.length; i += chunkSize) {
+        const chunk = dealTickets.slice(i, i + chunkSize);
+        const batch = writeBatch(db);
+        chunk.forEach((ticket) => {
+          batch.set(doc(db, 'publicDealActivity', ticket.id), {
+            dealCode: ticket.dealCode,
+            dealType: ticket.dealType,
+            governorateId: ticket.governorateId,
+            status: ticket.status,
+            monthKey: getTicketMonthKey(ticket),
+            updatedAt: serverTimestamp(),
+          });
+          if (ticket.publishedToMarket && ticket.marketListingId) {
+            batch.update(doc(db, 'marketListings', ticket.marketListingId), {
+              dealStatus: ticket.status,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
+        await batch.commit();
+      }
+      onStatusMessage(
+        isAr
+          ? `تمت مزامنة ${dealTickets.length} صفقة مع شريط النبض العام والرسم البياني (بدون أي بيانات شخصية أو مالية).`
+          : `Synced ${dealTickets.length} deals to public activity feed.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'publicDealActivity');
+    } finally {
+      setSyncingPublic(false);
     }
   };
 
@@ -782,11 +879,27 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
                   : `Active Admin Deal Tickets (${sortedTickets.length})`}
               </span>
             </h4>
-            <span className="text-[11px] text-amber-200/90 font-semibold">
-              {isAr
-                ? 'أرقام الهواتف هنا سرية للمشرفة العليا فقط'
-                : 'Owner phones are strictly Super Admin only'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={syncingPublic}
+                onClick={() => void handleBackfillPublicActivity()}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-55 transition-colors"
+                title={
+                  isAr
+                    ? 'تحديث ومزامنة الصفقات السابقة مع شريط النبض العام (بدون بيانات خاصة)'
+                    : 'Sync existing deals to public activity feed'
+                }
+              >
+                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${syncingPublic ? 'animate-spin' : ''}`} />
+                <span>{isAr ? 'مزامنة النبض العام' : 'Sync Public Pulse'}</span>
+              </button>
+              <span className="text-[11px] text-amber-200/90 font-semibold">
+                {isAr
+                  ? 'أرقام الهواتف هنا سرية للمشرفة العليا فقط'
+                  : 'Owner phones are strictly Super Admin only'}
+              </span>
+            </div>
           </div>
 
           <div className="space-y-2.5">

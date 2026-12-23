@@ -183,6 +183,7 @@ export interface MarketListingRecord {
   isMerchantVerified?: boolean;
   isAdminVerifiedDeal?: boolean;
   dealCode?: string;
+  dealStatus?: DealTicketStatus;
   paymentMethod?: string;
   deliveryOption?: string;
   regionName?: string;
@@ -478,3 +479,14 @@ export interface DealTicketRecord {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export interface PublicDealActivityRecord {
+  id: string;
+  dealCode: string; // ELSO-DEAL-105
+  dealType: DealTicketType;
+  governorateId: string;
+  status: DealTicketStatus;
+  monthKey: string; // YYYY-MM (Damascus)
+  updatedAt?: unknown;
+}
+

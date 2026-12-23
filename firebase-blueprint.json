@@ -162,6 +162,7 @@
         "isMerchantVerified": { "type": "boolean" },
         "isAdminVerifiedDeal": { "type": "boolean" },
         "dealCode": { "type": "string", "maxLength": 32 },
+        "dealStatus": { "type": "string", "enum": ["active", "in_progress", "closed"] },
         "paymentMethod": { "type": "string", "maxLength": 120 },
         "deliveryOption": { "type": "string", "maxLength": 120 },
         "regionName": { "type": "string", "maxLength": 80 },
@@ -726,6 +727,23 @@
         ]
       },
       "description": "Super Admin only confidential Deal Tickets."
+    },
+    "/publicDealActivity/{activityId}": {
+      "schema": {
+        "title": "PublicDealActivity",
+        "description": "Zero-PII anonymized public mirror of Deal Tickets powering the Live Deal Activity Ticker and Public Market Activity Chart (Super Admin write only).",
+        "type": "object",
+        "properties": {
+          "dealCode": { "type": "string", "minLength": 13, "maxLength": 24, "pattern": "^ELSO-DEAL-[0-9]{3,6}$" },
+          "dealType": { "type": "string", "enum": ["crop_supply", "crop_demand", "solar_request"] },
+          "governorateId": { "type": "string", "maxLength": 40 },
+          "status": { "type": "string", "enum": ["active", "in_progress", "closed"] },
+          "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["dealCode", "dealType", "governorateId", "status", "monthKey", "updatedAt"]
+      },
+      "description": "Public zero-PII deal pulse and activity chart feed."
     }
   }
 }
