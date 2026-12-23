@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import {
   CheckCircle2,
   ClipboardCheck,
+  Factory,
   Loader2,
   LogOut,
   MapPin,
@@ -13,11 +14,17 @@ import {
   Stethoscope,
   Store,
   Sun,
+  Truck,
   UserCheck,
   User as UserIcon,
 } from 'lucide-react';
-import { EntityType, Language, UnlockedFarmProfile } from '../types';
+import { CoverageScope, EntityType, Language, UnlockedFarmProfile } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
+import {
+  UNIFIED_PARTNER_CATEGORIES,
+  getPartnerCategoryMeta,
+  resolveOptionalGpsCoordinates,
+} from '../data/partnerCategories';
 import {
   OperationType,
   clampSyriaLatLng,
@@ -25,11 +32,13 @@ import {
   handleFirestoreError,
   sanitizeText,
 } from '../firebase';
+import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
 
 interface MandatoryRegistrationModalProps {
   lang: Language;
   user: User;
   defaultGovernorateId: string;
+  defaultEntityType?: EntityType;
   firestoreOnline: boolean | null;
   checkingExisting: boolean;
   onRetryConnection: () => void;
@@ -51,6 +60,7 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
   lang,
   user,
   defaultGovernorateId,
+  defaultEntityType = 'farmer',
   firestoreOnline,
   checkingExisting,
   onRetryConnection,
@@ -67,7 +77,25 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
     defaultGovernorateId || 'damascus'
   );
   const [phone, setPhone] = useState('');
-  const [entityType, setEntityType] = useState<EntityType>('farmer');
+  const [entityType, setEntityType] = useState<EntityType>(defaultEntityType);
+  const [coverageScope, setCoverageScope] = useState<CoverageScope>(
+    defaultEntityType === 'factory' || defaultEntityType === 'transport'
+      ? 'national'
+      : 'local'
+  );
+
+  useEffect(() => {
+    if (defaultEntityType && defaultEntityType !== 'farmer') {
+      setEntityType(defaultEntityType);
+      setCoverageScope(
+        defaultEntityType === 'factory' || defaultEntityType === 'transport'
+          ? 'national'
+          : 'governorate'
+      );
+    }
+  }, [defaultEntityType]);
+  const [latInput, setLatInput] = useState('');
+  const [lngInput, setLngInput] = useState('');
   const [areaDunams, setAreaDunams] = useState('');
   const [tradeSector, setTradeSector] = useState('خضار وفواكه');
   const [solarSpecialty, setSolarSpecialty] = useState(
@@ -121,24 +149,43 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
       return;
     }
 
+    const gpsCheck = resolveOptionalGpsCoordinates(latInput, lngInput, governorateId, isAr);
+    if (!gpsCheck.ok) {
+      setErrorMsg(
+        gpsCheck.error || (isAr ? 'يرجى التحقق من إحداثيات GPS.' : 'Please verify GPS coordinates.')
+      );
+      return;
+    }
+
     const gov = getGovernorateById(governorateId);
-    const safeCoords = clampSyriaLatLng(gov.lat, gov.lng);
+    const safeCoords = clampSyriaLatLng(
+      gpsCheck.lat ?? gov.lat,
+      gpsCheck.lng ?? gov.lng
+    );
     const specialtyLabel =
       entityType === 'farmer'
         ? isAr
-          ? 'زراعة عامة'
-          : 'General Farming'
+          ? 'زراعة عامة / أرض زراعية'
+          : 'General Farming / Land'
         : entityType === 'engineer'
           ? isAr
-            ? 'مهندس زراعي'
-            : 'Agricultural Engineer'
+            ? 'مهندس زراعي استشاري'
+            : 'Consulting Agri Engineer'
           : entityType === 'merchant'
             ? tradeSector
             : entityType === 'solar_provider'
               ? solarSpecialty
-              : isAr
-                ? 'صيدلية زراعية'
-                : 'Agricultural Pharmacy';
+              : entityType === 'factory'
+                ? isAr
+                  ? 'تغذية وتصنيع غذائي'
+                  : 'Feed & Food Processing'
+                : entityType === 'transport'
+                  ? isAr
+                    ? 'نقل زراعي وبرادات'
+                    : 'Agri & Cold Transport'
+                  : isAr
+                    ? 'صيدلية زراعية / بيطرية'
+                    : 'Agri / Vet Pharmacy';
 
     const localityLabel = sanitizeText(
       isAr ? `مركز محافظة ${gov.nameAr}` : `${gov.nameEn} Center`,
@@ -168,6 +215,7 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
         irrigationSystem: entityType === 'farmer' ? 'drip' : 'advisory',
         lat: safeCoords.lat,
         lng: safeCoords.lng,
+        coverageScope,
         status: 'pending',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -220,55 +268,35 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
     }
   };
 
-  const roleOptions: {
-    id: EntityType;
-    labelAr: string;
-    labelEn: string;
-    hintAr: string;
-    hintEn: string;
-    icon: React.ReactNode;
-  }[] = [
-    {
-      id: 'farmer',
-      labelAr: 'مزارع',
-      labelEn: 'Farmer',
-      hintAr: 'إدارة المزرعة والري والطاقة',
-      hintEn: 'Farm, irrigation & solar sizing',
-      icon: <Sprout className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: 'engineer',
-      labelAr: 'مهندس زراعي',
-      labelEn: 'Agri Engineer',
-      hintAr: 'الاستشارات والتوجيه الفني',
-      hintEn: 'Consultations & field advisory',
-      icon: <UserCheck className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: 'pharmacy',
-      labelAr: 'صيدلية زراعية',
-      labelEn: 'Agri Pharmacy',
-      hintAr: 'النشرات الوقائية والمستلزمات',
-      hintEn: 'Preventive bulletins & supplies',
-      icon: <Stethoscope className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: 'merchant',
-      labelAr: 'تاجر زراعي / مشتري بالجملة',
-      labelEn: 'Wholesale Merchant',
-      hintAr: 'نشر طلبات الشراء الموثقة والتواصل المباشر',
-      hintEn: 'Verified buy requests & direct sourcing',
-      icon: <Store className="w-4 h-4 shrink-0" />,
-    },
-    {
-      id: 'solar_provider',
-      labelAr: 'شركة أو مهندس طاقة شمسية',
-      labelEn: 'Solar Energy Company or Engineer',
-      hintAr: 'الظهور في دليل المعتمدين وتنفيذ منظومات ELSO',
-      hintEn: 'Appear in certified directory for ELSO projects',
-      icon: <Sun className="w-4 h-4 shrink-0" />,
-    },
-  ];
+  const renderCategoryIcon = (id: EntityType) => {
+    switch (id) {
+      case 'pharmacy':
+        return <Stethoscope className="w-4 h-4 shrink-0" />;
+      case 'engineer':
+        return <UserCheck className="w-4 h-4 shrink-0" />;
+      case 'solar_provider':
+        return <Sun className="w-4 h-4 shrink-0" />;
+      case 'merchant':
+        return <Store className="w-4 h-4 shrink-0" />;
+      case 'factory':
+        return <Factory className="w-4 h-4 shrink-0" />;
+      case 'transport':
+        return <Truck className="w-4 h-4 shrink-0" />;
+      case 'farmer':
+      case 'farmland':
+      default:
+        return <Sprout className="w-4 h-4 shrink-0" />;
+    }
+  };
+
+  const roleOptions = UNIFIED_PARTNER_CATEGORIES.map((cat) => ({
+    id: cat.id as EntityType,
+    labelAr: cat.labelAr,
+    labelEn: cat.labelEn,
+    hintAr: cat.hintAr,
+    hintEn: cat.hintEn,
+    icon: renderCategoryIcon(cat.id),
+  }));
 
   const tradeSectorOptions = [
     { value: 'خضار وفواكه', labelAr: 'خضار وفواكه', labelEn: 'Fruits & Vegetables' },
@@ -465,14 +493,14 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                   htmlFor="reg-modal-fullname"
                   className="block text-xs font-bold text-[#052E1C] mb-1.5"
                 >
-                  {entityType === 'merchant'
+                  {entityType === 'merchant' || entityType === 'factory' || entityType === 'transport'
                     ? isAr
-                      ? 'الاسم أو اسم المؤسسة التجارية *'
-                      : 'Name or Business Name *'
+                      ? 'الاسم أو اسم الشركة / المنشأة *'
+                      : 'Name or Company / Facility *'
                     : entityType === 'solar_provider'
                       ? isAr
-                        ? 'اسم الشركة أو مهندس الطاقة *'
-                        : 'Company or Energy Engineer Name *'
+                        ? 'اسم شركة الطاقة الشمسية *'
+                        : 'Solar Energy Company Name *'
                       : isAr
                         ? 'الاسم الكامل *'
                         : 'Full Name *'}
@@ -555,19 +583,29 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                 </div>
               </div>
 
-              {/* Account Type */}
+              {/* Account Type (7 Unified Categories) */}
               <div>
                 <span className="block text-xs font-bold text-[#052E1C] mb-1.5">
-                  {isAr ? 'نوع الحساب *' : 'Account Type *'}
+                  {isAr ? 'نوع الحساب (7 فئات موحّدة) *' : 'Account Type (7 Unified Categories) *'}
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {roleOptions.map((opt) => {
                     const selected = entityType === opt.id;
+                    const catMeta = getPartnerCategoryMeta(opt.id);
                     return (
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => setEntityType(opt.id)}
+                        onClick={() => {
+                          setEntityType(opt.id);
+                          setCoverageScope(
+                            opt.id === 'transport' || opt.id === 'factory'
+                              ? 'national'
+                              : opt.id === 'farmer'
+                                ? 'local'
+                                : 'governorate'
+                          );
+                        }}
                         className={`p-3 rounded-xl border text-start transition-all cursor-pointer flex flex-col gap-1 ${
                           selected
                             ? 'gloss-emerald text-white border-emerald-700 shadow-sm'
@@ -575,6 +613,10 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                         }`}
                       >
                         <div className="flex items-center gap-1.5 text-xs font-extrabold">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
+                            style={{ backgroundColor: catMeta.color }}
+                          />
                           {opt.icon}
                           <span>{isAr ? opt.labelAr : opt.labelEn}</span>
                         </div>
@@ -686,6 +728,19 @@ export const MandatoryRegistrationModal: React.FC<MandatoryRegistrationModalProp
                   </div>
                 </div>
               )}
+
+              {/* Optional GPS Coordinates & Geographic Coverage Scope */}
+              <PartnerGpsCoverageFields
+                lang={lang}
+                coverageScope={coverageScope}
+                onChangeCoverageScope={setCoverageScope}
+                latInput={latInput}
+                lngInput={lngInput}
+                onChangeLat={setLatInput}
+                onChangeLng={setLngInput}
+                compact
+                idPrefix="reg-modal-geo"
+              />
 
               {errorMsg && (
                 <div

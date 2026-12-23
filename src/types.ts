@@ -19,7 +19,10 @@ export type EntityType =
   | 'engineer'
   | 'pharmacy'
   | 'merchant'
-  | 'solar_provider';
+  | 'solar_provider'
+  | 'factory'
+  | 'transport';
+export type CoverageScope = 'local' | 'governorate' | 'national';
 export type RegistrationStatus = 'pending' | 'registered' | 'verified' | 'approved' | 'rejected';
 
 export interface LocalConsultationRequest {
@@ -105,6 +108,7 @@ export interface RegistrationRecord {
   irrigationSystem: IrrigationSystem;
   lat: number;
   lng: number;
+  coverageScope?: CoverageScope;
   status: RegistrationStatus;
   enteredByUid?: string;
   enteredByName?: string;
@@ -130,6 +134,7 @@ export interface MapMarkerRecord {
   areaDunams: number;
   lat: number;
   lng: number;
+  coverageScope?: CoverageScope;
   isActive: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -450,8 +455,11 @@ export interface PartnerJoinRequestRecord {
   id: string;
   fullName: string;
   governorateId: string;
-  requestedRole: 'farmer' | 'farmland' | 'merchant' | 'pharmacy' | 'solar_provider';
+  requestedRole: EntityType;
   phone: string;
+  lat?: number;
+  lng?: number;
+  coverageScope?: CoverageScope;
   status: PartnerJoinRequestStatus;
   createdAt?: unknown;
 }
@@ -459,6 +467,7 @@ export interface PartnerJoinRequestRecord {
 export type DealTicketType = 'crop_supply' | 'crop_demand' | 'solar_request';
 export type DealTicketUnit = 'ton' | 'kg' | 'kw';
 export type DealTicketStatus = 'active' | 'in_progress' | 'closed';
+export type DealCommissionStatus = 'pending' | 'settling' | 'collected';
 
 export interface DealTicketRecord {
   id: string;
@@ -476,6 +485,14 @@ export interface DealTicketRecord {
   status: DealTicketStatus;
   publishedToMarket: boolean;
   marketListingId: string;
+  contractValueUsd?: number;
+  commissionPct?: number;
+  commissionUsd?: number;
+  commissionSyp?: number;
+  exchangeRateSyp?: number;
+  commissionStatus?: DealCommissionStatus;
+  postedToFinance?: boolean;
+  financialRecordId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

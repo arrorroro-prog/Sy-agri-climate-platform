@@ -25,10 +25,12 @@ import {
   Language,
 } from '../types';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import { AdminFinancialCalculators } from './AdminFinancialCalculators';
 
 interface AdminFinanceTabProps {
   lang: Language;
   financialRecords: FinancialRecord[];
+  exchangeRateSyp?: number;
   onNotify?: (msg: string) => void;
 }
 
@@ -214,6 +216,7 @@ interface MonthBucket {
 export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
   lang,
   financialRecords,
+  exchangeRateSyp = 145,
   onNotify,
 }) => {
   const isAr = lang === 'ar';
@@ -1650,6 +1653,13 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* Interactive Financial Calculators & Dynamic Pricing (strictly inside AdminFinanceTab) */}
+      <AdminFinancialCalculators
+        lang={lang}
+        financialRecords={financialRecords}
+        exchangeRateSyp={exchangeRateSyp}
+      />
     </div>
   );
 };

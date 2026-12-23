@@ -33,6 +33,7 @@ import {
   ChatThreadRecord,
   DailyClimatePoint,
   DataHubConfigRecord,
+  EntityType,
   Language,
   LocalConsultationRequest,
   MainTabId,
@@ -99,6 +100,7 @@ import { ElsoApplicationType } from './data/elsoDataset';
 import { DirectMarketSection } from './components/DirectMarketSection';
 import { LiveDealActivityTicker } from './components/PublicDealActivityWidgets';
 import { FeaturedPartnerBanner } from './components/FeaturedPartnerBanner';
+import { B2BSupplyCard } from './components/B2BSupplyCard';
 import { StudiesMethodologySection } from './components/StudiesMethodologySection';
 import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
@@ -174,6 +176,9 @@ function MainPlatform() {
     return 'damascus';
   });
   const [portalGovId, setPortalGovId] = useState<string>(selectedGovId);
+  const [preferredRegistrationEntityType, setPreferredRegistrationEntityType] =
+    useState<EntityType | null>(null);
+  const [registrationPreselectSeq, setRegistrationPreselectSeq] = useState(0);
   const selectedGov = useMemo(() => getGovernorateById(selectedGovId), [selectedGovId]);
 
   useEffect(() => {
@@ -510,8 +515,18 @@ function MainPlatform() {
 
   useEffect(() => {
     let active = true;
+    let autoRetryTimer: number | null = null;
     void whenFirestoreReady().then((ok) => {
-      if (active) setFirestoreOnline(ok);
+      if (!active) return;
+      setFirestoreOnline(ok);
+      if (!ok && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        autoRetryTimer = window.setTimeout(() => {
+          if (!active || firestoreOnlineRef.current === true) return;
+          void retryFirestoreConnection().then((recovered) => {
+            if (active) setFirestoreOnline(recovered);
+          });
+        }, 5000);
+      }
     });
     const handleOnline = () => {
       if (firestoreOnlineRef.current !== false) return;
@@ -522,6 +537,7 @@ function MainPlatform() {
     window.addEventListener('online', handleOnline);
     return () => {
       active = false;
+      if (autoRetryTimer !== null) window.clearTimeout(autoRetryTimer);
       window.removeEventListener('online', handleOnline);
     };
   }, []);
@@ -1586,6 +1602,14 @@ function MainPlatform() {
     }
   };
 
+  const handleOpenFactoryRegistration = () => {
+    setPreferredRegistrationEntityType('factory');
+    setRegistrationPreselectSeq((n) => n + 1);
+    if (!requiresMandatoryRegistration) {
+      navigateToTab('market', 'ecosystem-section');
+    }
+  };
+
   const handleSignIn = async () => {
     if (signInInFlightRef.current) return;
     signInInFlightRef.current = true;
@@ -2412,6 +2436,8 @@ function MainPlatform() {
                     isDataEntryStaff={activeRole === 'data_entry'}
                     onStaffLoginAdmin={() => void handleSwitchRole('admin')}
                     onStaffLoginDataEntry={() => void handleSwitchRole('data_entry')}
+                    preferredEntityType={preferredRegistrationEntityType}
+                    preselectSeq={registrationPreselectSeq}
                   />
                 </div>
               )}
@@ -2490,6 +2516,15 @@ function MainPlatform() {
               )}
             </div>
           </div>
+
+          {(activeMainTab === 'overview' || activeMainTab === 'exchange') && (
+            <div className="mt-5 sm:mt-6">
+              <B2BSupplyCard
+                lang={lang}
+                onRegisterFactory={handleOpenFactoryRegistration}
+              />
+            </div>
+          )}
         </div>
       </main>
 
@@ -2676,6 +2711,7 @@ function MainPlatform() {
           lang={lang}
           user={user}
           defaultGovernorateId={selectedGovId}
+          defaultEntityType={preferredRegistrationEntityType || 'farmer'}
           firestoreOnline={firestoreOnline}
           checkingExisting={checkingMyRegistration}
           onRetryConnection={() => {

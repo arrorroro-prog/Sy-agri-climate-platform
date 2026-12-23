@@ -27,6 +27,7 @@ import {
   Download,
   Droplets,
   ExternalLink,
+  Factory,
   Globe,
   MapPin,
   MessageSquareText,
@@ -41,6 +42,7 @@ import {
   Star,
   Sun,
   Trash2,
+  Truck,
   UserCheck,
   UserMinus,
   Users,
@@ -51,10 +53,12 @@ import {
   AdBookingRequestRecord,
   ApprovedRoleRecord,
   ChatThreadRecord,
+  CoverageScope,
   DailyClimatePoint,
   DataHubConfigRecord,
   DealTicketRecord,
   ElsoLeadRecord,
+  EntityType,
   FinancialRecord,
   Language,
   MarketListingRecord,
@@ -72,6 +76,13 @@ import {
 } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import {
+  UNIFIED_PARTNER_CATEGORIES,
+  getCoverageScopeLabel,
+  getPartnerCategoryMeta,
+  normalizeCategoryId,
+  resolveOptionalGpsCoordinates,
+} from '../data/partnerCategories';
+import {
   buildPredictiveRecommendation,
   fetchGovernorateForecast,
   getFrostPreventiveGuidance,
@@ -88,7 +99,9 @@ import { AdminMarketTab } from './AdminMarketTab';
 import { AdminQuickMarketingKit } from './AdminQuickMarketingKit';
 import { AdminQuickMerchantTool } from './AdminQuickMerchantTool';
 import { AdminSponsoredBannersSection } from './AdminSponsoredBannersSection';
+import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
 import { DEFAULT_SHIPPING_RATES_CSV_URL } from '../utils/shippingRatesCsv';
+import { downloadCsvUtf8Bom, getDamascusDateStamp } from '../utils/csvExport';
 
 interface SuperAdminConsoleProps {
   lang: Language;
@@ -199,6 +212,12 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   const [followUpDrafts, setFollowUpDrafts] = useState<Record<string, string>>({});
   const [renewalDateDrafts, setRenewalDateDrafts] = useState<Record<string, string>>({});
   const [savingCrmRegId, setSavingCrmRegId] = useState<string | null>(null);
+  const [expandedGeoRegId, setExpandedGeoRegId] = useState<string | null>(null);
+  const [categoryDrafts, setCategoryDrafts] = useState<Record<string, EntityType>>({});
+  const [coverageDrafts, setCoverageDrafts] = useState<Record<string, CoverageScope>>({});
+  const [latDrafts, setLatDrafts] = useState<Record<string, string>>({});
+  const [lngDrafts, setLngDrafts] = useState<Record<string, string>>({});
+  const [savingGeoRegId, setSavingGeoRegId] = useState<string | null>(null);
   const [verifyingRegId, setVerifyingRegId] = useState<string | null>(null);
   const [approvingRegId, setApprovingRegId] = useState<string | null>(null);
   const [staffUpdatingUid, setStaffUpdatingUid] = useState<string | null>(null);
@@ -876,6 +895,195 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     }
   };
 
+  const handleExportRegistrationsCsv = () => {
+    const headers = [
+      'رمز الشريك',
+      'الاسم الكامل',
+      'الهاتف',
+      'البريد الإلكتروني',
+      'الفئة الموحّدة',
+      'المحافظة',
+      'العنوان / البلدة',
+      'نطاق التغطية',
+      'خط العرض (Lat)',
+      'خط الطول (Lng)',
+      'المحصول / الاختصاص',
+      'المساحة (دونم)',
+      'الموسم',
+      'نظام الري',
+      'حالة الاعتماد',
+      'نسبة العمولة السرية (%)',
+      'المسوق المسؤول',
+      'تاريخ التجديد القادم',
+      'ملاحظات CRM',
+      'مدخل البيانات',
+    ];
+    const rows = registrations.map((r) => {
+      const gov = getGovernorateById(r.governorateId);
+      const catMeta = getPartnerCategoryMeta(r.entityType);
+      const comm = commissionByRegId.get(r.id);
+      return [
+        r.partnerCode || '',
+        r.fullName,
+        r.phone,
+        r.ownerEmail,
+        catMeta.labelAr,
+        gov.nameAr,
+        r.localityAddress,
+        getCoverageScopeLabel(r.coverageScope, true),
+        typeof r.lat === 'number' ? r.lat.toFixed(5) : '',
+        typeof r.lng === 'number' ? r.lng.toFixed(5) : '',
+        r.cropOrSpecialty,
+        r.areaDunams,
+        r.season,
+        r.irrigationSystem,
+        r.status,
+        comm?.commissionPct ?? '',
+        comm?.marketerName || '',
+        comm?.nextRenewalDate || '',
+        comm?.followUpNotes || '',
+        r.enteredByName || r.ownerEmail,
+      ];
+    });
+    const count = downloadCsvUtf8Bom(
+      `elso-registrations-${getDamascusDateStamp()}.csv`,
+      headers,
+      rows
+    );
+    setStatusMsg(
+      isAr
+        ? `تم تصدير ${count} سجل تسجيل إلى ملف CSV (UTF-8 BOM) متوافق مع Excel و Google Sheets.`
+        : `Exported ${count} registrations to UTF-8 BOM CSV.`
+    );
+  };
+
+  const handleExportJoinRequestsCsv = () => {
+    const headers = [
+      'الاسم الكامل',
+      'الهاتف / الواتساب',
+      'الفئة المطلوبة',
+      'المحافظة',
+      'نطاق التغطية',
+      'خط العرض (Lat)',
+      'خط الطول (Lng)',
+      'الحالة',
+      'تاريخ الطلب',
+    ];
+    const rows = [...partnerJoinRequests]
+      .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt))
+      .map((req) => {
+        const gov = getGovernorateById(req.governorateId);
+        const catMeta = getPartnerCategoryMeta(req.requestedRole);
+        return [
+          req.fullName,
+          req.phone,
+          catMeta.labelAr,
+          gov.nameAr,
+          req.coverageScope ? getCoverageScopeLabel(req.coverageScope, true) : '',
+          typeof req.lat === 'number' ? req.lat.toFixed(5) : '',
+          typeof req.lng === 'number' ? req.lng.toFixed(5) : '',
+          req.status,
+          formatDamascusDateTime(req.createdAt, true),
+        ];
+      });
+    const count = downloadCsvUtf8Bom(
+      `elso-join-requests-${getDamascusDateStamp()}.csv`,
+      headers,
+      rows
+    );
+    setStatusMsg(
+      isAr
+        ? `تم تصدير ${count} طلب انضمام إلى ملف CSV (UTF-8 BOM) متوافق مع Excel و Google Sheets.`
+        : `Exported ${count} join requests to UTF-8 BOM CSV.`
+    );
+  };
+
+  const handleSavePartnerGeoAndCategory = async (reg: RegistrationRecord) => {
+    const nextCategory = categoryDrafts[reg.id] ?? normalizeCategoryId(reg.entityType);
+    const nextCoverage: CoverageScope =
+      coverageDrafts[reg.id] ?? reg.coverageScope ?? 'governorate';
+    const rawLat = latDrafts[reg.id] ?? (typeof reg.lat === 'number' ? String(reg.lat) : '');
+    const rawLng = lngDrafts[reg.id] ?? (typeof reg.lng === 'number' ? String(reg.lng) : '');
+
+    const geo = resolveOptionalGpsCoordinates(rawLat, rawLng, reg.governorateId, isAr);
+    if (!geo.ok || typeof geo.lat !== 'number' || typeof geo.lng !== 'number') {
+      setStatusMsg(geo.error || (isAr ? 'إحداثيات GPS غير صالحة.' : 'Invalid GPS coordinates.'));
+      return;
+    }
+
+    const existingRole = approvedRoleByUid.get(reg.ownerUid);
+    const isStaffEnteredSelf =
+      (Boolean(reg.enteredByUid) && reg.enteredByUid === reg.ownerUid) ||
+      existingRole?.role === 'data_entry';
+
+    setSavingGeoRegId(reg.id);
+    try {
+      const batch = writeBatch(db);
+      const regRef = doc(db, 'registrations', reg.id);
+      batch.update(regRef, {
+        entityType: nextCategory,
+        coverageScope: nextCoverage,
+        lat: geo.lat,
+        lng: geo.lng,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (reg.status === 'approved') {
+        const markerRef = doc(db, 'mapMarkers', reg.id);
+        batch.set(
+          markerRef,
+          {
+            registrationId: reg.id,
+            ownerUid: reg.ownerUid,
+            entityType: nextCategory,
+            displayName: sanitizeText(reg.fullName, 120),
+            governorateId: reg.governorateId,
+            localityAddress: sanitizeText(reg.localityAddress, 200),
+            crop: sanitizeText(reg.cropOrSpecialty, 80),
+            season: reg.season,
+            irrigationSystem: reg.irrigationSystem,
+            areaDunams: reg.areaDunams,
+            lat: geo.lat,
+            lng: geo.lng,
+            coverageScope: nextCoverage,
+            isActive: true,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+
+        if (!isStaffEnteredSelf) {
+          const roleRef = doc(db, 'approvedRoles', reg.ownerUid);
+          batch.set(
+            roleRef,
+            {
+              uid: reg.ownerUid,
+              role: nextCategory,
+              displayName: sanitizeText(reg.fullName, 120),
+              governorateId: reg.governorateId,
+              grantedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        }
+      }
+
+      await batch.commit();
+      setLatDrafts((prev) => ({ ...prev, [reg.id]: String(geo.lat) }));
+      setLngDrafts((prev) => ({ ...prev, [reg.id]: String(geo.lng) }));
+      const catMeta = getPartnerCategoryMeta(nextCategory);
+      setStatusMsg(
+        isAr
+          ? `تم تحديث تصنيف «${reg.fullName}» إلى (${catMeta.labelAr}) ونطاق التغطية (${getCoverageScopeLabel(nextCoverage, true)}) والإحداثيات (${geo.lat.toFixed(4)}, ${geo.lng.toFixed(4)})${reg.status === 'approved' ? ' ومزامنة الدبوس على الخريطة.' : '.'}`
+          : `Updated ${reg.fullName} category (${catMeta.labelEn}), coverage (${getCoverageScopeLabel(nextCoverage, false)}), and GPS coordinates.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `registrations/${reg.id}`);
+    } finally {
+      setSavingGeoRegId(null);
+    }
+  };
+
   const handleVerifyRegistration = async (reg: RegistrationRecord) => {
     const prev = commissionByRegId.get(reg.id);
     const rawDraft = commissionDrafts[reg.id] ?? String(prev?.commissionPct ?? '');
@@ -1017,6 +1225,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           areaDunams: reg.areaDunams,
           lat: reg.lat,
           lng: reg.lng,
+          ...(reg.coverageScope ? { coverageScope: reg.coverageScope } : {}),
           isActive: true,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -2000,11 +2209,21 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                   {isAr ? '3. اعتماد نهائي + رمز ELSO-001' : '3. Approved + ELSO-001'}
                 </span>
               </div>
-              <span className="text-[11px] text-amber-200/90 font-semibold">
-                {isAr
-                  ? 'نسب العمولة معزولة وسرية للإدارة العليا فقط ولا يراها موظف إدخال البيانات'
-                  : 'Commissions are isolated strictly for Super Admin'}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportRegistrationsCsv}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-300/45 text-amber-100 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isAr ? 'تصدير إلى CSV (UTF-8 BOM)' : 'Export CSV (UTF-8 BOM)'}</span>
+                </button>
+                <span className="text-[11px] text-amber-200/90 font-semibold">
+                  {isAr
+                    ? 'نسب العمولة معزولة وسرية للإدارة العليا فقط ولا يراها موظف إدخال البيانات'
+                    : 'Commissions are isolated strictly for Super Admin'}
+                </span>
+              </div>
             </div>
 
             {dueSoonCount > 0 && (
@@ -2058,30 +2277,18 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                     const isVerifying = verifyingRegId === reg.id;
                     const isApproving = approvingRegId === reg.id;
                     const isSavingCrm = savingCrmRegId === reg.id;
-                    const roleLabel =
-                      reg.entityType === 'pharmacy'
-                        ? isAr
-                          ? 'صيدلية زراعية'
-                          : 'Pharmacy'
-                        : reg.entityType === 'engineer'
-                          ? isAr
-                            ? 'مهندس زراعي'
-                            : 'Agri Engineer'
-                          : reg.entityType === 'merchant'
-                            ? isAr
-                              ? 'تاجر'
-                              : 'Merchant'
-                            : reg.entityType === 'solar_provider'
-                              ? isAr
-                                ? 'طاقة شمسية'
-                                : 'Solar Provider'
-                              : reg.entityType === 'farmland'
-                                ? isAr
-                                  ? 'أرض زراعية'
-                                  : 'Farmland'
-                                : isAr
-                                  ? 'مزارع'
-                                  : 'Farmer';
+                    const isSavingGeo = savingGeoRegId === reg.id;
+                    const isGeoExpanded = expandedGeoRegId === reg.id;
+                    const catMeta = getPartnerCategoryMeta(reg.entityType);
+                    const roleLabel = isAr ? catMeta.labelAr : catMeta.labelEn;
+                    const draftCategory =
+                      categoryDrafts[reg.id] ?? normalizeCategoryId(reg.entityType);
+                    const draftCoverage: CoverageScope =
+                      coverageDrafts[reg.id] ?? reg.coverageScope ?? 'governorate';
+                    const draftLat =
+                      latDrafts[reg.id] ?? (typeof reg.lat === 'number' ? String(reg.lat) : '');
+                    const draftLng =
+                      lngDrafts[reg.id] ?? (typeof reg.lng === 'number' ? String(reg.lng) : '');
 
                     const rowTint =
                       renewalAlert.status === 'overdue'
@@ -2132,9 +2339,44 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                             </div>
                           </td>
                           <td className="py-3 px-3">
-                            <div className="font-semibold text-emerald-100">{roleLabel}</div>
-                            <div className="text-[11px] text-white/65 mt-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-bold ${catMeta.darkBadgeClass}`}
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: catMeta.color }}
+                                />
+                                <span>{roleLabel}</span>
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-white/65 mt-1">
                               {isAr ? g.nameAr : g.nameEn} · {reg.localityAddress}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-emerald-200/80">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/8 border border-white/10 font-semibold">
+                                <Compass className="w-3 h-3 shrink-0" />
+                                {getCoverageScopeLabel(reg.coverageScope, isAr, true)}
+                              </span>
+                              <span dir="ltr" className="font-mono-tabular text-white/55">
+                                {Number(reg.lat).toFixed(4)}, {Number(reg.lng).toFixed(4)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedGeoRegId((prev) => (prev === reg.id ? null : reg.id))
+                                }
+                                className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 underline underline-offset-2 font-bold cursor-pointer"
+                              >
+                                <MapPin className="w-3 h-3 shrink-0" />
+                                {isGeoExpanded
+                                  ? isAr
+                                    ? 'إخفاء تعديل الفئة/GPS'
+                                    : 'Hide Geo/Role'
+                                  : isAr
+                                    ? 'تعديل الفئة / GPS'
+                                    : 'Edit Role / GPS'}
+                              </button>
                             </div>
                           </td>
                           <td className="py-3 px-3 text-[11px] text-white/75">
@@ -2321,6 +2563,88 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                                 </button>
                               </div>
                             </div>
+                            {isGeoExpanded && (
+                              <div className="mt-2.5 rounded-xl bg-[#042316]/95 border border-emerald-400/25 p-3 space-y-2.5">
+                                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                                  <div className="md:col-span-4">
+                                    <label className="block text-[10px] font-bold text-emerald-200 mb-1">
+                                      {isAr
+                                        ? 'الفئة الموحّدة للشريك (7 فئات)'
+                                        : 'Unified Partner Category (7)'}
+                                    </label>
+                                    <select
+                                      value={draftCategory}
+                                      onChange={(e) =>
+                                        setCategoryDrafts((prev) => ({
+                                          ...prev,
+                                          [reg.id]: e.target.value as EntityType,
+                                        }))
+                                      }
+                                      className="w-full h-8 px-2.5 rounded-lg bg-[#052E1C] border border-white/20 text-xs text-white font-semibold focus:outline-none focus:border-emerald-400"
+                                    >
+                                      {UNIFIED_PARTNER_CATEGORIES.map((cat) => (
+                                        <option key={cat.id} value={cat.id}>
+                                          {isAr ? cat.labelAr : cat.labelEn}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
+                                  <div className="md:col-span-6 flex items-center gap-2 text-[11px] text-white/65 pb-1">
+                                    <span className="inline-flex items-center gap-1">
+                                      <Factory className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                                      <Truck className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+                                    </span>
+                                    <span>
+                                      {reg.status === 'approved'
+                                        ? isAr
+                                          ? 'عند الحفظ سيُحدّث الدبوس تلقائياً على الخريطة التفاعلية.'
+                                          : 'Saving updates the approved pin on SyriaCropMap automatically.'
+                                        : isAr
+                                          ? 'تُحفظ الفئة والإحداثيات وتُنقل تلقائياً للخريطة عند الاعتماد النهائي.'
+                                          : 'Saved values transfer to SyriaCropMap upon final approval.'}
+                                    </span>
+                                  </div>
+                                  <div className="md:col-span-2 flex justify-end">
+                                    <button
+                                      type="button"
+                                      disabled={isSavingGeo}
+                                      onClick={() => void handleSavePartnerGeoAndCategory(reg)}
+                                      className="h-8 w-full md:w-auto px-3 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-[#052E1C] text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                                    >
+                                      <Save className="w-3.5 h-3.5 shrink-0" />
+                                      <span>
+                                        {isSavingGeo
+                                          ? '...'
+                                          : isAr
+                                            ? 'حفظ الفئة / GPS'
+                                            : 'Save Geo/Role'}
+                                      </span>
+                                    </button>
+                                  </div>
+                                </div>
+                                <PartnerGpsCoverageFields
+                                  lang={lang}
+                                  tone="dark"
+                                  compact
+                                  idPrefix={`admin-reg-${reg.id}`}
+                                  coverageScope={draftCoverage}
+                                  onChangeCoverageScope={(scope) =>
+                                    setCoverageDrafts((prev) => ({
+                                      ...prev,
+                                      [reg.id]: scope,
+                                    }))
+                                  }
+                                  latInput={draftLat}
+                                  lngInput={draftLng}
+                                  onChangeLat={(val) =>
+                                    setLatDrafts((prev) => ({ ...prev, [reg.id]: val }))
+                                  }
+                                  onChangeLng={(val) =>
+                                    setLngDrafts((prev) => ({ ...prev, [reg.id]: val }))
+                                  }
+                                />
+                              </div>
+                            )}
                           </td>
                         </tr>
                       </React.Fragment>
@@ -2348,11 +2672,21 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                     : 'Quick contact leads submitted via the public ELSO Partner Network card.'}
                 </p>
               </div>
-              <span className="px-3 py-1 rounded-lg bg-amber-400/20 border border-amber-300/40 text-amber-200 text-xs font-bold font-mono-tabular">
-                {isAr
-                  ? `طلبات جديدة: ${newJoinRequestsCount} / الإجمالي: ${partnerJoinRequests.length}`
-                  : `New: ${newJoinRequestsCount} / Total: ${partnerJoinRequests.length}`}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportJoinRequestsCsv}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-300/45 text-amber-100 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isAr ? 'تصدير إلى CSV (UTF-8 BOM)' : 'Export CSV (UTF-8 BOM)'}</span>
+                </button>
+                <span className="px-3 py-1 rounded-lg bg-amber-400/20 border border-amber-300/40 text-amber-200 text-xs font-bold font-mono-tabular">
+                  {isAr
+                    ? `طلبات جديدة: ${newJoinRequestsCount} / الإجمالي: ${partnerJoinRequests.length}`
+                    : `New: ${newJoinRequestsCount} / Total: ${partnerJoinRequests.length}`}
+                </span>
+              </div>
             </div>
 
             {partnerJoinRequests.length === 0 ? (
@@ -2379,26 +2713,8 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                     .map((req) => {
                       const g = getGovernorateById(req.governorateId);
                       const cleanWa = req.phone.replace(/[^\d]/g, '');
-                      const roleText =
-                        req.requestedRole === 'farmland'
-                          ? isAr
-                            ? 'أرض زراعية'
-                            : 'Farmland'
-                          : req.requestedRole === 'merchant'
-                            ? isAr
-                              ? 'تاجر'
-                              : 'Merchant'
-                            : req.requestedRole === 'pharmacy'
-                              ? isAr
-                                ? 'صيدلية / مهندس'
-                                : 'Pharmacy / Engineer'
-                              : req.requestedRole === 'solar_provider'
-                                ? isAr
-                                  ? 'طاقة شمسية'
-                                  : 'Solar Provider'
-                                : isAr
-                                  ? 'مزارع'
-                                  : 'Farmer';
+                      const joinCatMeta = getPartnerCategoryMeta(req.requestedRole);
+                      const roleText = isAr ? joinCatMeta.labelAr : joinCatMeta.labelEn;
                       return (
                         <tr key={req.id} className="hover:bg-white/[0.03]">
                           <td className="py-3 px-3 font-bold text-white">
@@ -2407,8 +2723,31 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                               {formatDamascusDateTime(req.createdAt, isAr)}
                             </div>
                           </td>
-                          <td className="py-3 px-3">{isAr ? g.nameAr : g.nameEn}</td>
-                          <td className="py-3 px-3 font-semibold text-emerald-200">{roleText}</td>
+                          <td className="py-3 px-3">
+                            <div>{isAr ? g.nameAr : g.nameEn}</div>
+                            {req.coverageScope && (
+                              <div className="mt-0.5 text-[10px] text-emerald-200/80 inline-flex items-center gap-1">
+                                <Compass className="w-3 h-3 shrink-0" />
+                                <span>{getCoverageScopeLabel(req.coverageScope, isAr, true)}</span>
+                              </div>
+                            )}
+                            {typeof req.lat === 'number' && typeof req.lng === 'number' && (
+                              <div dir="ltr" className="text-[10px] font-mono-tabular text-white/55">
+                                {req.lat.toFixed(4)}, {req.lng.toFixed(4)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-bold ${joinCatMeta.darkBadgeClass}`}
+                            >
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: joinCatMeta.color }}
+                              />
+                              <span>{roleText}</span>
+                            </span>
+                          </td>
                           <td className="py-3 px-3 font-mono-tabular">
                             <a
                               href={`https://wa.me/${cleanWa}`}
@@ -2921,6 +3260,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           <AdminFinanceTab
             lang={lang}
             financialRecords={financialRecords}
+            exchangeRateSyp={parseSafeExchangeRate(
+              exchangeRateSyp || dataHubConfig.exchangeRateSyp || 145
+            )}
             onNotify={setStatusMsg}
           />
         )}

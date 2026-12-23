@@ -58,13 +58,13 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerUid', 'ownerEmail', 'entityType', 'fullName', 'phone',
           'governorateId', 'localityAddress', 'cropOrSpecialty', 'season',
-          'areaDunams', 'irrigationSystem', 'lat', 'lng', 'status',
+          'areaDunams', 'irrigationSystem', 'lat', 'lng', 'coverageScope', 'status',
           'enteredByUid', 'enteredByName', 'enteredAt', 'partnerCode',
           'verifiedAt', 'approvedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
         && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 160
-        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider']
+        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport']
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
         && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
@@ -75,6 +75,7 @@ service cloud.firestore {
         && data.irrigationSystem in ['drip', 'sprinkler', 'surface', 'solar_pump', 'advisory']
         && (data.lat is int || data.lat is float) && data.lat >= 32.0 && data.lat <= 37.6
         && (data.lng is int || data.lng is float) && data.lng >= 35.5 && data.lng <= 42.6
+        && (!('coverageScope' in data) || data.coverageScope in ['local', 'governorate', 'national'])
         && data.status in ['pending', 'registered', 'verified', 'approved', 'rejected']
         && (!('enteredByUid' in data) || isValidId(data.enteredByUid))
         && (!('enteredByName' in data) || (data.enteredByName is string && data.enteredByName.size() >= 1 && data.enteredByName.size() <= 120))
@@ -95,11 +96,11 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'registrationId', 'ownerUid', 'entityType', 'displayName', 'governorateId',
           'localityAddress', 'crop', 'season', 'irrigationSystem', 'areaDunams',
-          'lat', 'lng', 'isActive', 'createdAt', 'updatedAt'
+          'lat', 'lng', 'coverageScope', 'isActive', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.registrationId)
         && isValidId(data.ownerUid)
-        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider']
+        && data.entityType in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport']
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
         && data.localityAddress is string && data.localityAddress.size() >= 2 && data.localityAddress.size() <= 200
@@ -109,6 +110,7 @@ service cloud.firestore {
         && (data.areaDunams is int || data.areaDunams is float) && data.areaDunams >= 0 && data.areaDunams <= 100000
         && (data.lat is int || data.lat is float) && data.lat >= 32.0 && data.lat <= 37.6
         && (data.lng is int || data.lng is float) && data.lng >= 35.5 && data.lng <= 42.6
+        && (!('coverageScope' in data) || data.coverageScope in ['local', 'governorate', 'national'])
         && data.isActive is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -118,7 +120,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && data.keys().hasOnly(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && isValidId(data.uid)
-        && data.role in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'data_entry']
+        && data.role in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport', 'data_entry']
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
         && data.grantedAt is timestamp;
@@ -541,15 +543,18 @@ service cloud.firestore {
 
     function isValidPartnerJoinRequest(data) {
       return data.keys().hasAll(['fullName', 'governorateId', 'requestedRole', 'phone', 'status', 'createdAt'])
-        && data.keys().hasOnly(['fullName', 'governorateId', 'requestedRole', 'phone', 'status', 'createdAt'])
+        && data.keys().hasOnly(['fullName', 'governorateId', 'requestedRole', 'phone', 'lat', 'lng', 'coverageScope', 'status', 'createdAt'])
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
         && data.governorateId is string
         && data.governorateId in [
           'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
           'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
         ]
-        && data.requestedRole in ['farmer', 'farmland', 'merchant', 'pharmacy', 'solar_provider']
+        && data.requestedRole in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport']
         && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
+        && (!('lat' in data) || ((data.lat is int || data.lat is float) && data.lat >= 32.0 && data.lat <= 37.6))
+        && (!('lng' in data) || ((data.lng is int || data.lng is float) && data.lng >= 35.5 && data.lng <= 42.6))
+        && (!('coverageScope' in data) || data.coverageScope in ['local', 'governorate', 'national'])
         && data.status in ['new', 'contacted', 'converted']
         && data.createdAt is timestamp;
     }
@@ -569,7 +574,10 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'dealCode', 'dealType', 'governorateId', 'regionName', 'itemSpecs',
           'quantityValue', 'quantityUnit', 'guidePrice', 'ownerName', 'ownerPhone',
-          'notes', 'status', 'publishedToMarket', 'marketListingId', 'createdAt', 'updatedAt'
+          'notes', 'status', 'publishedToMarket', 'marketListingId',
+          'contractValueUsd', 'commissionPct', 'commissionUsd', 'commissionSyp',
+          'exchangeRateSyp', 'commissionStatus', 'postedToFinance', 'financialRecordId',
+          'createdAt', 'updatedAt'
         ])
         && data.dealCode is string && data.dealCode.size() >= 13 && data.dealCode.size() <= 24
         && data.dealCode.matches('^ELSO-DEAL-[0-9]{3,6}$')
@@ -590,6 +598,14 @@ service cloud.firestore {
         && data.status in ['active', 'in_progress', 'closed']
         && data.publishedToMarket is bool
         && data.marketListingId is string && data.marketListingId.size() <= 128
+        && (!('contractValueUsd' in data) || ((data.contractValueUsd is int || data.contractValueUsd is float) && data.contractValueUsd >= 0 && data.contractValueUsd <= 100000000))
+        && (!('commissionPct' in data) || ((data.commissionPct is int || data.commissionPct is float) && data.commissionPct >= 0 && data.commissionPct <= 100))
+        && (!('commissionUsd' in data) || ((data.commissionUsd is int || data.commissionUsd is float) && data.commissionUsd >= 0 && data.commissionUsd <= 100000000))
+        && (!('commissionSyp' in data) || ((data.commissionSyp is int || data.commissionSyp is float) && data.commissionSyp >= 0 && data.commissionSyp <= 100000000000))
+        && (!('exchangeRateSyp' in data) || ((data.exchangeRateSyp is int || data.exchangeRateSyp is float) && data.exchangeRateSyp >= 0 && data.exchangeRateSyp <= 1000000))
+        && (!('commissionStatus' in data) || data.commissionStatus in ['pending', 'settling', 'collected'])
+        && (!('postedToFinance' in data) || data.postedToFinance is bool)
+        && (!('financialRecordId' in data) || (data.financialRecordId is string && data.financialRecordId.size() <= 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -714,7 +730,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'phone', 'governorateId', 'localityAddress',
               'cropOrSpecialty', 'season', 'areaDunams', 'irrigationSystem',
-              'lat', 'lng', 'updatedAt'
+              'lat', 'lng', 'coverageScope', 'updatedAt'
             ])
           )
         );

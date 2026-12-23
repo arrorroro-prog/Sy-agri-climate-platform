@@ -26,6 +26,7 @@ import {
 import {
   AdvisoryRecord,
   ApprovedRoleRecord,
+  CoverageScope,
   DailyClimatePoint,
   EntityType,
   GovernorateInfo,
@@ -45,6 +46,11 @@ import {
   svgToLatLng,
 } from '../data/syriaData';
 import {
+  UNIFIED_PARTNER_CATEGORIES,
+  getPartnerCategoryMeta,
+  resolveOptionalGpsCoordinates,
+} from '../data/partnerCategories';
+import {
   OperationType,
   clampSyriaLatLng,
   db,
@@ -54,6 +60,7 @@ import {
 import { ELSO_CLIMATE_2021_2025 } from '../data/elsoDataset';
 import { fetchGovernorateForecast, getFrostPreventiveGuidance } from '../services/climateService';
 import { PublicPartnerJoinCard } from './PublicPartnerJoinCard';
+import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
 
 const CROP_KC_MAP: Record<string, number> = {
   citrus: 0.7,
@@ -97,21 +104,8 @@ const MERCHANT_ACTIVITY_OPTIONS = [
 ];
 
 const getEntityRoleLabel = (entityType: EntityType, isAr: boolean): string => {
-  switch (entityType) {
-    case 'farmland':
-      return isAr ? 'أرض زراعية' : 'Agricultural Land';
-    case 'merchant':
-      return isAr ? 'تاجر' : 'Merchant';
-    case 'pharmacy':
-      return isAr ? 'صيدلية زراعية / مهندس' : 'Agri Pharmacy / Engineer';
-    case 'engineer':
-      return isAr ? 'مهندس زراعي' : 'Agri Engineer';
-    case 'solar_provider':
-      return isAr ? 'شركة أو مهندس طاقة شمسية' : 'Solar Energy Company or Engineer';
-    case 'farmer':
-    default:
-      return isAr ? 'مزارع' : 'Farmer';
-  }
+  const meta = getPartnerCategoryMeta(entityType);
+  return isAr ? meta.labelAr : meta.labelEn;
 };
 
 const getTimestampMs = (ts: unknown): number => {
@@ -168,6 +162,8 @@ interface EcosystemSectionProps {
   isDataEntryStaff?: boolean;
   onStaffLoginAdmin?: () => void;
   onStaffLoginDataEntry?: () => void;
+  preferredEntityType?: EntityType | null;
+  preselectSeq?: number;
 }
 
 export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
@@ -194,6 +190,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   isDataEntryStaff = false,
   onStaffLoginAdmin,
   onStaffLoginDataEntry,
+  preferredEntityType = null,
+  preselectSeq = 0,
 }) => {
   const isAr = lang === 'ar';
   const [activeTab, setActiveTab] = useState<'farmer' | 'pharmacy'>('farmer');
@@ -215,6 +213,9 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   const [et0ByGov, setEt0ByGov] = useState<Record<string, number>>({});
   const [lat, setLat] = useState(selectedGov.lat);
   const [lng, setLng] = useState(selectedGov.lng);
+  const [latInput, setLatInput] = useState('');
+  const [lngInput, setLngInput] = useState('');
+  const [coverageScope, setCoverageScope] = useState<CoverageScope>('local');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'ok' | 'err';
@@ -243,6 +244,25 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
       setLng(gov.lng);
     }
   }, [initialPortalGovId]);
+
+  useEffect(() => {
+    if (preselectSeq > 0 && preferredEntityType) {
+      setActiveTab('farmer');
+      setEntityType(preferredEntityType);
+      setCoverageScope(
+        preferredEntityType === 'transport' || preferredEntityType === 'factory'
+          ? 'national'
+          : preferredEntityType === 'farmer'
+            ? 'local'
+            : 'governorate'
+      );
+      if (preferredEntityType === 'factory') {
+        setCropOrSpecialty('تغذية وتصنيع غذائي');
+      } else if (preferredEntityType === 'transport') {
+        setCropOrSpecialty('نقل زراعي وبرادات');
+      }
+    }
+  }, [preferredEntityType, preselectSeq]);
 
   useEffect(() => {
     if (governorateId === selectedGov.id && todayClimate?.et0Mm) {
@@ -274,6 +294,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
     const g = getGovernorateById(newGovId);
     setLat(g.lat);
     setLng(g.lng);
+    setLatInput('');
+    setLngInput('');
   };
 
   const handleMiniMapClick = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -283,6 +305,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
     const coords = svgToLatLng(x, y);
     setLat(coords.lat);
     setLng(coords.lng);
+    setLatInput(coords.lat.toFixed(5));
+    setLngInput(coords.lng.toFixed(5));
   };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -341,16 +365,32 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
       return;
     }
 
+    const gpsCheck = resolveOptionalGpsCoordinates(latInput, lngInput, governorateId, isAr);
+    if (!gpsCheck.ok) {
+      setFeedback({
+        type: 'err',
+        msg: gpsCheck.error || (isAr ? 'يرجى التحقق من إحداثيات GPS.' : 'Invalid GPS coordinates.'),
+      });
+      return;
+    }
+
     setFeedback(null);
     setSubmitting(true);
-    const coords = clampSyriaLatLng(lat, lng);
+    const coords = gpsCheck.hasExplicitCoords
+      ? clampSyriaLatLng(gpsCheck.lat ?? lat, gpsCheck.lng ?? lng)
+      : clampSyriaLatLng(lat, lng);
     const resolvedGov = getGovernorateById(governorateId);
     const safeLocality = sanitizeText(
       localityAddress.trim() || (isAr ? resolvedGov.nameAr : resolvedGov.nameEn),
       200
     );
     const safeArea =
-      entityType === 'merchant' || entityType === 'pharmacy' || entityType === 'solar_provider'
+      entityType === 'merchant' ||
+      entityType === 'pharmacy' ||
+      entityType === 'engineer' ||
+      entityType === 'solar_provider' ||
+      entityType === 'factory' ||
+      entityType === 'transport'
         ? 0
         : Math.max(0, Math.min(100000, parsedArea || 0));
     const safeDepth = Math.max(1, Math.min(1000, parsedDepth || 40));
@@ -360,10 +400,21 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         ? sanitizeText(`${soilType} · ${waterSource}`, 80)
         : entityType === 'merchant'
           ? sanitizeText(merchantActivity, 80)
-          : sanitizeText(cropOrSpecialty, 80);
+          : entityType === 'factory'
+            ? sanitizeText(cropOrSpecialty || 'تصنيع غذائي وتغذية', 80)
+            : entityType === 'transport'
+              ? sanitizeText(cropOrSpecialty || 'نقل زراعي وبرادات', 80)
+              : entityType === 'engineer'
+                ? sanitizeText(cropOrSpecialty || 'استشارات زراعية ميدانية', 80)
+                : sanitizeText(cropOrSpecialty, 80);
 
     const resolvedSeason: SeasonType =
-      entityType === 'farmland' || entityType === 'merchant' ? 'all' : season;
+      entityType === 'farmland' ||
+      entityType === 'merchant' ||
+      entityType === 'factory' ||
+      entityType === 'transport'
+        ? 'all'
+        : season;
 
     const resolvedIrrigation: IrrigationSystem =
       entityType === 'farmer' ? irrigationSystem : 'advisory';
@@ -419,6 +470,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         irrigationSystem: resolvedIrrigation,
         lat: coords.lat,
         lng: coords.lng,
+        coverageScope,
         status: 'registered',
         enteredByUid: user.uid,
         enteredByName,
@@ -642,6 +694,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
           <PublicPartnerJoinCard
             lang={lang}
             defaultGovernorateId={selectedGov.id}
+            defaultRequestedRole={preferredEntityType || undefined}
+            preselectSeq={preselectSeq}
             onStaffLoginAdmin={onStaffLoginAdmin || onRequireSignIn}
             onStaffLoginDataEntry={onStaffLoginDataEntry || onRequireSignIn}
             onOpenPrivacyPolicy={onOpenPrivacyPolicy}
@@ -685,84 +739,51 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                   </div>
                 </div>
 
-                {/* 5-Role Selector */}
+                {/* Unified 7-Category Selector */}
                 <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#FBF9F5] rounded-xl border border-[#052E1C]/10">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEntityType('farmer');
-                      if (!(cropOrSpecialty in CROP_LABELS)) {
-                        setCropOrSpecialty('olives');
-                      }
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                      entityType === 'farmer'
-                        ? 'bg-[#052E1C] text-white'
-                        : 'text-[#052E1C]/75 hover:bg-white'
-                    }`}
-                  >
-                    {isAr ? 'مزارع' : 'Farmer'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEntityType('farmland')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                      entityType === 'farmland'
-                        ? 'bg-[#052E1C] text-white'
-                        : 'text-[#052E1C]/75 hover:bg-white'
-                    }`}
-                  >
-                    {isAr ? 'أرض زراعية' : 'Agricultural Land'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEntityType('merchant')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                      entityType === 'merchant'
-                        ? 'bg-[#052E1C] text-white'
-                        : 'text-[#052E1C]/75 hover:bg-white'
-                    }`}
-                  >
-                    {isAr ? 'تاجر' : 'Merchant'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEntityType('pharmacy');
-                      if (
-                        !cropOrSpecialty ||
-                        cropOrSpecialty in CROP_LABELS ||
-                        cropOrSpecialty === 'تنفيذ منظومات طاقة شمسية زراعية'
-                      ) {
-                        setCropOrSpecialty('وقاية نباتية وأسمدة حيوية');
-                      }
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                      entityType === 'pharmacy'
-                        ? 'bg-[#052E1C] text-white'
-                        : 'text-[#052E1C]/75 hover:bg-white'
-                    }`}
-                  >
-                    {isAr ? 'صيدلية زراعية / مهندس' : 'Agri Pharmacy / Engineer'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEntityType('solar_provider');
-                      if (!cropOrSpecialty || cropOrSpecialty in CROP_LABELS) {
-                        setCropOrSpecialty('تنفيذ منظومات طاقة شمسية زراعية');
-                      }
-                    }}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                      entityType === 'solar_provider'
-                        ? 'bg-amber-400 text-[#052E1C]'
-                        : 'text-[#052E1C]/75 hover:bg-white'
-                    }`}
-                  >
-                    {isAr
-                      ? 'شركة أو مهندس طاقة شمسية'
-                      : 'Solar Energy Company or Engineer'}
-                  </button>
+                  {UNIFIED_PARTNER_CATEGORIES.map((cat) => {
+                    const selected = entityType === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          setEntityType(cat.id);
+                          setCoverageScope(
+                            cat.id === 'transport' || cat.id === 'factory'
+                              ? 'national'
+                              : cat.id === 'farmer'
+                                ? 'local'
+                                : 'governorate'
+                          );
+                          if (cat.id === 'farmer' && !(cropOrSpecialty in CROP_LABELS)) {
+                            setCropOrSpecialty('olives');
+                          } else if (cat.id === 'pharmacy') {
+                            setCropOrSpecialty('وقاية نباتية وبيطرية');
+                          } else if (cat.id === 'engineer') {
+                            setCropOrSpecialty('استشارات زراعية ميدانية');
+                          } else if (cat.id === 'solar_provider') {
+                            setCropOrSpecialty('تنفيذ منظومات طاقة شمسية زراعية');
+                          } else if (cat.id === 'factory') {
+                            setCropOrSpecialty('تغذية وتصنيع غذائي');
+                          } else if (cat.id === 'transport') {
+                            setCropOrSpecialty('نقل زراعي وبرادات');
+                          }
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                          selected
+                            ? 'bg-[#052E1C] text-white shadow-xs'
+                            : 'text-[#052E1C]/75 hover:bg-white'
+                        }`}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
+                          style={{ backgroundColor: cat.color }}
+                        />
+                        <span>{isAr ? cat.labelAr : cat.labelEn}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -951,10 +972,13 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                   </>
                 )}
 
-                {/* Shared Crop/Specialty & Season for Farmer / Pharmacy / Solar Provider */}
+                {/* Shared Crop/Specialty & Season for Farmer / Pharmacy / Engineer / Solar / Factory / Transport */}
                 {(entityType === 'farmer' ||
                   entityType === 'pharmacy' ||
-                  entityType === 'solar_provider') && (
+                  entityType === 'engineer' ||
+                  entityType === 'solar_provider' ||
+                  entityType === 'factory' ||
+                  entityType === 'transport') && (
                   <>
                     <div>
                       <label className="block text-xs font-bold text-[#052E1C] mb-1.5">
@@ -966,9 +990,21 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                             ? isAr
                               ? 'مجال الطاقة الشمسية'
                               : 'Solar Energy Specialty'
-                            : isAr
-                              ? 'التخصص الزراعي'
-                              : 'Agronomy Specialty'}
+                            : entityType === 'factory'
+                              ? isAr
+                                ? 'خط الإنتاج / التصنيع الغذائي'
+                                : 'Production / Processing Line'
+                              : entityType === 'transport'
+                                ? isAr
+                                  ? 'نوع الأسطول / البرادات'
+                                  : 'Fleet / Cold Chain Type'
+                                : entityType === 'engineer'
+                                  ? isAr
+                                    ? 'التخصص الهندسي الاستشاري'
+                                    : 'Consulting Specialty'
+                                  : isAr
+                                    ? 'التخصص الزراعي / البيطري'
+                                    : 'Agronomy / Vet Specialty'}
                       </label>
                       {entityType === 'farmer' ? (
                         <select
@@ -1213,6 +1249,26 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                   </div>
                 )
               )}
+
+              {/* Coverage Scope & Optional GPS Fields (synced with SVG mini-map below) */}
+              <PartnerGpsCoverageFields
+                lang={lang}
+                coverageScope={coverageScope}
+                onChangeCoverageScope={setCoverageScope}
+                latInput={latInput}
+                lngInput={lngInput}
+                onChangeLat={(val) => {
+                  setLatInput(val);
+                  const n = Number(val);
+                  if (Number.isFinite(n) && n >= 32 && n <= 37.6) setLat(n);
+                }}
+                onChangeLng={(val) => {
+                  setLngInput(val);
+                  const n = Number(val);
+                  if (Number.isFinite(n) && n >= 35.5 && n <= 42.6) setLng(n);
+                }}
+                idPrefix="ecosystem-reg-geo"
+              />
 
               {/* Interactive Mini Coordinate Picker on Syria Map */}
               <div className="p-4 rounded-xl bg-[#052E1C] text-white">

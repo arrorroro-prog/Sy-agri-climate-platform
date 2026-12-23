@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   ClipboardCopy,
   DollarSign,
+  Download,
   MapPin,
   MessageCircle,
   Phone,
@@ -26,6 +27,7 @@ import { getGovernorateById } from '../data/syriaData';
 import { ELSO_APPLICATIONS } from '../data/elsoDataset';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl } from '../utils/imageCompress';
+import { downloadCsvUtf8Bom, getDamascusDateStamp } from '../utils/csvExport';
 import { AdminQuickDealPublisher } from './AdminQuickDealPublisher';
 
 interface AdminElsoLeadsTabProps {
@@ -374,12 +376,70 @@ export const AdminElsoLeadsTab: React.FC<AdminElsoLeadsTabProps> = ({
     }
   };
 
+  const handleExportLeadsCsv = () => {
+    const headers = [
+      'رقم الإحالة',
+      'تاريخ الطلب',
+      'الحالة',
+      'اسم المزارع / العميل',
+      'الهاتف / واتساب',
+      'المحافظة',
+      'المنطقة',
+      'التطبيق',
+      'الاستطاعة (kWp)',
+      'البطاريات (kWh)',
+      'العاكس (kVA)',
+      'قيمة العقد (USD)',
+      'العمولة (USD)',
+      'العمولة (ل.س جديدة)',
+      'سعر الصرف',
+      'مرحّلة للسجل المالي',
+      'ملاحظات',
+    ];
+    const rows = sortedLeads.map((l) => {
+      const gov = getGovernorateById(l.governorateId);
+      const appMeta =
+        ELSO_APPLICATIONS[l.applicationType] || ELSO_APPLICATIONS.greenhouse_heating;
+      const statusMeta = STATUS_META[l.status] || STATUS_META.new;
+      return [
+        l.referralCode,
+        l.requestDate,
+        statusMeta.ar,
+        l.farmerName,
+        l.farmerPhone,
+        gov.nameAr,
+        l.regionName || '',
+        appMeta.labelAr,
+        l.systemKw,
+        l.batteryKwh,
+        l.inverterKva,
+        l.contractValueUsd || 0,
+        l.commissionUsd || 0,
+        l.commissionSyp || 0,
+        l.exchangeRateSyp || exchangeRate,
+        l.postedToFinance ? 'نعم' : 'لا',
+        l.notes || '',
+      ];
+    });
+    const count = downloadCsvUtf8Bom(
+      `elso-solar-leads-${getDamascusDateStamp()}.csv`,
+      headers,
+      rows
+    );
+    onStatusMessage(
+      isAr
+        ? `تم تصدير ${count} إحالة إلى ملف CSV (UTF-8 BOM) متوافق مع Excel و Google Sheets.`
+        : `Exported ${count} referral leads to UTF-8 BOM CSV.`
+    );
+  };
+
   return (
     <div className="space-y-5">
       {/* Quick Verified Deal Publisher (Deal Tickets ELSO-DEAL-XXX) */}
       <AdminQuickDealPublisher
         lang={lang}
         dealTickets={dealTickets}
+        exchangeRateSyp={exchangeRate}
         onStatusMessage={onStatusMessage}
       />
 
@@ -436,6 +496,14 @@ export const AdminElsoLeadsTab: React.FC<AdminElsoLeadsTabProps> = ({
                     : 'Save Globally'}
               </button>
             )}
+            <button
+              type="button"
+              onClick={handleExportLeadsCsv}
+              className="h-8 px-3 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-300/45 text-amber-100 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>{isAr ? 'تصدير إلى CSV (UTF-8 BOM)' : 'Export CSV (UTF-8 BOM)'}</span>
+            </button>
           </div>
         </div>
 

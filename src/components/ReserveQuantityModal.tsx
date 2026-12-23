@@ -31,6 +31,7 @@ interface ReserveQuantityModalProps {
   defaultBuyerName?: string;
   shippingRatesCsvUrl?: string;
   exchangeRateSyp?: number;
+  adminWhatsappPhone?: string;
   onClose: () => void;
 }
 
@@ -47,6 +48,7 @@ export const ReserveQuantityModal: React.FC<ReserveQuantityModalProps> = ({
   defaultBuyerName = '',
   shippingRatesCsvUrl = DEFAULT_SHIPPING_RATES_CSV_URL,
   exchangeRateSyp = 145,
+  adminWhatsappPhone = '',
   onClose,
 }) => {
   const isAr = lang === 'ar';
@@ -250,8 +252,9 @@ export const ReserveQuantityModal: React.FC<ReserveQuantityModalProps> = ({
       .filter((line) => line !== undefined && line !== '')
       .join('\n');
 
-    const waUrl = listing.whatsappPhone
-      ? buildWhatsAppUrl(listing.whatsappPhone, waMessage)
+    // Route WhatsApp invoice strictly to ELSO Admin — never expose seller's phone publicly!
+    const waUrl = adminWhatsappPhone
+      ? buildWhatsAppUrl(adminWhatsappPhone, waMessage)
       : null;
 
     setSubmitting(true);
@@ -259,7 +262,7 @@ export const ReserveQuantityModal: React.FC<ReserveQuantityModalProps> = ({
       await addDoc(collection(db, 'marketOrders'), {
         listingId: sanitizeText(listing.id, 128),
         sellerName: sanitizeText(listing.sellerName, 120),
-        sellerPhone: sanitizeText(listing.whatsappPhone || '', 32),
+        sellerPhone: '', // Masked in public client; Admin resolves via listingId
         crop: sanitizeText(listing.crop, 80),
         governorateId: sanitizeText(listing.governorateId, 40),
         regionName: sanitizeText(listing.regionName || '', 80),
@@ -367,8 +370,8 @@ export const ReserveQuantityModal: React.FC<ReserveQuantityModalProps> = ({
                 </h4>
                 <p className="text-xs text-[#052E1C]/75 leading-relaxed">
                   {isAr
-                    ? 'تم إشعار إدارة البورصة بالطلب لتوثيق حركة الصفقات. اضغط الزر أدناه لفتح واتساب المزارع وإرسال الفاتورة المبدئية كاملة.'
-                    : 'Admin has been notified of your reservation. Tap below to send the complete pro-forma invoice via WhatsApp.'}
+                    ? 'تم تسجيل طلب الحجز في إدارة البورصة حمايةً لخصوصية الأطراف. يمكنك إرسال الفاتورة المبدئية مباشرة إلى إدارة ELSO لاستكمال التنسيق.'
+                    : 'Your reservation is logged with ELSO Admin to protect privacy. Send the pro-forma invoice to ELSO Admin to coordinate completion.'}
                 </p>
               </div>
 
@@ -387,8 +390,8 @@ export const ReserveQuantityModal: React.FC<ReserveQuantityModalProps> = ({
                     <MessageCircle className="w-4 h-4 text-emerald-300 shrink-0" />
                     <span>
                       {isAr
-                        ? 'فتح واتساب وإرسال الفاتورة المبدئية للمزارع'
-                        : 'Open WhatsApp & Send Invoice'}
+                        ? 'إرسال الفاتورة المبدئية لإدارة ELSO عبر واتساب'
+                        : 'Send Invoice to ELSO Admin via WhatsApp'}
                     </span>
                   </a>
                 )}

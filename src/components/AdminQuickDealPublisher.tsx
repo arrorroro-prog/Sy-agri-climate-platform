@@ -11,18 +11,22 @@ import {
   Check,
   CheckCircle2,
   ClipboardCopy,
+  DollarSign,
+  Download,
   Lock,
   MapPin,
   MessageCircle,
   Phone,
   Plus,
   RefreshCw,
+  Save,
   ShieldCheck,
   Sun,
   Ticket,
   Trash2,
 } from 'lucide-react';
 import {
+  DealCommissionStatus,
   DealTicketRecord,
   DealTicketStatus,
   DealTicketType,
@@ -32,10 +36,12 @@ import {
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import { OperationType, auth, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl } from '../utils/imageCompress';
+import { downloadCsvUtf8Bom, getDamascusDateStamp } from '../utils/csvExport';
 
 interface AdminQuickDealPublisherProps {
   lang: Language;
   dealTickets: DealTicketRecord[];
+  exchangeRateSyp?: number;
   onStatusMessage: (msg: string) => void;
 }
 
@@ -87,6 +93,40 @@ const DEAL_STATUS_META: Record<
   },
 };
 
+const COMMISSION_STATUS_META: Record<
+  DealCommissionStatus,
+  { ar: string; en: string; badgeClass: string }
+> = {
+  pending: {
+    ar: 'معلّقة',
+    en: 'Pending',
+    badgeClass: 'bg-amber-500/20 border-amber-400/40 text-amber-200',
+  },
+  settling: {
+    ar: 'قيد التسوية',
+    en: 'Settling',
+    badgeClass: 'bg-sky-500/20 border-sky-400/40 text-sky-200',
+  },
+  collected: {
+    ar: 'محصّلة في الصندوق ✅',
+    en: 'Collected ✅',
+    badgeClass: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200',
+  },
+};
+
+function formatUsd(val: number): string {
+  return `$${new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: val % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(val)}`;
+}
+
+function formatSyp(val: number, isAr: boolean): string {
+  return `${new Intl.NumberFormat('en-US', {
+    maximumFractionDigits: 0,
+  }).format(Math.round(val))} ${isAr ? 'ل.س جديدة' : 'New SYP'}`;
+}
+
 function getTimestampMs(val: unknown): number {
   if (
     val &&
@@ -132,9 +172,12 @@ function getTicketMonthKey(ticket: DealTicketRecord): string {
 export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = ({
   lang,
   dealTickets,
+  exchangeRateSyp = 145,
   onStatusMessage,
 }) => {
   const isAr = lang === 'ar';
+  const safeExchangeRate =
+    Number.isFinite(exchangeRateSyp) && exchangeRateSyp > 0 ? exchangeRateSyp : 145;
 
   const [dealType, setDealType] = useState<DealTicketType>('crop_supply');
   const [governorateId, setGovernorateId] = useState<string>('latakia');
@@ -155,6 +198,10 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [syncingPublic, setSyncingPublic] = useState(false);
+
+  const [contractDrafts, setContractDrafts] = useState<Record<string, string>>({});
+  const [pctDrafts, setPctDrafts] = useState<Record<string, string>>({});
+  const [commStatusDrafts, setCommStatusDrafts] = useState<Record<string, DealCommissionStatus>>({});
 
   const handleDealTypeChange = (nextType: DealTicketType) => {
     setDealType(nextType);
@@ -535,10 +582,244 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
     }
   };
 
+  const getDraftContract = (ticket: DealTicketRecord): string => {
+    if (ticket.id in contractDrafts) return contractDrafts[ticket.id];
+    return typeof ticket.contractValueUsd === 'number' && ticket.contractValueUsd > 0
+      ? String(ticket.contractValueUsd)
+      : '';
+  };
+
+  const getDraftPct = (ticket: DealTicketRecord): string => {
+    if (ticket.id in pctDrafts) return pctDrafts[ticket.id];
+    return typeof ticket.commissionPct === 'number' ? String(ticket.commissionPct) : '3';
+  };
+
+  const getDraftCommStatus = (ticket: DealTicketRecord): DealCommissionStatus => {
+    if (ticket.id in commStatusDrafts) return commStatusDrafts[ticket.id];
+    if (ticket.postedToFinance) return 'collected';
+    return ticket.commissionStatus || 'pending';
+  };
+
+  const handleSaveTicketSettlement = async (ticket: DealTicketRecord) => {
+    if (ticket.postedToFinance) return;
+    const rawContract = getDraftContract(ticket).trim();
+    const rawPct = getDraftPct(ticket).trim();
+    const contractUsd = rawContract === '' ? 0 : Number(rawContract);
+    const pct = rawPct === '' ? 3 : Number(rawPct);
+    const commStatus = getDraftCommStatus(ticket);
+
+    if (!Number.isFinite(contractUsd) || contractUsd < 0 || contractUsd > 100_000_000) {
+      onStatusMessage(
+        isAr
+          ? `يرجى إدخال قيمة عقد فعلية صحيحة للصفقة ${ticket.dealCode}.`
+          : `Enter a valid contract value for ${ticket.dealCode}.`
+      );
+      return;
+    }
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+      onStatusMessage(
+        isAr
+          ? `يرجى إدخال نسبة عمولة صحيحة بين 0 و 100% للصفقة ${ticket.dealCode}.`
+          : `Enter a valid commission % (0-100) for ${ticket.dealCode}.`
+      );
+      return;
+    }
+
+    const commissionUsd = Number(((contractUsd * pct) / 100).toFixed(2));
+    const commissionSyp = Math.round(commissionUsd * safeExchangeRate);
+
+    setBusyId(ticket.id);
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'dealTickets', ticket.id), {
+        contractValueUsd: Number(contractUsd.toFixed(2)),
+        commissionPct: Number(pct.toFixed(2)),
+        commissionUsd,
+        commissionSyp,
+        exchangeRateSyp: safeExchangeRate,
+        commissionStatus: commStatus,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      onStatusMessage(
+        isAr
+          ? `تم حفظ تسوية الصفقة ${ticket.dealCode} (${COMMISSION_STATUS_META[commStatus].ar} — ${formatUsd(commissionUsd)}).`
+          : `Saved settlement for ${ticket.dealCode} (${formatUsd(commissionUsd)}).`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `dealTickets/${ticket.id}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handlePostDealCommissionToFinance = async (ticket: DealTicketRecord) => {
+    if (ticket.postedToFinance) return;
+    const contractUsd = Number(getDraftContract(ticket));
+    const pct = Number(getDraftPct(ticket));
+
+    if (!Number.isFinite(contractUsd) || contractUsd <= 0 || contractUsd > 100_000_000) {
+      onStatusMessage(
+        isAr
+          ? `يرجى إدخال قيمة العقد الفعلي بالدولار للصفقة ${ticket.dealCode} قبل الترحيل.`
+          : `Enter a valid contract value in USD for ${ticket.dealCode}.`
+      );
+      return;
+    }
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
+      onStatusMessage(
+        isAr
+          ? `يرجى إدخال نسبة عمولة أكبر من صفر (0–100%) للصفقة ${ticket.dealCode}.`
+          : `Enter a commission % > 0 for ${ticket.dealCode}.`
+      );
+      return;
+    }
+
+    const commissionUsd = Number(((contractUsd * pct) / 100).toFixed(2));
+    const commissionSyp = Math.round(commissionUsd * safeExchangeRate);
+    const todayIso = getDamascusDateStamp();
+    const monthKey = todayIso.slice(0, 7);
+    const gov = getGovernorateById(ticket.governorateId);
+    const regionPart = ticket.regionName ? ` — ${ticket.regionName}` : '';
+    const finCategory =
+      ticket.dealType === 'solar_request' ? 'solar_commission' : 'merchant_subscription';
+    const meta = DEAL_TYPE_META[ticket.dealType] || DEAL_TYPE_META.crop_supply;
+
+    setBusyId(ticket.id);
+    try {
+      const batch = writeBatch(db);
+      const finRef = doc(collection(db, 'financialRecords'));
+      const ticketRef = doc(db, 'dealTickets', ticket.id);
+
+      const title = sanitizeText(
+        `عمولة صفقة ${pct.toFixed(2)}% (${ticket.dealCode}) — ${ticket.itemSpecs}`,
+        160
+      );
+      const notesText = sanitizeText(
+        `${meta.ar} | قيمة العقد: $${contractUsd} | نسبة العمولة: ${pct}% | سعر الصرف: ${safeExchangeRate} ل.س جديدة/$ | العميل: ${ticket.ownerName} | الموقع: ${gov.nameAr}${regionPart}`,
+        400
+      );
+
+      batch.set(finRef, {
+        recordType: 'income',
+        category: finCategory,
+        title,
+        amountUsd: commissionUsd,
+        amountSyp: commissionSyp,
+        monthKey,
+        recordDate: todayIso,
+        currencyNote: commissionSyp > 0 ? 'USD+SYP' : 'USD',
+        notes: notesText,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.update(ticketRef, {
+        contractValueUsd: Number(contractUsd.toFixed(2)),
+        commissionPct: Number(pct.toFixed(2)),
+        commissionUsd,
+        commissionSyp,
+        exchangeRateSyp: safeExchangeRate,
+        commissionStatus: 'collected',
+        postedToFinance: true,
+        financialRecordId: finRef.id,
+        updatedAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      setCommStatusDrafts((prev) => ({ ...prev, [ticket.id]: 'collected' }));
+      onStatusMessage(
+        isAr
+          ? `تم ترحيل عمولة الصفقة ${ticket.dealCode} (${formatUsd(commissionUsd)} / ${formatSyp(commissionSyp, true)}) إلى السجل المالي بنجاح.`
+          : `Posted deal commission for ${ticket.dealCode} (${formatUsd(commissionUsd)}) to Finance.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `dealTickets/${ticket.id}+financialRecords`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleExportDealsCsv = () => {
+    const headers = [
+      'رقم المرجع',
+      'نوع الصفقة',
+      'حالة الصفقة',
+      'المحافظة',
+      'المنطقة',
+      'الصنف والمواصفات',
+      'الكمية',
+      'الوحدة',
+      'السعر الاسترشادي',
+      'اسم صاحب الصفقة (سري)',
+      'هاتف صاحب الصفقة (سري)',
+      'منشورة في السوق',
+      'قيمة العقد الفعلي (USD)',
+      'نسبة العمولة (%)',
+      'مبلغ العمولة (USD)',
+      'مبلغ العمولة (ل.س جديدة)',
+      'حالة تحصيل العمولة',
+      'مرحّلة للسجل المالي',
+      'ملاحظات',
+    ];
+    const rows = sortedTickets.map((t) => {
+      const gov = getGovernorateById(t.governorateId);
+      const typeMeta = DEAL_TYPE_META[t.dealType] || DEAL_TYPE_META.crop_supply;
+      const statusMeta = DEAL_STATUS_META[t.status] || DEAL_STATUS_META.active;
+      const commStatus: DealCommissionStatus = t.postedToFinance
+        ? 'collected'
+        : t.commissionStatus || 'pending';
+      return [
+        t.dealCode,
+        typeMeta.ar,
+        statusMeta.ar,
+        gov.nameAr,
+        t.regionName || '',
+        t.itemSpecs,
+        t.quantityValue,
+        formatUnitLabel(t.quantityUnit, true),
+        t.guidePrice,
+        t.ownerName,
+        t.ownerPhone,
+        t.publishedToMarket ? 'نعم' : 'لا',
+        t.contractValueUsd ?? 0,
+        t.commissionPct ?? 3,
+        t.commissionUsd ?? 0,
+        t.commissionSyp ?? 0,
+        COMMISSION_STATUS_META[commStatus].ar,
+        t.postedToFinance ? 'نعم' : 'لا',
+        t.notes || '',
+      ];
+    });
+    const count = downloadCsvUtf8Bom(`elso-deal-tickets-${getDamascusDateStamp()}.csv`, headers, rows);
+    onStatusMessage(
+      isAr
+        ? `تم تصدير ${count} صفقة إلى ملف CSV (UTF-8 BOM) متوافق مع Excel و Google Sheets.`
+        : `Exported ${count} deal tickets to UTF-8 BOM CSV.`
+    );
+  };
+
   const sortedTickets = useMemo(() => {
     return [...dealTickets].sort(
       (a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt)
     );
+  }, [dealTickets]);
+
+  const settlementKpis = useMemo(() => {
+    let collectedUsd = 0;
+    let collectedSyp = 0;
+    let pendingUsd = 0;
+    for (const t of dealTickets) {
+      const val = Number(t.commissionUsd) || 0;
+      const syp = Number(t.commissionSyp) || 0;
+      if (t.postedToFinance || t.commissionStatus === 'collected') {
+        collectedUsd += val;
+        collectedSyp += syp;
+      } else {
+        pendingUsd += val;
+      }
+    }
+    return { collectedUsd, collectedSyp, pendingUsd };
   }, [dealTickets]);
 
   return (
@@ -882,6 +1163,14 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={handleExportDealsCsv}
+                className="px-2.5 py-1.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-300/45 text-amber-100 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? 'تصدير إلى CSV (UTF-8 BOM)' : 'Export CSV (UTF-8 BOM)'}</span>
+              </button>
+              <button
+                type="button"
                 disabled={syncingPublic}
                 onClick={() => void handleBackfillPublicActivity()}
                 className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-55 transition-colors"
@@ -898,6 +1187,34 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
                 {isAr
                   ? 'أرقام الهواتف هنا سرية للمشرفة العليا فقط'
                   : 'Owner phones are strictly Super Admin only'}
+              </span>
+            </div>
+          </div>
+
+          {/* Settlement KPI Summary */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+            <div className="rounded-xl bg-[#052E1C] border border-emerald-400/25 px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-emerald-200 font-bold">
+                {isAr ? 'عمولات محصّلة في الصندوق:' : 'Collected:'}
+              </span>
+              <span className="font-mono-tabular font-extrabold text-emerald-300">
+                {formatUsd(settlementKpis.collectedUsd)}
+              </span>
+            </div>
+            <div className="rounded-xl bg-[#052E1C] border border-white/15 px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-white/75 font-bold">
+                {isAr ? 'المعادل بالليرة الجديدة:' : 'In New SYP:'}
+              </span>
+              <span className="font-mono-tabular font-bold text-white">
+                {formatSyp(settlementKpis.collectedSyp, isAr)}
+              </span>
+            </div>
+            <div className="rounded-xl bg-[#052E1C] border border-amber-400/25 px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-amber-200 font-bold">
+                {isAr ? 'عمولات معلّقة / قيد التسوية:' : 'Pending/Settling:'}
+              </span>
+              <span className="font-mono-tabular font-extrabold text-amber-300">
+                {formatUsd(settlementKpis.pendingUsd)}
               </span>
             </div>
           </div>
@@ -1073,6 +1390,163 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
                       </button>
                     </div>
                   </div>
+
+                  {/* Deal Settlement & Commission Posting Box */}
+                  {(() => {
+                    const draftContract = getDraftContract(ticket);
+                    const draftPct = getDraftPct(ticket);
+                    const draftCommStatus = getDraftCommStatus(ticket);
+                    const parsedContract = Number(draftContract);
+                    const parsedPct = Number(draftPct);
+                    const validInputs =
+                      Number.isFinite(parsedContract) &&
+                      parsedContract > 0 &&
+                      Number.isFinite(parsedPct) &&
+                      parsedPct > 0 &&
+                      parsedPct <= 100;
+                    const liveCommUsd = ticket.postedToFinance
+                      ? Number(ticket.commissionUsd || 0)
+                      : validInputs
+                        ? Number(((parsedContract * parsedPct) / 100).toFixed(2))
+                        : 0;
+                    const liveCommSyp = ticket.postedToFinance
+                      ? Number(ticket.commissionSyp || 0)
+                      : validInputs
+                        ? Math.round(liveCommUsd * safeExchangeRate)
+                        : 0;
+                    const commBadge = COMMISSION_STATUS_META[draftCommStatus];
+
+                    return (
+                      <div className="mt-1 rounded-xl bg-[#042316]/90 border border-amber-400/25 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-amber-200 inline-flex items-center gap-1.5">
+                            <DollarSign className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {isAr
+                                ? 'صندوق تسوية وعمولة الصفقة (ترحيل مباشر للإدارة المالية)'
+                                : 'Deal Settlement & Commission Box'}
+                            </span>
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${commBadge.badgeClass}`}
+                          >
+                            {isAr ? commBadge.ar : commBadge.en}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+                          <div className="lg:col-span-3">
+                            <label className="block text-[10px] font-bold text-emerald-200 mb-1">
+                              {isAr ? 'قيمة العقد الفعلي ($ USD)' : 'Actual Contract ($ USD)'}
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              dir="ltr"
+                              disabled={Boolean(ticket.postedToFinance) || isBusy}
+                              value={draftContract}
+                              onChange={(e) =>
+                                setContractDrafts((prev) => ({
+                                  ...prev,
+                                  [ticket.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="e.g. 5000"
+                              className="w-full h-8 px-2.5 rounded-lg bg-[#052E1C] border border-white/20 text-xs font-mono-tabular font-bold text-white focus:outline-none focus:border-amber-300 disabled:opacity-65"
+                            />
+                          </div>
+
+                          <div className="lg:col-span-2">
+                            <label className="block text-[10px] font-bold text-emerald-200 mb-1">
+                              {isAr ? 'نسبة العمولة (%)' : 'Commission (%)'}
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.25"
+                              dir="ltr"
+                              disabled={Boolean(ticket.postedToFinance) || isBusy}
+                              value={draftPct}
+                              onChange={(e) =>
+                                setPctDrafts((prev) => ({
+                                  ...prev,
+                                  [ticket.id]: e.target.value,
+                                }))
+                              }
+                              className="w-full h-8 px-2.5 rounded-lg bg-[#052E1C] border border-white/20 text-xs font-mono-tabular font-bold text-white focus:outline-none focus:border-amber-300 disabled:opacity-65"
+                            />
+                          </div>
+
+                          <div className="lg:col-span-2">
+                            <label className="block text-[10px] font-bold text-emerald-200 mb-1">
+                              {isAr ? 'حالة التحصيل' : 'Collection Status'}
+                            </label>
+                            <select
+                              disabled={Boolean(ticket.postedToFinance) || isBusy}
+                              value={draftCommStatus}
+                              onChange={(e) =>
+                                setCommStatusDrafts((prev) => ({
+                                  ...prev,
+                                  [ticket.id]: e.target.value as DealCommissionStatus,
+                                }))
+                              }
+                              className="w-full h-8 px-2 rounded-lg bg-[#052E1C] border border-white/20 text-[11px] font-bold text-white focus:outline-none focus:border-amber-300 disabled:opacity-65"
+                            >
+                              <option value="pending">{COMMISSION_STATUS_META.pending.ar}</option>
+                              <option value="settling">{COMMISSION_STATUS_META.settling.ar}</option>
+                              <option value="collected">{COMMISSION_STATUS_META.collected.ar}</option>
+                            </select>
+                          </div>
+
+                          <div className="lg:col-span-5 flex flex-wrap items-center justify-end gap-2">
+                            <div className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-[11px] font-mono-tabular flex items-center gap-1.5">
+                              <span className="font-extrabold text-amber-300">
+                                {formatUsd(liveCommUsd)}
+                              </span>
+                              <span className="text-white/35">|</span>
+                              <span className="text-emerald-200">
+                                {formatSyp(liveCommSyp, isAr)}
+                              </span>
+                            </div>
+
+                            {ticket.postedToFinance ? (
+                              <span className="h-8 px-3 rounded-lg bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-[11px] font-extrabold inline-flex items-center gap-1 whitespace-nowrap">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                {isAr ? 'مُرحّلة للسجل المالي ✅' : 'Posted to Finance ✅'}
+                              </span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleSaveTicketSettlement(ticket)}
+                                  className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                                >
+                                  <Save className="w-3 h-3 shrink-0" />
+                                  <span>{isAr ? 'حفظ التسوية' : 'Save'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy || !validInputs}
+                                  onClick={() => void handlePostDealCommissionToFinance(ticket)}
+                                  className="h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+                                >
+                                  <DollarSign className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    {isAr
+                                      ? 'ترحيل العمولة إلى السجل المالي'
+                                      : 'Post to Finance'}
+                                  </span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}

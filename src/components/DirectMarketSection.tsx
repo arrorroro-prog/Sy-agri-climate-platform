@@ -55,6 +55,7 @@ import {
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl, compressMarketImage } from '../utils/imageCompress';
 import { useArabicTts } from '../utils/arabicTts';
+import { MarketDealTicketModal } from './MarketDealTicketModal';
 import { ReserveQuantityModal } from './ReserveQuantityModal';
 import {
   SheetMarketPriceRow,
@@ -145,6 +146,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const [sheetCropFilter, setSheetCropFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
   const [reserveTarget, setReserveTarget] = useState<MarketListingRecord | null>(null);
+  const [ticketTarget, setTicketTarget] = useState<MarketListingRecord | null>(null);
 
   // Live Google Sheets CSV sync state
   const normalizedCsvUrl = useMemo(
@@ -717,25 +719,12 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       typeof item.pricePerKgSyp === 'number' && item.pricePerKgSyp > 0
         ? `${formatSypPrice(item.pricePerKgSyp, isAr)} / ${isAr ? 'كغ' : 'kg'}`
         : item.pricePerTon;
-    const waMessage = isDemand
-      ? isAr
-        ? `مرحباً ${item.sellerName}، لدي محصول (${meta.ar}) متوفر لتلبية طلب الشراء الخاص بكم (${displayQty}) المنشور عبر بورصة المحاصيل السورية.`
-        : `Hello ${item.sellerName}, I can supply ${meta.en} for your buy request (${displayQty}) on the Syrian Crop Exchange.`
-      : isAr
-        ? `مرحباً ${item.sellerName}، شاهدت عرضك لـ (${meta.ar} - ${displayQty} بسعر ${displayPrice}) عبر بورصة المحاصيل السورية وأرغب بالتواصل.`
-        : `Hello ${item.sellerName}, I saw your ${meta.en} listing (${displayQty} @ ${displayPrice}) on the Syrian Crop Exchange.`;
-    // CRITICAL: Never expose direct seller phone for Admin-verified brokered deals!
-    const waUrl =
-      !isAdminVerifiedDeal && item.whatsappPhone
-        ? buildWhatsAppUrl(item.whatsappPhone, waMessage)
-        : null;
+    // CRITICAL: NEVER expose direct seller phone/WhatsApp in ANY public Market listing card!
     const elsoDealMessage = isAr
-      ? `مرحباً إدارة ELSO، أرغب بطلب إتمام الصفقة الموثقة رقم (${item.dealCode || 'ELSO-DEAL'}) — ${meta.ar} (${displayQty}) في محافظة ${gov.nameAr}.`
-      : `Hello ELSO Admin, I would like to complete verified deal (${item.dealCode || 'ELSO-DEAL'}) — ${meta.en} (${displayQty}) in ${gov.nameEn}.`;
+      ? `مرحباً إدارة ELSO، أرغب بطلب إتمام الصفقة (${item.dealCode || meta.ar}) — ${meta.ar} (${displayQty}) في محافظة ${gov.nameAr}.`
+      : `Hello ELSO Admin, I would like to complete deal (${item.dealCode || meta.en}) — ${meta.en} (${displayQty}) in ${gov.nameEn}.`;
     const elsoAdminWaUrl =
-      isAdminVerifiedDeal && adminWhatsappPhone
-        ? buildWhatsAppUrl(adminWhatsappPhone, elsoDealMessage)
-        : null;
+      adminWhatsappPhone ? buildWhatsAppUrl(adminWhatsappPhone, elsoDealMessage) : null;
     const fbQuote = buildFacebookPromoText(item);
     const fbShareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
       PLATFORM_SHARE_URL
@@ -1047,72 +1036,40 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                     {isAr ? '🔒 تم إغلاق الصفقة بنجاح' : '🔒 Deal Closed Successfully'}
                   </span>
                 </button>
-              ) : isAdminVerifiedDeal ? (
-                elsoAdminWaUrl ? (
-                  <a
-                    href={elsoAdminWaUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex-1 px-3.5 py-2.5 rounded-lg gloss-emerald text-white text-xs font-extrabold flex items-center justify-center gap-1.5 transition-opacity hover:opacity-95 whitespace-nowrap"
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setTicketTarget(item)}
+                    className="flex-1 px-3.5 py-2.5 rounded-lg gloss-emerald text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-opacity hover:opacity-95 whitespace-nowrap"
                   >
                     <BadgeCheck className="w-4 h-4 shrink-0" />
                     <span>
-                      {isAr ? 'اطلب إتمام الصفقة عبر ELSO' : 'Complete Deal via ELSO'}
+                      {isAr ? 'طلب إتمام الصفقة عبر ELSO' : 'Complete Deal via ELSO'}
                     </span>
-                  </a>
-                ) : (
+                  </button>
                   <button
                     type="button"
                     onClick={() => onStartMarketChat(item)}
-                    className="flex-1 px-3.5 py-2.5 rounded-lg gloss-emerald text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="px-3 py-2.5 rounded-lg border border-[#052E1C]/20 hover:bg-[#FBF9F5] text-[#052E1C] text-xs font-bold flex items-center justify-center gap-1 cursor-pointer shrink-0"
+                    title={isAr ? 'شات التفاوض الموجه' : 'Guided Trade Chat'}
                   >
-                    <BadgeCheck className="w-4 h-4 shrink-0" />
-                    <span>
-                      {isAr ? 'اطلب إتمام الصفقة عبر ELSO' : 'Complete Deal via ELSO'}
-                    </span>
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span className="sm:hidden lg:inline">{isAr ? 'محادثة' : 'Chat'}</span>
                   </button>
-                )
-              ) : waUrl ? (
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex-1 px-3.5 py-2.5 rounded-lg bg-[#052E1C] hover:bg-[#0B3B24] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                >
-                  <MessageCircle className="w-4 h-4 text-emerald-300 shrink-0" />
-                  <span>
-                    {isDemand
-                      ? isAr
-                        ? 'تواصل مع التاجر عبر واتساب'
-                        : 'WhatsApp Merchant'
-                      : isAr
-                        ? 'تواصل عبر واتساب'
-                        : 'WhatsApp Contact'}
-                  </span>
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onStartMarketChat(item)}
-                  className="flex-1 px-3.5 py-2.5 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                >
-                  <MessageSquare className="w-4 h-4 shrink-0" />
-                  <span>{isAr ? 'تواصل عبر المنصة' : 'Platform Chat'}</span>
-                </button>
-              )}
-
-              {!isDealClosed && !isAdminVerifiedDeal && waUrl && (
-                <button
-                  type="button"
-                  onClick={() => onStartMarketChat(item)}
-                  className="px-3 py-2.5 rounded-lg border border-[#052E1C]/20 hover:bg-[#FBF9F5] text-[#052E1C] text-xs font-bold flex items-center justify-center gap-1 cursor-pointer shrink-0"
-                  title={isAr ? 'شات التفاوض الموجه' : 'Guided Trade Chat'}
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span className="sm:hidden lg:inline">{isAr ? 'محادثة' : 'Chat'}</span>
-                </button>
+                </>
               )}
             </div>
+            {!isDealClosed && elsoAdminWaUrl && (
+              <p className="text-[10px] text-[#052E1C]/60 flex items-center justify-center gap-1">
+                <Lock className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                <span>
+                  {isAr
+                    ? 'أرقام الهواتف محجوبة لحماية الخصوصية ويُنسّق التواصل عبر تذكرة رسمية.'
+                    : 'Phones are masked for privacy and coordinated via official ticket.'}
+                </span>
+              </p>
+            )}
 
             {!isDemand && (
               <a
@@ -1589,6 +1546,11 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                   dir="ltr"
                   className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-sm font-mono-tabular text-start"
                 />
+                <p className="text-[10px] text-emerald-800 font-semibold">
+                  {isAr
+                    ? '🔒 يُحفظ هذا الرقم سرياً لدى الإدارة ولا يُعرض للعامة في بطاقة الإعلان.'
+                    : '🔒 Kept confidential for Admin only; never shown publicly.'}
+                </p>
               </div>
 
               <div className="space-y-1">
@@ -2306,7 +2268,18 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           defaultBuyerName={approvedRole?.displayName || user?.displayName || ''}
           shippingRatesCsvUrl={shippingRatesCsvUrl}
           exchangeRateSyp={exchangeRateSyp}
+          adminWhatsappPhone={adminWhatsappPhone}
           onClose={() => setReserveTarget(null)}
+        />
+      )}
+
+      {ticketTarget && (
+        <MarketDealTicketModal
+          lang={lang}
+          listing={ticketTarget}
+          defaultName={approvedRole?.displayName || user?.displayName || ''}
+          adminWhatsappPhone={adminWhatsappPhone}
+          onClose={() => setTicketTarget(null)}
         />
       )}
     </section>

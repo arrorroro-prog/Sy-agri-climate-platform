@@ -1,32 +1,31 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { CheckCircle2, Handshake, Lock, Send, ShieldCheck, UserCheck } from 'lucide-react';
-import { Language } from '../types';
+import { CoverageScope, EntityType, Language } from '../types';
 import { SYRIA_GOVERNORATES } from '../data/syriaData';
+import {
+  UNIFIED_PARTNER_CATEGORIES,
+  resolveOptionalGpsCoordinates,
+} from '../data/partnerCategories';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
-
-type QuickJoinRole = 'farmer' | 'farmland' | 'merchant' | 'pharmacy' | 'solar_provider';
+import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
 
 interface PublicPartnerJoinCardProps {
   lang: Language;
   defaultGovernorateId: string;
+  defaultRequestedRole?: EntityType;
+  preselectSeq?: number;
   onStaffLoginAdmin: () => void;
   onStaffLoginDataEntry: () => void;
   onOpenPrivacyPolicy?: () => void;
   signedInEmail?: string | null;
 }
 
-const ROLE_OPTIONS: { id: QuickJoinRole; ar: string; en: string }[] = [
-  { id: 'farmer', ar: 'مزارع', en: 'Farmer' },
-  { id: 'farmland', ar: 'أرض زراعية', en: 'Agricultural Land' },
-  { id: 'merchant', ar: 'تاجر', en: 'Merchant' },
-  { id: 'pharmacy', ar: 'صيدلية زراعية / مهندس', en: 'Agri Pharmacy / Engineer' },
-  { id: 'solar_provider', ar: 'شركة أو مهندس طاقة شمسية', en: 'Solar Energy Company / Engineer' },
-];
-
 export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
   lang,
   defaultGovernorateId,
+  defaultRequestedRole,
+  preselectSeq = 0,
   onStaffLoginAdmin,
   onStaffLoginDataEntry,
   onOpenPrivacyPolicy,
@@ -39,11 +38,34 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
       ? defaultGovernorateId
       : 'damascus'
   );
-  const [requestedRole, setRequestedRole] = useState<QuickJoinRole>('farmer');
+  const [requestedRole, setRequestedRole] = useState<EntityType>(
+    defaultRequestedRole || 'farmer'
+  );
   const [phone, setPhone] = useState('');
+  const [coverageScope, setCoverageScope] = useState<CoverageScope>(
+    defaultRequestedRole === 'factory' || defaultRequestedRole === 'transport'
+      ? 'national'
+      : 'governorate'
+  );
+  const [latInput, setLatInput] = useState('');
+  const [lngInput, setLngInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitted, setSubmitted] = useState(false);
+
+  useEffect(() => {
+    if (preselectSeq > 0 && defaultRequestedRole) {
+      setRequestedRole(defaultRequestedRole);
+      setSubmitted(false);
+      setCoverageScope(
+        defaultRequestedRole === 'factory' || defaultRequestedRole === 'transport'
+          ? 'national'
+          : defaultRequestedRole === 'farmer'
+            ? 'local'
+            : 'governorate'
+      );
+    }
+  }, [defaultRequestedRole, preselectSeq]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,21 +90,37 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
       return;
     }
 
+    const safeGovId = SYRIA_GOVERNORATES.some((g) => g.id === governorateId)
+      ? governorateId
+      : 'damascus';
+    const gpsResult = resolveOptionalGpsCoordinates(latInput, lngInput, safeGovId, isAr);
+    if (!gpsResult.ok) {
+      setErrorMsg(gpsResult.error || (isAr ? 'تحقق من إحداثيات GPS.' : 'Invalid GPS coordinates.'));
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await addDoc(collection(db, 'partnerJoinRequests'), {
+      const payload: Record<string, unknown> = {
         fullName: cleanName,
-        governorateId: SYRIA_GOVERNORATES.some((g) => g.id === governorateId)
-          ? governorateId
-          : 'damascus',
+        governorateId: safeGovId,
         requestedRole,
         phone: cleanPhone,
+        coverageScope,
         status: 'new',
         createdAt: serverTimestamp(),
-      });
+      };
+      if (gpsResult.hasExplicitCoords && typeof gpsResult.lat === 'number' && typeof gpsResult.lng === 'number') {
+        payload.lat = gpsResult.lat;
+        payload.lng = gpsResult.lng;
+      }
+
+      await addDoc(collection(db, 'partnerJoinRequests'), payload);
       setSubmitted(true);
       setFullName('');
       setPhone('');
+      setLatInput('');
+      setLngInput('');
     } catch (err) {
       setErrorMsg(
         isAr
@@ -186,12 +224,12 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
                 </label>
                 <select
                   value={requestedRole}
-                  onChange={(e) => setRequestedRole(e.target.value as QuickJoinRole)}
+                  onChange={(e) => setRequestedRole(e.target.value as EntityType)}
                   className="w-full h-11 px-3.5 rounded-xl border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-semibold focus:outline-none focus:border-emerald-600"
                 >
-                  {ROLE_OPTIONS.map((opt) => (
+                  {UNIFIED_PARTNER_CATEGORIES.map((opt) => (
                     <option key={opt.id} value={opt.id}>
-                      {isAr ? opt.ar : opt.en}
+                      {isAr ? opt.labelAr : opt.labelEn}
                     </option>
                   ))}
                 </select>
@@ -214,6 +252,17 @@ export const PublicPartnerJoinCard: React.FC<PublicPartnerJoinCardProps> = ({
                 />
               </div>
             </div>
+
+            <PartnerGpsCoverageFields
+              lang={lang}
+              coverageScope={coverageScope}
+              onChangeCoverageScope={setCoverageScope}
+              latInput={latInput}
+              lngInput={lngInput}
+              onChangeLat={setLatInput}
+              onChangeLng={setLngInput}
+              idPrefix="public-join-geo"
+            />
 
             {errorMsg && (
               <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-800">

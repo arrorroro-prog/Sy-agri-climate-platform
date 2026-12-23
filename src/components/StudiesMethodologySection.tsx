@@ -374,21 +374,21 @@ export const StudiesMethodologySection: React.FC<StudiesMethodologySectionProps>
 
           <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold leading-tight tracking-tight text-white">
             {isAr
-              ? 'المنهجية العلمية والدراسة الإدارية والمالية المتكاملة'
-              : 'Integrated Scientific, Administrative & Financial Methodology'}
+              ? 'منظومة الدراسات التطبيقية: الاقتصاد الإداري، الإدارة الرشيقة، وعلوم البيانات'
+              : 'Applied Studies Framework: Managerial Economics, Agile & Data Science'}
           </h1>
 
           <p className="text-sm sm:text-base text-white/85 leading-relaxed max-w-3xl">
             {isAr
-              ? 'يستند هذا المشروع إلى تكامل علم البيانات والنمذجة المالية الحديثة لتحويل إدارة القطاع الزراعي والوساطة التجارية في سوريا من الاجتهاد الفردي إلى منظومة رقمية محكومة بمؤشرات أداء دقيقة (KPIs)، وصلاحيات معزولة (RBAC)، وتكاليف محمية من تقلبات الأسعار.'
-              : 'This platform combines applied data science and financial modeling to transform Syrian agricultural operations and brokerage from intuition-driven workflows into a governed, KPI-driven system with strict RBAC and volatility-resistant pricing.'}
+              ? 'إطار علمي متكامل يدمج النمذجة المالية، تحليل البيانات، والنهج التكراري المرن لضمان استدامة النمو وحماية العوائد.'
+              : 'An integrated scientific framework combining financial modeling, data analytics, and iterative agile execution to ensure sustainable growth and protected margins.'}
           </p>
 
           {/* Compact Key Framework Numbers */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
             {[
-              { val: '5', lblAr: 'محاور علمية متكاملة', lblEn: 'Core Pillars' },
-              { val: '3', lblAr: 'مراحل ضبط جودة وتوثيق', lblEn: 'Verification Stages' },
+              { val: '3', lblAr: 'مجالات علمية واقتصادية رئيسية', lblEn: 'Scientific Domains' },
+              { val: '5', lblAr: 'محاور تنفيذية تفصيلية', lblEn: 'Detailed Pillars' },
               { val: '14', lblAr: 'محافظة ضمن النطاق', lblEn: 'Syrian Governorates' },
               { val: '4', lblAr: 'أسابيع خارطة تنفيذ رشيقة', lblEn: 'Week Agile Roadmap' },
             ].map((item) => (
@@ -448,6 +448,120 @@ export const StudiesMethodologySection: React.FC<StudiesMethodologySectionProps>
             )}
           </div>
         </div>
+      </div>
+
+      {/* 3 Core Scientific & Economic Classification Cards */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <button
+          type="button"
+          onClick={() => jumpToPillar('costs')}
+          className="text-start rounded-2xl bg-white border-2 border-amber-400/55 hover:border-amber-500 p-5 shadow-xs hover:shadow-md transition-all cursor-pointer flex flex-col gap-3 group"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <Calculator className="w-5 h-5" />
+            </div>
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-extrabold whitespace-nowrap">
+              {isAr ? 'المحور الأول' : 'Domain 01'}
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-base sm:text-lg font-extrabold text-[#052E1C] group-hover:text-amber-800 transition-colors leading-snug">
+              {isAr ? 'الاقتصاد الإداري والنمذجة المالية' : 'Managerial Economics & Financial Modeling'}
+            </h2>
+            <div dir="ltr" className="text-[11px] font-bold font-mono-tabular text-amber-700 text-start">
+              Managerial Economics
+            </div>
+            <p className="text-xs sm:text-sm text-[#052E1C]/80 leading-relaxed pt-1">
+              {isAr
+                ? 'يعرض دراسة تكلفة دورة حياة المنتج (PLCC)، معادلة التسعير الديناميكية، ونقطة التعادل.'
+                : 'Covers Product Life Cycle Costing (PLCC), dynamic reverse-division pricing, and break-even analysis.'}
+            </p>
+          </div>
+          <div className="mt-auto pt-3 border-t border-[#052E1C]/10 flex flex-wrap gap-1.5 text-[11px] font-bold text-[#052E1C]/75">
+            <span className="px-2 py-0.5 rounded-md bg-[#FBF9F5] border border-[#052E1C]/10">PLCC</span>
+            <span className="px-2 py-0.5 rounded-md bg-[#FBF9F5] border border-[#052E1C]/10">
+              {isAr ? 'التسعير الديناميكي' : 'Dynamic Pricing'}
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-[#FBF9F5] border border-[#052E1C]/10">
+              {isAr ? 'نقطة التعادل CVP' : 'Break-Even CVP'}
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => jumpToPillar('agile')}
+          className="text-start rounded-2xl bg-white border-2 border-emerald-500/45 hover:border-emerald-600 p-5 shadow-xs hover:shadow-md transition-all cursor-pointer flex flex-col gap-3 group"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="w-11 h-11 rounded-2xl gloss-emerald text-white flex items-center justify-center shrink-0 shadow-xs">
+              <RefreshCw className="w-5 h-5" />
+            </div>
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-extrabold whitespace-nowrap">
+              {isAr ? 'المحور الثاني' : 'Domain 02'}
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-base sm:text-lg font-extrabold text-[#052E1C] group-hover:text-emerald-800 transition-colors leading-snug">
+              {isAr ? 'الإدارة الرشيقة وحوكمة العمليات' : 'Agile Management & Operations Governance'}
+            </h2>
+            <div dir="ltr" className="text-[11px] font-bold font-mono-tabular text-emerald-700 text-start">
+              Agile &amp; Lean Approach
+            </div>
+            <p className="text-xs sm:text-sm text-[#052E1C]/80 leading-relaxed pt-1">
+              {isAr
+                ? 'يعرض النهج التكراري (Sprints)، نظام الاعتماد الثلاثي، وخارطة التوسع المستقبلية للفريق.'
+                : 'Covers iterative Sprints, the 3-stage verification workflow, and the team scaling roadmap.'}
+            </p>
+          </div>
+          <div className="mt-auto pt-3 border-t border-[#052E1C]/10 flex flex-wrap gap-1.5 text-[11px] font-bold text-[#052E1C]/75">
+            <span className="px-2 py-0.5 rounded-md bg-[#FBF9F5] border border-[#052E1C]/10">Sprints</span>
+            <span className="px-2 py-0.5 rounded-md bg-[#FBF9F5] border border-[#052E1C]/10">
+              {isAr ? 'الاعتماد الثلاثي' : '3-Stage Approval'}
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-[#FBF9F5] border border-[#052E1C]/10">
+              {isAr ? 'خارطة التوسع' : 'Scaling Roadmap'}
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => jumpToPillar('quality')}
+          className="text-start rounded-2xl bg-white border-2 border-sky-500/45 hover:border-sky-600 p-5 shadow-xs hover:shadow-md transition-all cursor-pointer flex flex-col gap-3 group"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-[#052E1C] text-emerald-300 flex items-center justify-center shrink-0 shadow-xs">
+              <BarChart3 className="w-5 h-5" />
+            </div>
+            <span className="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[11px] font-extrabold whitespace-nowrap">
+              {isAr ? 'المحور الثالث' : 'Domain 03'}
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-base sm:text-lg font-extrabold text-[#052E1C] group-hover:text-sky-800 transition-colors leading-snug">
+              {isAr ? 'علوم البيانات واقتصاديات المنصات' : 'Data Science & Platform Economics'}
+            </h2>
+            <div dir="ltr" className="text-[11px] font-bold font-mono-tabular text-sky-700 text-start">
+              Data Science &amp; Platform Economics
+            </div>
+            <p className="text-xs sm:text-sm text-[#052E1C]/80 leading-relaxed pt-1">
+              {isAr
+                ? 'يعرض تحليل سلاسل التوريد، مؤشرات الأداء (KPIs)، ونظام حماية الصفقات والوساطة.'
+                : 'Covers supply-chain analytics, KPI measurement frameworks, and Deal Ticket brokerage protection.'}
+            </p>
+          </div>
+          <div className="mt-auto pt-3 border-t border-[#052E1C]/10 flex flex-wrap gap-1.5 text-[11px] font-bold text-[#052E1C]/75">
+            <span className="px-2 py-0.5 rounded-md bg-[#FBF9F5] border border-[#052E1C]/10">
+              {isAr ? 'تحليل سلاسل التوريد' : 'Supply Chain'}
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-[#FBF9F5] border border-[#052E1C]/10">KPIs</span>
+            <span className="px-2 py-0.5 rounded-md bg-[#FBF9F5] border border-[#052E1C]/10">
+              {isAr ? 'حماية الصفقات' : 'Deal Protection'}
+            </span>
+          </div>
+        </button>
       </div>
 
       {/* PILLAR 1: Data-Driven Agile Management */}

@@ -12,6 +12,11 @@ import {
   PlusCircle,
   Sparkles,
   Trash2,
+  UserCheck,
+  Sun,
+  Store,
+  Factory,
+  Truck,
 } from 'lucide-react';
 import {
   CropType,
@@ -28,12 +33,105 @@ import {
   latLngToSvg,
 } from '../data/syriaData';
 import {
+  PartnerCategoryMeta,
+  UNIFIED_PARTNER_CATEGORIES,
+  UnifiedPartnerCategoryId,
+  getCoverageScopeLabel,
+  getPartnerCategoryMeta,
+  normalizeCategoryId,
+} from '../data/partnerCategories';
+import {
   SCENIC_CATEGORY_LABELS,
   SYRIA_SCENIC_SPOTS,
   ScenicCategory,
   ScenicSpot,
   getGovernorateScenicGradient,
 } from '../data/syriaScenicData';
+
+function renderCategoryLucideIcon(
+  glyph: PartnerCategoryMeta['glyph'],
+  className = 'w-3.5 h-3.5 shrink-0'
+) {
+  switch (glyph) {
+    case 'sprout':
+      return <Sprout className={className} />;
+    case 'cross':
+      return <Stethoscope className={className} />;
+    case 'compass':
+      return <UserCheck className={className} />;
+    case 'sun':
+      return <Sun className={className} />;
+    case 'store':
+      return <Store className={className} />;
+    case 'factory':
+      return <Factory className={className} />;
+    case 'truck':
+      return <Truck className={className} />;
+  }
+}
+
+function renderSvgPinGlyph(glyph: PartnerCategoryMeta['glyph']) {
+  switch (glyph) {
+    case 'sprout':
+      return (
+        <g fill="none" stroke="#FFFFFF" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M0 4V-1.5" />
+          <path d="M0 0.5C0 -2.2 -3.6 -3.1 -4 -0.4C-4.3 1.4 -1.8 2 0 0.5Z" fill="#FFFFFF" stroke="none" />
+          <path d="M0 -0.5C0 -3.2 3.6 -4.1 4 -1.4C4.3 0.4 1.8 1 0 -0.5Z" fill="#FFFFFF" stroke="none" />
+        </g>
+      );
+    case 'cross':
+      return (
+        <g fill="#FFFFFF">
+          <rect x="-1.4" y="-4" width="2.8" height="8" rx="0.7" />
+          <rect x="-4" y="-1.4" width="8" height="2.8" rx="0.7" />
+        </g>
+      );
+    case 'compass':
+      return (
+        <g fill="none" stroke="#FFFFFF" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="0" cy="-2" r="2" fill="#FFFFFF" stroke="none" />
+          <path d="M-3.5 4C-3.5 1.8 -2 0.8 0 0.8C2 0.8 3.5 1.8 3.5 4" />
+        </g>
+      );
+    case 'sun':
+      return (
+        <g stroke="#FFFFFF" strokeWidth="1.2" strokeLinecap="round">
+          <circle cx="0" cy="0" r="2.2" fill="#FFFFFF" stroke="none" />
+          <line x1="0" y1="-4.4" x2="0" y2="-3.1" />
+          <line x1="0" y1="3.1" x2="0" y2="4.4" />
+          <line x1="-4.4" y1="0" x2="-3.1" y2="0" />
+          <line x1="3.1" y1="0" x2="4.4" y2="0" />
+          <line x1="-3.1" y1="-3.1" x2="-2.2" y2="-2.2" />
+          <line x1="2.2" y1="2.2" x2="3.1" y2="3.1" />
+          <line x1="3.1" y1="-3.1" x2="2.2" y2="-2.2" />
+          <line x1="-2.2" y1="2.2" x2="-3.1" y2="3.1" />
+        </g>
+      );
+    case 'store':
+      return (
+        <g fill="#FFFFFF">
+          <path d="M-4.2 -1.2L-3.2 -4H3.2L4.2 -1.2C4.2 -0.3 3.4 0.3 2.5 0.3C1.8 0.3 1.2 -0.1 0.9 -0.6C0.6 -0.1 0 0.3 -0.7 0.3C-1.4 0.3 -2 -0.1 -2.3 -0.6C-2.6 -0.1 -3.1 0.3 -3.5 0.3C-4 0.3 -4.2 -0.3 -4.2 -1.2Z" />
+          <rect x="-3.4" y="0.9" width="6.8" height="3.1" rx="0.5" />
+        </g>
+      );
+    case 'factory':
+      return (
+        <g fill="#FFFFFF">
+          <path d="M-4 4V-0.5L-1.2 1.2V-0.5L1.6 1.2V-4H3.8V4Z" />
+        </g>
+      );
+    case 'truck':
+      return (
+        <g fill="#FFFFFF">
+          <rect x="-4.4" y="-2.5" width="5.2" height="4.4" rx="0.6" />
+          <path d="M1.1 -1H3.2L4.4 0.7V1.9H1.1Z" />
+          <circle cx="-2.4" cy="2.9" r="1.2" fill="#042316" stroke="#FFFFFF" strokeWidth="0.9" />
+          <circle cx="2.7" cy="2.9" r="1.2" fill="#042316" stroke="#FFFFFF" strokeWidth="0.9" />
+        </g>
+      );
+  }
+}
 
 const USER_SCENIC_STORAGE_KEY = 'syria_agri_user_scenic_spots_v1';
 
@@ -188,6 +286,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
   const [mapMode, setMapMode] = useState<'crops' | 'scenic'>('crops');
   const [cropFilter, setCropFilter] = useState<CropType | 'all'>('all');
   const [seasonFilter, setSeasonFilter] = useState<SeasonType>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | UnifiedPartnerCategoryId>('all');
   const [selectedMarker, setSelectedMarker] = useState<MapMarkerRecord | null>(null);
 
   // Scenic Mode State (2-Level Exploration + 4 Categories + User-Shared Spots)
@@ -279,7 +378,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
     return ids;
   }, [cropFilter, seasonFilter]);
 
-  const filteredMarkers = useMemo(() => {
+  const baseFilteredMarkers = useMemo(() => {
     return markers.filter((m) => {
       if (!m.isActive) return false;
       const cropMatch =
@@ -288,6 +387,23 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
       return cropMatch && seasonMatch;
     });
   }, [markers, cropFilter, seasonFilter]);
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<UnifiedPartnerCategoryId, number>();
+    UNIFIED_PARTNER_CATEGORIES.forEach((c) => counts.set(c.id, 0));
+    baseFilteredMarkers.forEach((m) => {
+      const id = normalizeCategoryId(m.entityType);
+      counts.set(id, (counts.get(id) || 0) + 1);
+    });
+    return counts;
+  }, [baseFilteredMarkers]);
+
+  const filteredMarkers = useMemo(() => {
+    if (categoryFilter === 'all') return baseFilteredMarkers;
+    return baseFilteredMarkers.filter(
+      (m) => normalizeCategoryId(m.entityType) === categoryFilter
+    );
+  }, [baseFilteredMarkers, categoryFilter]);
 
   const govMarkers = useMemo(
     () => filteredMarkers.filter((m) => m.governorateId === selectedGov.id),
@@ -665,19 +781,70 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
           >
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-100/85 mb-3">
               {mapMode === 'crops' ? (
-                <div className="flex items-center gap-4 flex-wrap">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-sm bg-[#10B981] inline-block" />
-                    {isAr ? 'محافظة مطابقة للفلتر' : 'Matching Governorate'}
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-full bg-amber-400 border border-white inline-block" />
-                    {isAr ? 'مزارع معتمد' : 'Approved Farmer'}
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-full bg-cyan-300 border border-white inline-block" />
-                    {isAr ? 'صيدلية زراعية / مهندس' : 'Agri Pharmacy / Engineer'}
-                  </span>
+                <div className="flex flex-col gap-2 w-full">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-emerald-200 inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#10B981] inline-block" />
+                      {isAr ? 'مفتاح الخريطة (7 فئات موحّدة — اضغط للتصفية)' : 'Map Legend (7 Unified Categories — click to filter)'}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {categoryFilter !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCategoryFilter('all');
+                            setSelectedMarker(null);
+                          }}
+                          className="text-[10px] font-bold text-amber-200 hover:text-amber-100 underline cursor-pointer"
+                        >
+                          {isAr ? 'عرض الكل' : 'Show All'}
+                        </button>
+                      )}
+                      <span className="font-mono-tabular text-emerald-200">
+                        {isAr
+                          ? `${filteredMarkers.length} موقع معتمد على الخريطة`
+                          : `${filteredMarkers.length} approved pins`}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {UNIFIED_PARTNER_CATEGORIES.map((cat) => {
+                      const count = categoryCounts.get(cat.id) || 0;
+                      const isActive = categoryFilter === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => {
+                            setCategoryFilter((prev) => (prev === cat.id ? 'all' : cat.id));
+                            setSelectedMarker(null);
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-bold transition-colors cursor-pointer ${
+                            isActive
+                              ? 'bg-[#FBF9F5] text-[#052E1C] border-white shadow-sm'
+                              : 'bg-[#042316]/80 text-emerald-50/90 border-white/15 hover:border-white/35'
+                          }`}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-full inline-flex items-center justify-center text-white border border-white/80 shrink-0"
+                            style={{ backgroundColor: cat.color }}
+                          >
+                            {renderCategoryLucideIcon(cat.glyph, 'w-2.5 h-2.5')}
+                          </span>
+                          <span className="whitespace-nowrap">
+                            {isAr ? cat.shortAr : cat.shortEn}
+                          </span>
+                          <span
+                            className={`font-mono-tabular px-1 rounded text-[9px] ${
+                              isActive ? 'bg-[#052E1C]/10 text-[#052E1C]' : 'bg-white/10 text-emerald-200'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
                 <div className="flex items-center gap-4 flex-wrap">
@@ -696,19 +863,17 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                 </div>
               )}
 
-              <span className="font-mono-tabular text-emerald-200">
-                {mapMode === 'crops'
-                  ? isAr
-                    ? `${filteredMarkers.length} موقع معتمد على الخريطة`
-                    : `${filteredMarkers.length} approved pins`
-                  : isAr
+              {mapMode === 'scenic' && (
+                <span className="font-mono-tabular text-emerald-200">
+                  {isAr
                     ? zoomedGovId
                       ? `${govScenicSpots.length} نقاط في ${selectedGov.nameAr}`
                       : `${allScenicSpots.length} معلم طبيعي وسياحي`
                     : zoomedGovId
                       ? `${govScenicSpots.length} sites in ${selectedGov.nameEn}`
                       : `${allScenicSpots.length} scenic sites`}
-              </span>
+                </span>
+              )}
             </div>
 
             <div className="relative w-full aspect-[4/3] bg-[#042316] rounded-xl border border-emerald-500/20 overflow-hidden">
@@ -861,12 +1026,12 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   );
                 })}
 
-                {/* CROPS MODE MARKERS */}
+                {/* CROPS MODE MARKERS (7 Unified Partner Categories: Distinct Color + SVG Icon) */}
                 {mapMode === 'crops' &&
                   filteredMarkers.map((marker) => {
                     const pos = latLngToSvg(marker.lat, marker.lng);
                     const isFocused = selectedMarker?.id === marker.id;
-                    const isPharmacy = marker.entityType === 'pharmacy';
+                    const catMeta = getPartnerCategoryMeta(marker.entityType);
                     return (
                       <g
                         key={marker.id}
@@ -878,17 +1043,27 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                         }}
                         className="cursor-pointer"
                       >
+                        <title>
+                          {`${marker.displayName} — ${isAr ? catMeta.labelAr : catMeta.labelEn}${
+                            marker.coverageScope
+                              ? ` (${getCoverageScopeLabel(marker.coverageScope, isAr, true)})`
+                              : ''
+                          }`}
+                        </title>
                         <circle
-                          r={isFocused ? 12 : 8}
-                          fill={isPharmacy ? '#22D3EE' : '#FBBF24'}
-                          fillOpacity={0.28}
+                          r={isFocused ? 17 : 13}
+                          fill={catMeta.ringColor}
+                          fillOpacity={isFocused ? 0.42 : 0.24}
                         />
                         <circle
-                          r={isFocused ? 7 : 5.5}
-                          fill={isPharmacy ? '#06B6D4' : '#F59E0B'}
+                          r={isFocused ? 11.5 : 9.5}
+                          fill={catMeta.color}
                           stroke="#FBF9F5"
-                          strokeWidth="1.8"
+                          strokeWidth={isFocused ? 2.4 : 1.7}
                         />
+                        <g transform={`scale(${isFocused ? 1.15 : 0.96})`}>
+                          {renderSvgPinGlyph(catMeta.glyph)}
+                        </g>
                       </g>
                     );
                   })}
@@ -1125,62 +1300,57 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   </div>
 
                   {/* Selected Crop Pin Detail */}
-                  {selectedMarker && (
-                    <div className="mt-4 p-4 rounded-xl bg-emerald-50/70 border border-emerald-600/25">
-                      <div className="flex items-center justify-between gap-2 text-xs font-bold text-emerald-800 mb-1">
-                        <span className="flex items-center gap-1.5">
-                          {selectedMarker.entityType === 'pharmacy' ? (
-                            <Stethoscope className="w-3.5 h-3.5" />
-                          ) : (
-                            <Sprout className="w-3.5 h-3.5" />
+                  {selectedMarker && (() => {
+                    const selMeta = getPartnerCategoryMeta(selectedMarker.entityType);
+                    return (
+                      <div className="mt-4 p-4 rounded-xl bg-emerald-50/70 border border-emerald-600/25">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold mb-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border ${selMeta.lightBadgeClass}`}
+                          >
+                            <span
+                              className="w-4 h-4 rounded-full inline-flex items-center justify-center text-white shrink-0"
+                              style={{ backgroundColor: selMeta.color }}
+                            >
+                              {renderCategoryLucideIcon(selMeta.glyph, 'w-2.5 h-2.5')}
+                            </span>
+                            <span>{isAr ? selMeta.labelAr : selMeta.labelEn}</span>
+                          </span>
+                          <span dir="ltr" className="font-mono-tabular text-[#052E1C]/60">
+                            {selectedMarker.lat.toFixed(4)}, {selectedMarker.lng.toFixed(4)}
+                          </span>
+                        </div>
+                        <h4 className="text-base font-extrabold text-[#052E1C]">
+                          {selectedMarker.displayName}
+                        </h4>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {selectedMarker.coverageScope && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-[#052E1C]/15 text-[10px] font-bold text-[#052E1C]">
+                              <Compass className="w-3 h-3 text-emerald-700 shrink-0" />
+                              <span>
+                                {isAr ? 'التغطية: ' : 'Coverage: '}
+                                {getCoverageScopeLabel(selectedMarker.coverageScope, isAr)}
+                              </span>
+                            </span>
                           )}
-                          {selectedMarker.entityType === 'pharmacy'
-                            ? isAr
-                              ? 'صيدلية زراعية معتمدة'
-                              : 'Approved Agri Pharmacy'
-                            : selectedMarker.entityType === 'engineer'
-                              ? isAr
-                                ? 'مهندس زراعي معتمد'
-                                : 'Approved Agri Engineer'
-                              : selectedMarker.entityType === 'merchant'
-                                ? isAr
-                                  ? 'تاجر زراعي معتمد'
-                                  : 'Approved Wholesale Merchant'
-                                : selectedMarker.entityType === 'solar_provider'
-                                  ? isAr
-                                    ? 'شركة / مهندس طاقة شمسية معتمد'
-                                    : 'Approved Solar Provider'
-                                  : selectedMarker.entityType === 'farmland'
-                                    ? isAr
-                                      ? 'أرض زراعية معتمدة'
-                                      : 'Approved Farmland'
-                                    : isAr
-                                      ? 'مزارع معتمد'
-                                      : 'Approved Farmer'}
-                        </span>
-                        <span className="font-mono-tabular text-[#052E1C]/60">
-                          {selectedMarker.lat.toFixed(3)}, {selectedMarker.lng.toFixed(3)}
-                        </span>
+                        </div>
+                        <p className="text-xs text-[#052E1C]/75 mt-1.5">
+                          {selectedMarker.localityAddress} · {selectedMarker.crop}
+                          {selectedMarker.areaDunams > 0
+                            ? ` · ${selectedMarker.areaDunams} ${isAr ? 'دونم' : 'dunams'}`
+                            : ''}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => onStartChatWithMarker(selectedMarker)}
+                          className="mt-3 w-full py-2 px-3 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          <span>{isAr ? 'بدء محادثة مباشرة' : 'Start Guided Chat'}</span>
+                        </button>
                       </div>
-                      <h4 className="text-base font-extrabold text-[#052E1C]">
-                        {selectedMarker.displayName}
-                      </h4>
-                      <p className="text-xs text-[#052E1C]/75 mt-1">
-                        {selectedMarker.localityAddress} · {selectedMarker.crop}
-                        {selectedMarker.areaDunams > 0
-                          ? ` · ${selectedMarker.areaDunams} ${isAr ? 'دونم' : 'dunams'}`
-                          : ''}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => onStartChatWithMarker(selectedMarker)}
-                        className="mt-3 w-full py-2 px-3 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        <span>{isAr ? 'بدء محادثة مباشرة' : 'Start Guided Chat'}</span>
-                      </button>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {/* List of Approved Locations in this Governorate */}
                   <div className="mt-5 pt-4 border-t border-[#052E1C]/10">
@@ -1203,54 +1373,51 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                       </div>
                     ) : (
                       <div className="space-y-2.5 max-h-56 overflow-y-auto pe-1">
-                        {govMarkers.map((m) => (
-                          <div
-                            key={m.id}
-                            onClick={() => setSelectedMarker(m)}
-                            className={`p-3 rounded-xl border transition-colors cursor-pointer ${
-                              selectedMarker?.id === m.id
-                                ? 'border-emerald-600 bg-emerald-50/50'
-                                : 'border-[#052E1C]/10 hover:border-emerald-600/40 bg-[#FBF9F5]'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-sm font-bold text-[#052E1C] truncate">
-                                {m.displayName}
-                              </span>
-                              <span className="text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
-                                {m.entityType === 'pharmacy'
-                                  ? isAr
-                                    ? 'صيدلية'
-                                    : 'Pharmacy'
-                                  : m.entityType === 'engineer'
-                                    ? isAr
-                                      ? 'مهندس'
-                                      : 'Engineer'
-                                    : m.entityType === 'merchant'
-                                      ? isAr
-                                        ? 'تاجر'
-                                        : 'Merchant'
-                                      : m.entityType === 'solar_provider'
-                                        ? isAr
-                                          ? 'طاقة شمسية'
-                                          : 'Solar'
-                                        : m.entityType === 'farmland'
-                                          ? isAr
-                                            ? 'أرض زراعية'
-                                            : 'Farmland'
-                                          : isAr
-                                            ? 'مزرعة'
-                                            : 'Farm'}
-                              </span>
+                        {govMarkers.map((m) => {
+                          const meta = getPartnerCategoryMeta(m.entityType);
+                          return (
+                            <div
+                              key={m.id}
+                              onClick={() => setSelectedMarker(m)}
+                              className={`p-3 rounded-xl border transition-colors cursor-pointer ${
+                                selectedMarker?.id === m.id
+                                  ? 'border-emerald-600 bg-emerald-50/50'
+                                  : 'border-[#052E1C]/10 hover:border-emerald-600/40 bg-[#FBF9F5]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-sm font-bold text-[#052E1C] truncate">
+                                  {m.displayName}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap shrink-0 ${meta.lightBadgeClass}`}
+                                >
+                                  <span
+                                    className="w-3.5 h-3.5 rounded-full inline-flex items-center justify-center text-white shrink-0"
+                                    style={{ backgroundColor: meta.color }}
+                                  >
+                                    {renderCategoryLucideIcon(meta.glyph, 'w-2 h-2')}
+                                  </span>
+                                  <span>{isAr ? meta.shortAr : meta.shortEn}</span>
+                                </span>
+                              </div>
+                              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 text-xs text-[#052E1C]/70">
+                                <span className="inline-flex items-center gap-1 truncate min-w-0">
+                                  <MapPin className="w-3 h-3 text-emerald-700 shrink-0" />
+                                  <span className="truncate">
+                                    {m.localityAddress} · {m.crop}
+                                  </span>
+                                </span>
+                                {m.coverageScope && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-[#052E1C]/12 text-[10px] font-semibold text-[#052E1C]/80 shrink-0">
+                                    <Compass className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                                    {getCoverageScopeLabel(m.coverageScope, isAr, true)}
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                            <div className="mt-1 flex items-center gap-1.5 text-xs text-[#052E1C]/70">
-                              <MapPin className="w-3 h-3 text-emerald-700 shrink-0" />
-                              <span className="truncate">
-                                {m.localityAddress} · {m.crop}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -1262,8 +1429,8 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   className="mt-5 w-full py-2.5 px-4 rounded-lg border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-xs font-bold cursor-pointer transition-colors"
                 >
                   {isAr
-                    ? `تسجيل مزرعة أو صيدلية في ${selectedGov.nameAr}`
-                    : `Register Farm or Pharmacy in ${selectedGov.nameEn}`}
+                    ? `تسجيل شريك جديد في ${selectedGov.nameAr}`
+                    : `Register a Partner in ${selectedGov.nameEn}`}
                 </button>
               </>
             ) : (

@@ -7,7 +7,7 @@
       "properties": {
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerEmail": { "type": "string", "maxLength": 160 },
-        "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider"] },
+        "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport"] },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
         "governorateId": { "type": "string", "maxLength": 40 },
@@ -18,6 +18,7 @@
         "irrigationSystem": { "type": "string", "enum": ["drip", "sprinkler", "surface", "solar_pump", "advisory"] },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
+        "coverageScope": { "type": "string", "enum": ["local", "governorate", "national"] },
         "status": { "type": "string", "enum": ["pending", "registered", "verified", "approved", "rejected"] },
         "enteredByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "enteredByName": { "type": "string", "maxLength": 120 },
@@ -54,7 +55,7 @@
       "properties": {
         "registrationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider"] },
+        "entityType": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport"] },
         "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "governorateId": { "type": "string", "maxLength": 40 },
         "localityAddress": { "type": "string", "minLength": 2, "maxLength": 200 },
@@ -64,6 +65,7 @@
         "areaDunams": { "type": "number" },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
+        "coverageScope": { "type": "string", "enum": ["local", "governorate", "national"] },
         "isActive": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -92,7 +94,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "role": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "data_entry"] },
+        "role": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport", "data_entry"] },
         "displayName": { "type": "string", "maxLength": 120 },
         "governorateId": { "type": "string", "maxLength": 40 },
         "grantedAt": { "type": "string", "format": "date-time" }
@@ -688,8 +690,11 @@
         "properties": {
           "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
           "governorateId": { "type": "string", "maxLength": 40 },
-          "requestedRole": { "type": "string", "enum": ["farmer", "farmland", "merchant", "pharmacy", "solar_provider"] },
+          "requestedRole": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport"] },
           "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
+          "lat": { "type": "number", "minimum": 32.0, "maximum": 37.6 },
+          "lng": { "type": "number", "minimum": 35.5, "maximum": 42.6 },
+          "coverageScope": { "type": "string", "enum": ["local", "governorate", "national"] },
           "status": { "type": "string", "enum": ["new", "contacted", "converted"] },
           "createdAt": { "type": "string", "format": "date-time" }
         },
@@ -717,6 +722,14 @@
           "status": { "type": "string", "enum": ["active", "in_progress", "closed"] },
           "publishedToMarket": { "type": "boolean" },
           "marketListingId": { "type": "string", "maxLength": 128 },
+          "contractValueUsd": { "type": "number", "minimum": 0, "maximum": 100000000 },
+          "commissionPct": { "type": "number", "minimum": 0, "maximum": 100 },
+          "commissionUsd": { "type": "number", "minimum": 0, "maximum": 100000000 },
+          "commissionSyp": { "type": "number", "minimum": 0, "maximum": 100000000000 },
+          "exchangeRateSyp": { "type": "number", "minimum": 0, "maximum": 1000000 },
+          "commissionStatus": { "type": "string", "enum": ["pending", "settling", "collected"] },
+          "postedToFinance": { "type": "boolean" },
+          "financialRecordId": { "type": "string", "maxLength": 128 },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" }
         },

@@ -16,7 +16,10 @@ function createFirestoreInstance() {
   try {
     return initializeFirestore(
       app,
-      { experimentalAutoDetectLongPolling: true },
+      {
+        // Force reliable HTTPS long-polling so embedded iframes/proxies avoid WebChannel [code=unavailable] drops
+        experimentalForceLongPolling: true,
+      },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -62,8 +65,17 @@ export interface FirestoreErrorInfo {
 }
 
 export function isTransientTargetIdError(error: unknown): boolean {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
   const msg = error instanceof Error ? error.message : String(error);
-  return msg.includes('Target ID already exists');
+  return (
+    code === 'unavailable' ||
+    msg.includes('Target ID already exists') ||
+    msg.includes('Could not reach Cloud Firestore backend') ||
+    msg.includes('the client is offline')
+  );
 }
 
 export function handleFirestoreError(
@@ -99,24 +111,32 @@ export function handleSnapshotError(
   onTransientTargetCollision?: () => void
 ): void {
   if (isTransientTargetIdError(error)) {
-    console.warn(`Firestore transient stream collision on ${path ?? 'unknown'}; retrying listener.`);
+    console.warn(`Firestore transient stream issue on ${path ?? 'unknown'}; retrying listener.`);
     onTransientTargetCollision?.();
     return;
   }
   handleFirestoreError(error, operationType, path);
 }
 
-async function probeFirestoreRest(timeoutMs = 3500): Promise<'ok' | 'bad-config' | 'unreachable'> {
+async function probeFirestoreRest(timeoutMs = 6000): Promise<'ok' | 'bad-config' | 'unreachable'> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return 'unreachable';
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const restUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/test/connection?key=${firebaseConfig.apiKey}`;
+    // Probe a public settings document (returns 200 OK instead of noisy 403 console logs)
+    const restUrl = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents/appSettings/dataHub?key=${firebaseConfig.apiKey}`;
     const res = await fetch(restUrl, { signal: controller.signal });
-    if (res.status === 404 || res.status === 400) {
+    if (res.status === 400) {
       return 'bad-config';
+    }
+    if (res.status === 404) {
+      const body = await res.text().catch(() => '');
+      if (body.includes('does not exist') && body.includes('database')) {
+        return 'bad-config';
+      }
+      return 'ok';
     }
     return 'ok';
   } catch {
@@ -141,7 +161,7 @@ async function enterOfflineFallback(reason: string): Promise<false> {
 }
 
 export async function testConnection(): Promise<boolean> {
-  const restState = await probeFirestoreRest(3500);
+  const restState = await probeFirestoreRest(6000);
   if (restState === 'bad-config') {
     lastKnownOnline = false;
     console.error('Please check your Firebase configuration.');
@@ -153,12 +173,19 @@ export async function testConnection(): Promise<boolean> {
     );
   }
 
+  // Silence transient SDK connection retry logs during startup handshake probe
+  setLogLevel('silent');
   let guardTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     const serverCheck = getDocFromServer(doc(db, 'test', 'connection')).then(
       () => 'connected' as const,
       (error: unknown) => {
-        if (error instanceof Error && error.message.includes('the client is offline')) {
+        const msg = error instanceof Error ? error.message : String(error);
+        const code =
+          error && typeof error === 'object' && 'code' in error
+            ? String((error as { code?: unknown }).code)
+            : '';
+        if (code === 'unavailable' || msg.includes('the client is offline')) {
           return 'offline' as const;
         }
         // Server responded (e.g. permission-denied on test/connection) -> backend is reachable
@@ -167,7 +194,7 @@ export async function testConnection(): Promise<boolean> {
     );
 
     const timeoutCheck = new Promise<'timeout'>((resolve) => {
-      guardTimer = setTimeout(() => resolve('timeout'), 8000);
+      guardTimer = setTimeout(() => resolve('timeout'), 12000);
     });
 
     const outcome = await Promise.race([serverCheck, timeoutCheck]);
@@ -181,7 +208,7 @@ export async function testConnection(): Promise<boolean> {
     }
 
     return enterOfflineFallback(
-      'Firestore real-time stream did not respond within 8 seconds; operating in offline mode until stream recovers.'
+      'Firestore real-time stream did not respond; operating in offline mode until stream recovers.'
     );
   } catch {
     if (guardTimer !== undefined) clearTimeout(guardTimer);
