@@ -27,6 +27,7 @@ import {
   whenFirestoreReady,
 } from './firebase';
 import {
+  AdBookingRequestRecord,
   AdvisoryRecord,
   ApprovedRoleRecord,
   ChatThreadRecord,
@@ -52,6 +53,7 @@ import {
   PartnerCommissionRecord,
   PartnerJoinRequestRecord,
   PublicDealActivityRecord,
+  SponsoredBannerRecord,
   VisitorFeedbackRecord,
   VisitorSessionRecord,
 } from './types';
@@ -96,6 +98,7 @@ import { ElsoSizingEngine } from './components/ElsoSizingEngine';
 import { ElsoApplicationType } from './data/elsoDataset';
 import { DirectMarketSection } from './components/DirectMarketSection';
 import { LiveDealActivityTicker } from './components/PublicDealActivityWidgets';
+import { FeaturedPartnerBanner } from './components/FeaturedPartnerBanner';
 import { StudiesMethodologySection } from './components/StudiesMethodologySection';
 import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
@@ -195,6 +198,7 @@ function MainPlatform() {
   const [advisories, setAdvisories] = useState<AdvisoryRecord[]>([]);
   const [marketListings, setMarketListings] = useState<MarketListingRecord[]>([]);
   const [publicDealActivity, setPublicDealActivity] = useState<PublicDealActivityRecord[]>([]);
+  const [publicSponsoredBanners, setPublicSponsoredBanners] = useState<SponsoredBannerRecord[]>([]);
   const [referencePrices, setReferencePrices] = useState<ReferencePriceRecord[]>([]);
   const [solarProviders, setSolarProviders] = useState<SolarProviderRecord[]>([]);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
@@ -214,6 +218,8 @@ function MainPlatform() {
   const [marketOrders, setMarketOrders] = useState<MarketOrderRecord[]>([]);
   const [elsoLeads, setElsoLeads] = useState<ElsoLeadRecord[]>([]);
   const [dealTickets, setDealTickets] = useState<DealTicketRecord[]>([]);
+  const [allSponsoredBanners, setAllSponsoredBanners] = useState<SponsoredBannerRecord[]>([]);
+  const [adBookingRequests, setAdBookingRequests] = useState<AdBookingRequestRecord[]>([]);
   const [registeredUsers, setRegisteredUsers] = useState<UserProfileRecord[]>([]);
   const [financialRecords, setFinancialRecords] = useState<FinancialRecord[]>([]);
   const [partnerCommissions, setPartnerCommissions] = useState<PartnerCommissionRecord[]>([]);
@@ -686,6 +692,29 @@ function MainPlatform() {
         )
     );
 
+    const unsubPublicBanners = onSnapshot(
+      query(
+        collection(db, 'sponsoredBanners'),
+        where('isActive', '==', true),
+        limit(20)
+      ),
+      (snap) => {
+        setPublicSponsoredBanners(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<SponsoredBannerRecord, 'id'>),
+          }))
+        );
+      },
+      (err) =>
+        handleSnapshotError(
+          err,
+          OperationType.LIST,
+          'sponsoredBanners',
+          schedulePublicStreamRetry
+        )
+    );
+
     return () => {
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer);
@@ -698,6 +727,7 @@ function MainPlatform() {
       unsubRefPrices();
       unsubSolarProviders();
       unsubPublicDealActivity();
+      unsubPublicBanners();
     };
   }, [firestoreOnline, publicStreamEpoch]);
 
@@ -1250,6 +1280,32 @@ function MainPlatform() {
       (err) => handleSnapshotError(err, OperationType.LIST, 'dealTickets(admin)')
     );
 
+    const unsubAllBanners = onSnapshot(
+      query(collection(db, 'sponsoredBanners'), limit(100)),
+      (snap) => {
+        setAllSponsoredBanners(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<SponsoredBannerRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleSnapshotError(err, OperationType.LIST, 'sponsoredBanners(admin)')
+    );
+
+    const unsubAdBookingRequests = onSnapshot(
+      query(collection(db, 'adBookingRequests'), limit(100)),
+      (snap) => {
+        setAdBookingRequests(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AdBookingRequestRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleSnapshotError(err, OperationType.LIST, 'adBookingRequests(admin)')
+    );
+
     return () => {
       unsubAllReg();
       unsubAllMarket();
@@ -1263,6 +1319,8 @@ function MainPlatform() {
       unsubJoinRequests();
       unsubApprovedRoles();
       unsubDealTickets();
+      unsubAllBanners();
+      unsubAdBookingRequests();
     };
   }, [authReady, isSuperAdmin, firestoreOnline]);
 
@@ -2255,6 +2313,15 @@ function MainPlatform() {
                     solarProviders={solarProviders}
                   />
 
+                  {/* Featured Sponsored Partner Banner (auto-hidden when no active ad) */}
+                  <FeaturedPartnerBanner
+                    lang={lang}
+                    banners={publicSponsoredBanners}
+                    placement="solar"
+                    selectedGovId={selectedGovId}
+                    adminWhatsappPhone={dataHubConfig.adminWhatsappPhone || ''}
+                  />
+
                   <SolarCompassCard lang={lang} selectedGov={selectedGov} />
                 </div>
               )}
@@ -2269,6 +2336,8 @@ function MainPlatform() {
                     approvedRole={approvedRole}
                     listings={marketListings}
                     dealActivity={publicDealActivity}
+                    sponsoredBanners={publicSponsoredBanners}
+                    selectedGovId={selectedGovId}
                     referencePrices={referencePrices}
                     marketPricesCsvUrl={dataHubConfig.marketPricesCsvUrl || ''}
                     shippingRatesCsvUrl={
@@ -2372,6 +2441,8 @@ function MainPlatform() {
                       allApprovedRoles={allApprovedRoles}
                       elsoLeads={elsoLeads}
                       dealTickets={dealTickets}
+                      sponsoredBanners={allSponsoredBanners}
+                      adBookingRequests={adBookingRequests}
                       usersLoading={usersLoading}
                       onRefreshUsers={() => void handleRefreshRegisteredUsers()}
                       marketListings={allMarketListings}

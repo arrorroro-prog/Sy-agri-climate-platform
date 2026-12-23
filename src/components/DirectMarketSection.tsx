@@ -37,11 +37,13 @@ import {
   MarketListingRecord,
   PublicDealActivityRecord,
   ReferencePriceRecord,
+  SponsoredBannerRecord,
 } from '../types';
 import {
   LiveDealActivityTicker,
   PublicMarketActivityChart,
 } from './PublicDealActivityWidgets';
+import { FeaturedPartnerBanner } from './FeaturedPartnerBanner';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import {
   EXCHANGE_CROPS,
@@ -70,6 +72,8 @@ interface DirectMarketSectionProps {
   approvedRole?: ApprovedRoleRecord | null;
   listings: MarketListingRecord[];
   dealActivity?: PublicDealActivityRecord[];
+  sponsoredBanners?: SponsoredBannerRecord[];
+  selectedGovId?: string;
   referencePrices?: ReferencePriceRecord[];
   marketPricesCsvUrl?: string;
   shippingRatesCsvUrl?: string;
@@ -107,6 +111,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   approvedRole = null,
   listings,
   dealActivity = [],
+  sponsoredBanners = [],
+  selectedGovId = 'damascus',
   referencePrices = [],
   marketPricesCsvUrl = '',
   shippingRatesCsvUrl = '',
@@ -1199,6 +1205,15 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
 
         {/* Live Deal Activity Ticker (Zero PII / Zero Financials) */}
         <LiveDealActivityTicker lang={lang} activity={dealActivity} />
+
+        {/* Featured Sponsored Partner Banner (auto-hidden when no active ad) */}
+        <FeaturedPartnerBanner
+          lang={lang}
+          banners={sponsoredBanners}
+          placement="market"
+          selectedGovId={selectedGovId}
+          adminWhatsappPhone={adminWhatsappPhone}
+        />
 
         {/* 3 Clear Internal Tabs Navigation */}
         <div className="flex flex-wrap items-center justify-between gap-3 bg-[#F3EFE6] p-2 rounded-2xl border border-[#052E1C]/12">

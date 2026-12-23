@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { FileText, ShieldCheck, X } from 'lucide-react';
+import { FileText, Handshake, ShieldCheck, X } from 'lucide-react';
 
 interface PrivacyPolicyModalProps {
   isOpen: boolean;
@@ -132,8 +132,9 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
                 <li>
                   <strong className="text-[#052E1C]">عدم البيع أو المشاركة:</strong>{' '}
                   نلتزم بعدم بيع أو تأجير بياناتك الشخصية أو أرقام تواصلك لأي جهات
-                  إعلانية أو أطراف خارجية، ولا تُعرض بيانات التواصل إلا في الإعلانات
-                  التي تنشرها بنفسك في السوق المباشر.
+                  إعلانية أو أطراف خارجية، وتُحجب أرقام الهواتف في السوق المباشر
+                  حمايةً لخصوصية الأطراف، ولا تُكشف إلا للطرف المعتمد بعد إصدار تذكرة
+                  صفقة مرجعية رسمية (Deal Ticket) عبر الإدارة.
                 </li>
               </ul>
             </div>
@@ -202,18 +203,50 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({
                 </li>
               </ul>
             </div>
+          </section>
 
-            <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-1.5">
-              <h4 className="text-sm font-extrabold text-amber-900">
-                إخلاء المسؤولية الفنية:
+          {/* Section 3 */}
+          <section className="space-y-4">
+            <div className="flex items-center gap-2 pb-2 border-b border-[#052E1C]/12">
+              <Handshake className="w-5 h-5 text-emerald-700 shrink-0" />
+              <h3 className="text-base sm:text-lg font-extrabold text-[#052E1C]">
+                ثالثاً: ميثاق حماية الصفقات والعمولات
+              </h3>
+            </div>
+
+            <div className="rounded-xl bg-white border border-[#052E1C]/10 p-4 space-y-2.5">
+              <h4 className="text-sm font-extrabold text-emerald-900">
+                التزام الشركاء المعتمدين:
               </h4>
-              <p className="text-amber-950/85">
-                تعتمد التوقعات المناخية وحسابات الطاقة والري على نماذج علمية وبيانات
-                رصد متقدمة تهدف لمساعدة المزارع في اتخاذ القرار؛ وهي أدوات استرشادية
-                داعمة ولا تُغني عن المعاينة الميدانية المباشرة للتربة والمحصول.
+              <p className="text-[#052E1C]/85">
+                يلتزم كل شريك معتمد (تاجر، صيدلية زراعية، شركة طاقة شمسية) بنسبة
+                العمولة المتفق عليها مسبقاً عن كل صفقة أو عميل محوّل برقم مرجعي من
+                المنصة، ويُحظر التواصل المباشر لتجاوز حقوق الوساطة الخاصة بالمنصة.
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-white border border-[#052E1C]/10 p-4 space-y-2.5">
+              <h4 className="text-sm font-extrabold text-emerald-900">
+                نظام المقاعد المحدودة وإلغاء الاعتماد:
+              </h4>
+              <p className="text-[#052E1C]/85">
+                تخضع الاعتمادات لسياسة المقاعد المحدودة (3 شركاء لكل قطاع في
+                المحافظة)، ويحق للإدارة إلغاء شارة الاعتماد واستبدال الشريك فوراً من
+                قائمة الانتظار في حال الإخلال بجودة الخدمة أو عدم تسوية العمولات.
               </p>
             </div>
           </section>
+
+          <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 space-y-1.5">
+            <h4 className="text-sm font-extrabold text-amber-900">
+              إخلاء المسؤولية الفنية:
+            </h4>
+            <p className="text-amber-950/85">
+              تعتمد التوقعات المناخية وحسابات الطاقة والري على نماذج علمية وبيانات
+              رصد متقدمة تهدف لمساعدة المزارع في اتخاذ القرار؛ وهي أدوات استرشادية
+              داعمة ولا تُغني عن المعاينة الميدانية المباشرة للتربة والمحصول.
+            </p>
+          </div>
         </div>
 
         {/* Footer */}

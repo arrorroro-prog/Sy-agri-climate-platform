@@ -614,6 +614,51 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSponsoredBanner(data) {
+      return data.keys().hasAll([
+          'advertiserName', 'promoText', 'governorateId', 'isActive',
+          'expiresAtDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'advertiserName', 'promoText', 'governorateId', 'placement', 'isActive',
+          'expiresAtDate', 'createdAt', 'updatedAt'
+        ])
+        && data.advertiserName is string && data.advertiserName.size() >= 2 && data.advertiserName.size() <= 100
+        && data.promoText is string && data.promoText.size() >= 4 && data.promoText.size() <= 220
+        && data.governorateId is string
+        && data.governorateId in [
+          'all', 'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && (!('placement' in data) || (data.placement is string && data.placement in ['solar', 'market', 'both']))
+        && data.isActive is bool
+        && data.expiresAtDate is string && data.expiresAtDate.size() == 10 && data.expiresAtDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdBookingRequest(data) {
+      return data.keys().hasAll([
+          'companyName', 'businessActivity', 'governorateId', 'phone',
+          'placement', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'companyName', 'businessActivity', 'governorateId', 'phone',
+          'placement', 'status', 'createdAt'
+        ])
+        && data.companyName is string && data.companyName.size() >= 2 && data.companyName.size() <= 120
+        && data.businessActivity is string && data.businessActivity.size() >= 2 && data.businessActivity.size() <= 120
+        && data.governorateId is string
+        && data.governorateId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
+        && data.placement in ['solar', 'market']
+        && data.status in ['new', 'contacted', 'booked']
+        && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Registrations (PII Protected: Owner, Data Entry own entries, or Super Admin only)
@@ -1129,6 +1174,26 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
+    // 17d. Sponsored Featured Partner Banners (Public active read; Super Admin write only — ZERO phone/financial fields)
+    match /sponsoredBanners/{bannerId} {
+      allow get: if isValidId(bannerId) && (existing().isActive == true || isSuperAdmin());
+      allow list: if resource.data.isActive == true || isSuperAdmin();
+
+      allow create: if isSuperAdmin()
+        && isValidId(bannerId)
+        && isValidSponsoredBanner(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(bannerId)
+        && isValidSponsoredBanner(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin();
+    }
+
     // 18. Approved Solar Energy Companies & Energy Engineers Directory (Public active read; Super Admin write only)
     match /solarProviders/{providerId} {
       allow get: if isValidId(providerId) && (existing().isActive == true || isSuperAdmin());
@@ -1174,6 +1239,23 @@ service cloud.firestore {
       allow update: if isSuperAdmin()
         && isValidId(reqId)
         && isValidPartnerJoinRequest(incoming())
+        && incoming().createdAt == existing().createdAt;
+
+      allow delete: if isSuperAdmin();
+    }
+
+    // 21. Public Ad-Space Booking Requests (Public create; Super Admin read/manage only — PII protected)
+    match /adBookingRequests/{reqId} {
+      allow get, list: if isSuperAdmin();
+
+      allow create: if isValidId(reqId)
+        && isValidAdBookingRequest(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(reqId)
+        && isValidAdBookingRequest(incoming())
         && incoming().createdAt == existing().createdAt;
 
       allow delete: if isSuperAdmin();

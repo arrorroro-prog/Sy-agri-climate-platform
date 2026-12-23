@@ -48,6 +48,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  AdBookingRequestRecord,
   ApprovedRoleRecord,
   ChatThreadRecord,
   DailyClimatePoint,
@@ -63,6 +64,7 @@ import {
   PartnerJoinRequestStatus,
   ReferencePriceRecord,
   RegistrationRecord,
+  SponsoredBannerRecord,
   UserProfileRecord,
   VisitorFeedbackRecord,
   VisitorSessionRecord,
@@ -85,6 +87,7 @@ import { AdminFinanceTab } from './AdminFinanceTab';
 import { AdminMarketTab } from './AdminMarketTab';
 import { AdminQuickMarketingKit } from './AdminQuickMarketingKit';
 import { AdminQuickMerchantTool } from './AdminQuickMerchantTool';
+import { AdminSponsoredBannersSection } from './AdminSponsoredBannersSection';
 import { DEFAULT_SHIPPING_RATES_CSV_URL } from '../utils/shippingRatesCsv';
 
 interface SuperAdminConsoleProps {
@@ -97,6 +100,8 @@ interface SuperAdminConsoleProps {
   allApprovedRoles?: ApprovedRoleRecord[];
   elsoLeads?: ElsoLeadRecord[];
   dealTickets?: DealTicketRecord[];
+  sponsoredBanners?: SponsoredBannerRecord[];
+  adBookingRequests?: AdBookingRequestRecord[];
   usersLoading?: boolean;
   onRefreshUsers?: () => void;
   marketListings: MarketListingRecord[];
@@ -160,6 +165,8 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   allApprovedRoles = [],
   elsoLeads = [],
   dealTickets = [],
+  sponsoredBanners = [],
+  adBookingRequests = [],
   usersLoading = false,
   onRefreshUsers,
   marketListings,
@@ -2920,6 +2927,14 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 
         {/* Quick Merchant Registration & Publish On Behalf (Super Admin Only) */}
         <AdminQuickMerchantTool lang={lang} onStatusMessage={setStatusMsg} />
+
+        {/* Sponsored Partner Banners Manager (Super Admin Only) */}
+        <AdminSponsoredBannersSection
+          lang={lang}
+          banners={sponsoredBanners}
+          adBookingRequests={adBookingRequests}
+          onStatusMessage={setStatusMsg}
+        />
 
         {/* Marketing & Data Analytics: 14 Governorates Approved Partners Horizontal Bar Chart (Super Admin Only) */}
         <section className="mt-6 rounded-2xl bg-[#042316]/90 border border-emerald-400/30 p-5 space-y-4">

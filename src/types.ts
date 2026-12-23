@@ -490,3 +490,32 @@ export interface PublicDealActivityRecord {
   updatedAt?: unknown;
 }
 
+export type SponsoredBannerPlacement = 'solar' | 'market' | 'both';
+
+export interface SponsoredBannerRecord {
+  id: string;
+  advertiserName: string;
+  promoText: string;
+  governorateId: string; // 'all' or one of the 14 governorate IDs
+  placement?: SponsoredBannerPlacement;
+  isActive: boolean;
+  expiresAtDate: string; // YYYY-MM-DD
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type AdBookingRequestStatus = 'new' | 'contacted' | 'booked';
+
+export interface AdBookingRequestRecord {
+  id: string;
+  companyName: string;
+  businessActivity: string;
+  governorateId: string;
+  phone: string;
+  placement: 'solar' | 'market';
+  status: AdBookingRequestStatus;
+  createdAt?: unknown;
+}
+
+
+
