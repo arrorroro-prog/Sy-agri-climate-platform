@@ -46,6 +46,7 @@ interface GuidedChatDrawerProps {
   threads: ChatThreadRecord[];
   mapMarkers?: MapMarkerRecord[];
   initialThreadId?: string | null;
+  hideVisitorPhone?: boolean;
   onSubmitLocalConsultation?: (
     req: Omit<LocalConsultationRequest, 'id' | 'status' | 'createdAtIso'>
   ) => void;
@@ -67,6 +68,7 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
   threads,
   mapMarkers = [],
   initialThreadId = null,
+  hideVisitorPhone = false,
   onSubmitLocalConsultation,
 }) => {
   const isAr = lang === 'ar';
@@ -323,7 +325,9 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
               </h3>
               <p className="text-[11px] text-emerald-200/80">
                 {activeThread
-                  ? `${activeThread.visitorName} · ${activeThread.visitorPhone}`
+                  ? hideVisitorPhone
+                    ? activeThread.visitorName
+                    : `${activeThread.visitorName} · ${activeThread.visitorPhone}`
                   : isAr
                     ? 'استشارات زراعية وتفاوض سوق مباشر'
                     : 'Agronomy & Direct Market Negotiation'}
@@ -559,7 +563,11 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="font-bold text-[#052E1C]">{t.subject}</span>
-                        <span className="font-mono-tabular text-emerald-700">{t.visitorPhone}</span>
+                        {!hideVisitorPhone && (
+                          <span className="font-mono-tabular text-emerald-700">
+                            {t.visitorPhone}
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-[#052E1C]/65 mt-1 truncate">
                         {t.visitorName} · {t.lastMessage}
@@ -577,7 +585,9 @@ export const GuidedChatDrawer: React.FC<GuidedChatDrawerProps> = ({
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-600/20 text-xs text-emerald-950">
                 <div className="font-bold">{activeThread.subject}</div>
                 <div className="mt-0.5 text-[#052E1C]/75">
-                  {activeThread.visitorName} · {activeThread.visitorPhone}
+                  {hideVisitorPhone
+                    ? activeThread.visitorName
+                    : `${activeThread.visitorName} · ${activeThread.visitorPhone}`}
                 </div>
               </div>
 

@@ -74,6 +74,7 @@ import {
   ReferencePriceRecord,
   RegistrationRecord,
   SponsoredBannerRecord,
+  StaffTeamRole,
   UserProfileRecord,
   VisitorFeedbackRecord,
   VisitorSessionRecord,
@@ -1420,7 +1421,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     const existingRole = approvedRoleByUid.get(reg.ownerUid);
     const isStaffEnteredSelf =
       (Boolean(reg.enteredByUid) && reg.enteredByUid === reg.ownerUid) ||
-      existingRole?.role === 'data_entry';
+      existingRole?.role === 'data_entry' ||
+      existingRole?.role === 'agronomy_lead' ||
+      existingRole?.role === 'marketing';
 
     try {
       const issuedCode = await runTransaction(db, async (tx) => {
@@ -1624,31 +1627,45 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     }
   };
 
-  const handleToggleDataEntryRole = async (u: UserProfileRecord) => {
+  const handleAssignStaffRole = async (
+    u: UserProfileRecord,
+    nextRole: StaffTeamRole | ''
+  ) => {
     if (u.email.toLowerCase() === 'a.r.r.orroro@gmail.com') return;
-    const currentlyDataEntry = approvedRoleByUid.get(u.uid)?.role === 'data_entry';
     setStaffUpdatingUid(u.uid);
     try {
       const roleRef = doc(db, 'approvedRoles', u.uid);
-      if (currentlyDataEntry) {
+      if (!nextRole) {
         await deleteDoc(roleRef);
         setStatusMsg(
           isAr
-            ? `تم سحب صلاحية موظف إدخال البيانات من ${u.displayName || u.email}.`
-            : `Revoked Data Entry role from ${u.displayName || u.email}.`
+            ? `تم سحب صلاحية فريق المؤسسة من ${u.displayName || u.email}.`
+            : `Revoked organization staff role from ${u.displayName || u.email}.`
         );
       } else {
         await setDoc(roleRef, {
           uid: u.uid,
-          role: 'data_entry',
+          role: nextRole,
           displayName: sanitizeText(u.displayName || u.email, 120),
           governorateId: 'damascus',
           grantedAt: serverTimestamp(),
         });
+        const label =
+          nextRole === 'data_entry'
+            ? isAr
+              ? 'موظف إدخال البيانات (Data Entry)'
+              : 'Data Entry'
+            : nextRole === 'agronomy_lead'
+              ? isAr
+                ? 'المشرف الفني والزراعي (Agronomy Lead)'
+                : 'Agronomy Lead'
+              : isAr
+                ? 'أخصائي الشراكات والتسويق (Marketing)'
+                : 'Marketing & Partnerships';
         setStatusMsg(
           isAr
-            ? `تم منح صلاحية موظف إدخال البيانات (Stage 1 فقط) لـ ${u.displayName || u.email}.`
-            : `Granted Data Entry staff role (Stage 1 only) to ${u.displayName || u.email}.`
+            ? `تم تعيين «${u.displayName || u.email}» بصلاحية: ${label}.`
+            : `Assigned ${u.displayName || u.email} role: ${label}.`
         );
       }
     } catch (error) {
@@ -3411,14 +3428,20 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                         {isAr ? 'الحالة' : 'Status'}
                       </th>
                       <th className="py-2.5 px-3 text-end whitespace-nowrap">
-                        {isAr ? 'صلاحية موظف إدخال بيانات' : 'Data Entry Access'}
+                        {isAr ? 'مستوى صلاحية الفريق' : 'Team Access Level'}
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/10">
                     {sortedRegisteredUsers.map((u) => {
                       const isAdminEmail = u.email.toLowerCase() === 'a.r.r.orroro@gmail.com';
-                      const isDataEntry = approvedRoleByUid.get(u.uid)?.role === 'data_entry';
+                      const currentRole = approvedRoleByUid.get(u.uid)?.role;
+                      const staffRoleValue: StaffTeamRole | '' =
+                        currentRole === 'data_entry' ||
+                        currentRole === 'agronomy_lead' ||
+                        currentRole === 'marketing'
+                          ? currentRole
+                          : '';
                       const isBusy = staffUpdatingUid === u.uid;
                       return (
                         <tr key={u.id} className="hover:bg-white/5 transition-colors">
@@ -3437,10 +3460,20 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                                 <span>{isAr ? 'إدارة عليا' : 'Super Admin'}</span>
                               </span>
-                            ) : isDataEntry ? (
+                            ) : staffRoleValue === 'data_entry' ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/25 border border-sky-300/50 text-sky-100 text-[11px] font-bold">
                                 <UserCheck className="w-3.5 h-3.5 shrink-0" />
                                 <span>{isAr ? 'موظف إدخال بيانات' : 'Data Entry'}</span>
+                              </span>
+                            ) : staffRoleValue === 'agronomy_lead' ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-500/25 border border-teal-300/50 text-teal-100 text-[11px] font-bold">
+                                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                                <span>{isAr ? 'المشرف الفني والزراعي' : 'Agronomy Lead'}</span>
+                              </span>
+                            ) : staffRoleValue === 'marketing' ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/25 border border-amber-300/50 text-amber-100 text-[11px] font-bold">
+                                <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                                <span>{isAr ? 'أخصائي الشراكات والتسويق' : 'Marketing'}</span>
                               </span>
                             ) : u.completed ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold">
@@ -3462,28 +3495,30 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                             {isAdminEmail ? (
                               <span className="text-[11px] text-white/50">—</span>
                             ) : (
-                              <button
-                                type="button"
+                              <select
                                 disabled={isBusy}
-                                onClick={() => void handleToggleDataEntryRole(u)}
-                                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
-                                  isDataEntry
-                                    ? 'bg-red-500/20 hover:bg-red-500/35 text-red-200 border border-red-400/35'
-                                    : 'bg-sky-600/80 hover:bg-sky-600 text-white'
-                                }`}
+                                value={staffRoleValue}
+                                onChange={(e) =>
+                                  void handleAssignStaffRole(
+                                    u,
+                                    e.target.value as StaffTeamRole | ''
+                                  )
+                                }
+                                className="h-8 px-2.5 rounded-lg bg-[#042316] border border-white/20 text-[11px] font-bold text-white focus:outline-none focus:border-emerald-400 disabled:opacity-50"
                               >
-                                {isDataEntry ? (
-                                  <>
-                                    <UserMinus className="w-3.5 h-3.5 shrink-0" />
-                                    <span>{isAr ? 'سحب الصلاحية' : 'Revoke'}</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                                    <span>{isAr ? 'تعيين كموظف إدخال' : 'Grant Data Entry'}</span>
-                                  </>
-                                )}
-                              </button>
+                                <option value="">
+                                  {isAr ? 'مستخدم عادي / بدون دور فريق' : 'Standard User / No Team Role'}
+                                </option>
+                                <option value="data_entry">
+                                  {isAr ? 'موظف إدخال البيانات (Data Entry)' : 'Data Entry'}
+                                </option>
+                                <option value="agronomy_lead">
+                                  {isAr ? 'المشرف الفني والزراعي (Agronomy Lead)' : 'Agronomy Lead'}
+                                </option>
+                                <option value="marketing">
+                                  {isAr ? 'أخصائي الشراكات والتسويق (Marketing)' : 'Marketing'}
+                                </option>
+                              </select>
                             )}
                           </td>
                         </tr>

@@ -94,7 +94,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "role": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport", "sorting_center", "data_entry"] },
+        "role": { "type": "string", "enum": ["farmer", "farmland", "engineer", "pharmacy", "merchant", "solar_provider", "factory", "transport", "sorting_center", "data_entry", "agronomy_lead", "marketing"] },
         "displayName": { "type": "string", "maxLength": 120 },
         "governorateId": { "type": "string", "maxLength": 40 },
         "grantedAt": { "type": "string", "format": "date-time" }

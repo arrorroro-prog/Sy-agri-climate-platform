@@ -20,6 +20,9 @@ import {
   Sunset,
   Handshake,
   ChevronDown,
+  Megaphone,
+  Stethoscope,
+  LogIn,
 } from 'lucide-react';
 import { GovernorateInfo, Language, MainTabId, NotificationRecord, PlatformRole } from '../types';
 import { getGovernorateById } from '../data/syriaData';
@@ -617,77 +620,143 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
             </button>
           ) : (
-            <div className="relative">
+            <div className="flex items-center gap-2">
+              {/* General Public / External Engineer Sign In Button */}
               <button
                 type="button"
-                onClick={() => setStaffMenuOpen((prev) => !prev)}
-                aria-expanded={staffMenuOpen}
-                className="h-10 px-3.5 sm:px-4 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 hover:opacity-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                onClick={onSignIn}
+                className="h-10 px-3 sm:px-3.5 rounded-lg border border-[#052E1C]/20 bg-white hover:border-emerald-600 hover:bg-emerald-50/60 text-[#052E1C] text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               >
-                <Lock className="w-3.5 h-3.5" />
-                <span>{isAr ? 'دخول المهندس / الإدارة' : 'Staff / Admin Sign In'}</span>
-                <ChevronDown className="w-3.5 h-3.5 opacity-85" />
+                <LogIn className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span>{isAr ? 'تسجيل الدخول' : 'Sign In'}</span>
               </button>
 
-              {staffMenuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setStaffMenuOpen(false)}
-                    aria-hidden="true"
-                  />
-                  <div className="absolute end-0 mt-2 w-72 bg-white border border-[#052E1C]/15 rounded-xl shadow-xl overflow-hidden z-50">
-                    <div className="px-4 py-2.5 bg-[#052E1C] text-white text-xs font-bold">
-                      {isAr ? 'اختر مستوى الدخول لفريق العمل' : 'Select Staff Access Level'}
-                    </div>
-                    <div className="p-2 space-y-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStaffMenuOpen(false);
-                          onSwitchRole('admin');
-                        }}
-                        className="w-full text-start p-3 rounded-lg hover:bg-emerald-50 border border-transparent hover:border-emerald-200 transition-colors cursor-pointer flex items-start gap-2.5"
-                      >
-                        <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="text-xs font-extrabold text-[#052E1C]">
-                            {isAr ? 'حساب الإدارة العليا (Super Admin)' : 'Super Admin Account'}
-                          </div>
-                          <div className="text-[11px] text-[#052E1C]/65 mt-0.5">
-                            {isAr
-                              ? 'التوثيق، تحديد العمولات، الاعتماد النهائي، والمالية'
-                              : 'Verification, commissions, final approvals & finance'}
-                          </div>
-                        </div>
-                      </button>
+              {/* Organization Team & Admin 4-Tier Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setStaffMenuOpen((prev) => !prev)}
+                  aria-expanded={staffMenuOpen}
+                  className="h-10 px-3.5 sm:px-4 rounded-lg gloss-emerald text-white text-xs font-bold flex items-center gap-1.5 hover:opacity-95 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isAr ? 'دخول فريق المؤسسة والإدارة' : 'Team & Admin Sign In'}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-85 shrink-0" />
+                </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setStaffMenuOpen(false);
-                          onSwitchRole('data_entry');
-                        }}
-                        className="w-full text-start p-3 rounded-lg hover:bg-[#FBF9F5] border border-transparent hover:border-[#052E1C]/15 transition-colors cursor-pointer flex items-start gap-2.5"
-                      >
-                        <UserCheck className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="text-xs font-extrabold text-[#052E1C]">
-                            {isAr
-                              ? 'حساب موظف إدخال البيانات (Data Entry)'
-                              : 'Data Entry Staff Account'}
+                {staffMenuOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setStaffMenuOpen(false)}
+                      aria-hidden="true"
+                    />
+                    <div className="absolute end-0 mt-2 w-80 bg-white border border-[#052E1C]/15 rounded-xl shadow-xl overflow-hidden z-50">
+                      <div className="px-4 py-2.5 bg-[#052E1C] text-white text-xs font-bold">
+                        {isAr
+                          ? 'مستويات دخول فريق المؤسسة عبر بريد Gmail'
+                          : 'Organization Access Tiers (Gmail Verified)'}
+                      </div>
+                      <div className="p-2 space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStaffMenuOpen(false);
+                            onSwitchRole('admin');
+                          }}
+                          className="w-full text-start p-2.5 rounded-lg hover:bg-emerald-50 border border-transparent hover:border-emerald-200 transition-colors cursor-pointer flex items-start gap-2.5"
+                        >
+                          <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="text-xs font-extrabold text-[#052E1C]">
+                              {isAr ? 'الإدارة العليا (Super Admin)' : 'Super Admin'}
+                            </div>
+                            <div className="text-[11px] text-[#052E1C]/65 mt-0.5">
+                              {isAr
+                                ? 'الصلاحيات الكاملة، التوثيق، العمولات، المالية وإدارة الفريق'
+                                : 'Full control, verification, commissions, finance & team'}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-[#052E1C]/65 mt-0.5">
-                            {isAr
-                              ? 'إدخال بيانات الشركاء فقط (المرحلة 1: تسجيل)'
-                              : 'Partner data entry only (Stage 1: Registration)'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStaffMenuOpen(false);
+                            onSwitchRole('data_entry');
+                          }}
+                          className="w-full text-start p-2.5 rounded-lg hover:bg-sky-50 border border-transparent hover:border-sky-200 transition-colors cursor-pointer flex items-start gap-2.5"
+                        >
+                          <UserCheck className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="text-xs font-extrabold text-[#052E1C]">
+                              {isAr ? 'موظف إدخال البيانات (Data Entry)' : 'Data Entry'}
+                            </div>
+                            <div className="text-[11px] text-[#052E1C]/65 mt-0.5">
+                              {isAr
+                                ? 'إدخال بيانات الشركاء والمزارعين فقط (المرحلة 1: تسجيل)'
+                                : 'Partner & farmer data entry only (Stage 1: Registration)'}
+                            </div>
                           </div>
-                        </div>
-                      </button>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStaffMenuOpen(false);
+                            onSwitchRole('agronomy_lead');
+                          }}
+                          className="w-full text-start p-2.5 rounded-lg hover:bg-teal-50 border border-transparent hover:border-teal-200 transition-colors cursor-pointer flex items-start gap-2.5"
+                        >
+                          <Stethoscope className="w-4 h-4 text-teal-700 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="text-xs font-extrabold text-[#052E1C]">
+                              {isAr
+                                ? 'المشرف الفني والزراعي (Agronomy Lead)'
+                                : 'Agronomy Lead'}
+                            </div>
+                            <div className="text-[11px] text-[#052E1C]/65 mt-0.5">
+                              {isAr
+                                ? 'متابعة الإرشاد الزراعي، الطقس، الصقيع والاستشارات الفنية'
+                                : 'Agronomy advisories, weather, frost & technical oversight'}
+                            </div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStaffMenuOpen(false);
+                            onSwitchRole('marketing');
+                          }}
+                          className="w-full text-start p-2.5 rounded-lg hover:bg-amber-50 border border-transparent hover:border-amber-200 transition-colors cursor-pointer flex items-start gap-2.5"
+                        >
+                          <Megaphone className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="text-xs font-extrabold text-[#052E1C]">
+                              {isAr
+                                ? 'أخصائي الشراكات والتسويق (Marketing)'
+                                : 'Marketing & Partnerships'}
+                            </div>
+                            <div className="text-[11px] text-[#052E1C]/65 mt-0.5">
+                              {isAr
+                                ? 'متابعة الشراكات، البورصة، حملات السوق والتنسيق التجاري'
+                                : 'Partnerships, crop exchange, market campaigns & outreach'}
+                            </div>
+                          </div>
+                        </button>
+                      </div>
+                      <div className="px-3.5 py-2 bg-[#FBF9F5] border-t border-[#052E1C]/10 text-[10px] font-semibold text-[#052E1C]/70 leading-relaxed">
+                        {isAr
+                          ? 'ملاحظة: المهندسون الزراعيون الخارجيون يدخلون عبر زر «تسجيل الدخول» العام وليس من قائمة فريق الإدارة.'
+                          : 'Note: External agricultural engineers should use the general "Sign In" button.'}
+                      </div>
                     </div>
-                  </div>
-                </>
-              )}
+                  </>
+                )}
+              </div>
             </div>
           )}
 
@@ -760,6 +829,32 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
               <button
                 type="button"
+                onClick={() => onSwitchRole('agronomy_lead')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  activeRole === 'agronomy_lead'
+                    ? 'bg-teal-700 text-white shadow-sm'
+                    : 'bg-[#FBF9F5] border border-[#052E1C]/15 text-[#052E1C]/80 hover:border-teal-600'
+                }`}
+              >
+                <Stethoscope className="w-3.5 h-3.5" />
+                <span>{isAr ? 'المشرف الفني' : 'Agronomy Lead'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSwitchRole('marketing')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  activeRole === 'marketing'
+                    ? 'bg-amber-600 text-white shadow-sm'
+                    : 'bg-[#FBF9F5] border border-[#052E1C]/15 text-[#052E1C]/80 hover:border-amber-600'
+                }`}
+              >
+                <Megaphone className="w-3.5 h-3.5" />
+                <span>{isAr ? 'التسويق والشراكات' : 'Marketing'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => onSwitchRole('engineer')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
                   activeRole === 'engineer'
@@ -768,7 +863,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 }`}
               >
                 <UserCheck className="w-3.5 h-3.5" />
-                <span>{isAr ? 'مهندس (engineer)' : 'Engineer (engineer)'}</span>
+                <span>{isAr ? 'مهندس خارجي' : 'External Engineer'}</span>
               </button>
 
               <button

@@ -48,6 +48,16 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/approvedRoles/$(uid)).data.role == 'data_entry';
     }
 
+    function isAgronomyLead(uid) {
+      return exists(/databases/$(database)/documents/approvedRoles/$(uid))
+        && get(/databases/$(database)/documents/approvedRoles/$(uid)).data.role == 'agronomy_lead';
+    }
+
+    function isMarketingStaff(uid) {
+      return exists(/databases/$(database)/documents/approvedRoles/$(uid))
+        && get(/databases/$(database)/documents/approvedRoles/$(uid)).data.role == 'marketing';
+    }
+
     // --- Validation Blueprints ---
     function isValidRegistration(data) {
       return data.keys().hasAll([
@@ -120,7 +130,7 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && data.keys().hasOnly(['uid', 'role', 'displayName', 'governorateId', 'grantedAt'])
         && isValidId(data.uid)
-        && data.role in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport', 'sorting_center', 'data_entry']
+        && data.role in ['farmer', 'farmland', 'engineer', 'pharmacy', 'merchant', 'solar_provider', 'factory', 'transport', 'sorting_center', 'data_entry', 'agronomy_lead', 'marketing']
         && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
         && data.governorateId is string && data.governorateId.size() >= 2 && data.governorateId.size() <= 40
         && data.grantedAt is timestamp;
@@ -869,7 +879,7 @@ service cloud.firestore {
           isSuperAdmin() ||
           (
             incoming().authorUid == request.auth.uid
-            && isApprovedPharmacy(request.auth.uid)
+            && (isApprovedPharmacy(request.auth.uid) || isAgronomyLead(request.auth.uid))
           )
         );
 
@@ -883,7 +893,7 @@ service cloud.firestore {
           isSuperAdmin() ||
           (
             existing().authorUid == request.auth.uid
-            && isApprovedPharmacy(request.auth.uid)
+            && (isApprovedPharmacy(request.auth.uid) || isAgronomyLead(request.auth.uid))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'governorateId', 'category', 'crop', 'titleAr', 'titleEn',
               'bodyAr', 'bodyEn', 'humidityThreshold', 'supplyPrice', 'isPublished', 'updatedAt'
@@ -896,8 +906,8 @@ service cloud.firestore {
 
     // 5. Direct Market Connect Listings
     match /marketListings/{listingId} {
-      allow get: if isValidId(listingId) && (existing().isApproved == true || isSuperAdmin() || (isVerified() && existing().ownerUid == request.auth.uid));
-      allow list: if resource.data.isApproved == true || isSuperAdmin() || (isVerified() && resource.data.ownerUid == request.auth.uid);
+      allow get: if isValidId(listingId) && (existing().isApproved == true || isSuperAdmin() || (isVerified() && (existing().ownerUid == request.auth.uid || isAgronomyLead(request.auth.uid))));
+      allow list: if resource.data.isApproved == true || isSuperAdmin() || (isVerified() && (resource.data.ownerUid == request.auth.uid || isAgronomyLead(request.auth.uid)));
 
       allow create: if isVerified()
         && isValidId(listingId)
@@ -931,6 +941,12 @@ service cloud.firestore {
         && (
           isSuperAdmin() ||
           (
+            isAgronomyLead(request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'qualityGrade', 'notesAr', 'notesEn', 'updatedAt'
+            ])
+          ) ||
+          (
             existing().ownerUid == request.auth.uid
             && incoming().isApproved == existing().isApproved
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -949,10 +965,18 @@ service cloud.firestore {
     match /chatThreads/{threadId} {
       allow get: if isValidId(threadId) && (
         isSuperAdmin() ||
-        (isVerified() && (existing().creatorUid == request.auth.uid || existing().targetOwnerUid == request.auth.uid))
+        (isVerified() && (
+          existing().creatorUid == request.auth.uid
+          || existing().targetOwnerUid == request.auth.uid
+          || (isAgronomyLead(request.auth.uid) && existing().topic == 'agronomy')
+        ))
       );
       allow list: if isSuperAdmin() ||
-        (isVerified() && (resource.data.creatorUid == request.auth.uid || resource.data.targetOwnerUid == request.auth.uid));
+        (isVerified() && (
+          resource.data.creatorUid == request.auth.uid
+          || resource.data.targetOwnerUid == request.auth.uid
+          || (isAgronomyLead(request.auth.uid) && resource.data.topic == 'agronomy')
+        ));
 
       allow create: if isVerified()
         && isValidId(threadId)
@@ -971,7 +995,11 @@ service cloud.firestore {
         && (
           isSuperAdmin() ||
           (
-            (existing().creatorUid == request.auth.uid || existing().targetOwnerUid == request.auth.uid)
+            (
+              existing().creatorUid == request.auth.uid
+              || existing().targetOwnerUid == request.auth.uid
+              || (isAgronomyLead(request.auth.uid) && existing().topic == 'agronomy')
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'status', 'updatedAt'])
           )
         );
@@ -983,8 +1011,9 @@ service cloud.firestore {
         allow get, list: if isSuperAdmin() || (
           isVerified()
           && (
-            get(/databases/$(database)/documents/chatThreads/$(threadId)).data.creatorUid == request.auth.uid ||
-            get(/databases/$(database)/documents/chatThreads/$(threadId)).data.targetOwnerUid == request.auth.uid
+            get(/databases/$(database)/documents/chatThreads/$(threadId)).data.creatorUid == request.auth.uid
+            || get(/databases/$(database)/documents/chatThreads/$(threadId)).data.targetOwnerUid == request.auth.uid
+            || (isAgronomyLead(request.auth.uid) && get(/databases/$(database)/documents/chatThreads/$(threadId)).data.topic == 'agronomy')
           )
         );
 
@@ -996,9 +1025,10 @@ service cloud.firestore {
           && (incoming().senderRole != 'admin' || isSuperAdmin())
           && exists(/databases/$(database)/documents/chatThreads/$(threadId))
           && (
-            isSuperAdmin() ||
-            get(/databases/$(database)/documents/chatThreads/$(threadId)).data.creatorUid == request.auth.uid ||
-            get(/databases/$(database)/documents/chatThreads/$(threadId)).data.targetOwnerUid == request.auth.uid
+            isSuperAdmin()
+            || get(/databases/$(database)/documents/chatThreads/$(threadId)).data.creatorUid == request.auth.uid
+            || get(/databases/$(database)/documents/chatThreads/$(threadId)).data.targetOwnerUid == request.auth.uid
+            || (isAgronomyLead(request.auth.uid) && get(/databases/$(database)/documents/chatThreads/$(threadId)).data.topic == 'agronomy')
           );
 
         allow update, delete: if isSuperAdmin();
@@ -1344,19 +1374,27 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 20. Public Partner Quick-Join Requests (Public create; Super Admin read/manage only — PII protected)
+    // 20. Public Partner Quick-Join Requests (Public create; Marketing follow-up new->contacted; Super Admin full)
     match /partnerJoinRequests/{reqId} {
-      allow get, list: if isSuperAdmin();
+      allow get, list: if isSuperAdmin() || (isVerified() && isMarketingStaff(request.auth.uid));
 
       allow create: if isValidId(reqId)
         && isValidPartnerJoinRequest(incoming())
         && incoming().status == 'new'
         && incoming().createdAt == request.time;
 
-      allow update: if isSuperAdmin()
-        && isValidId(reqId)
+      allow update: if isValidId(reqId)
         && isValidPartnerJoinRequest(incoming())
-        && incoming().createdAt == existing().createdAt;
+        && incoming().createdAt == existing().createdAt
+        && (
+          isSuperAdmin()
+          || (
+            isVerified()
+            && isMarketingStaff(request.auth.uid)
+            && incoming().status in ['new', 'contacted']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          )
+        );
 
       allow delete: if isSuperAdmin();
     }

@@ -84,8 +84,10 @@ import {
   Home,
   LogOut,
   MapPin,
+  Megaphone,
   ShieldCheck,
   Sprout,
+  Stethoscope,
   Store,
   Sun,
   UserCheck,
@@ -110,6 +112,9 @@ import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
 import { GuidedChatDrawer } from './components/GuidedChatDrawer';
 import { EngineerRequestsSection } from './components/EngineerRequestsSection';
+import { DataEntryWorkspace } from './components/DataEntryWorkspace';
+import { AgronomyLeadWorkspace } from './components/AgronomyLeadWorkspace';
+import { MarketingWorkspace } from './components/MarketingWorkspace';
 import { SmartFertilizationCard } from './components/SmartFertilizationCard';
 import { SeasonalYieldCard } from './components/SeasonalYieldCard';
 import { SolarCompassCard } from './components/SolarCompassCard';
@@ -220,7 +225,12 @@ function MainPlatform() {
   const [sessionSubmittedRegUid, setSessionSubmittedRegUid] = useState<string | null>(null);
   const [awaitingPostSubmitAck, setAwaitingPostSubmitAck] = useState(false);
   const [approvedRole, setApprovedRole] = useState<ApprovedRoleRecord | null>(null);
+  const [approvedRoleLoadedUid, setApprovedRoleLoadedUid] = useState<string | null>(null);
   const [chatThreads, setChatThreads] = useState<ChatThreadRecord[]>([]);
+  const [myDataEntryListings, setMyDataEntryListings] = useState<MarketListingRecord[]>([]);
+  const [agronomyThreads, setAgronomyThreads] = useState<ChatThreadRecord[]>([]);
+  const [agronomyListings, setAgronomyListings] = useState<MarketListingRecord[]>([]);
+  const [marketingJoinRequests, setMarketingJoinRequests] = useState<PartnerJoinRequestRecord[]>([]);
 
   // Super Admin collections (strictly populated ONLY when isSuperAdmin is true)
   const [allRegistrations, setAllRegistrations] = useState<RegistrationRecord[]>([]);
@@ -345,19 +355,30 @@ function MainPlatform() {
   // 3-Role UI State: defaults to open 'farmer' without login
   const [requestedRole, setRequestedRole] = useState<PlatformRole>('farmer');
   const pendingRoleTargetRef = useRef<PlatformRole | null>(null);
+  const pendingTeamGateRef = useRef<'admin' | 'data_entry' | 'agronomy_lead' | 'marketing' | null>(
+    null
+  );
   const [roleNotice, setRoleNotice] = useState<string>('');
 
   const hasApprovedEngineerOrPharmacy =
     approvedRole?.role === 'engineer' || approvedRole?.role === 'pharmacy';
   const isDataEntryRole = approvedRole?.role === 'data_entry';
+  const isAgronomyLeadRole = approvedRole?.role === 'agronomy_lead';
+  const isMarketingRole = approvedRole?.role === 'marketing';
+  const isInternalStaffRole =
+    isDataEntryRole || isAgronomyLeadRole || isMarketingRole;
 
   const activeRole: PlatformRole = useMemo(() => {
     if (!user) return 'farmer';
     if (isSuperAdmin && requestedRole === 'admin') return 'admin';
     if (isSuperAdmin && requestedRole === 'data_entry') return 'data_entry';
+    if (isSuperAdmin && requestedRole === 'agronomy_lead') return 'agronomy_lead';
+    if (isSuperAdmin && requestedRole === 'marketing') return 'marketing';
     if (isSuperAdmin && requestedRole === 'farmer') return 'farmer';
     if (isSuperAdmin && requestedRole === 'engineer') return 'engineer';
     if (isDataEntryRole) return 'data_entry';
+    if (isAgronomyLeadRole) return 'agronomy_lead';
+    if (isMarketingRole) return 'marketing';
     if (requestedRole === 'farmer') return 'farmer';
     if (
       !isSuperAdmin &&
@@ -375,6 +396,8 @@ function MainPlatform() {
     requestedRole,
     isSuperAdmin,
     isDataEntryRole,
+    isAgronomyLeadRole,
+    isMarketingRole,
     hasApprovedEngineerOrPharmacy,
     myRegistrations,
   ]);
@@ -398,7 +421,7 @@ function MainPlatform() {
     authReady &&
     Boolean(user) &&
     !isSuperAdmin &&
-    !isDataEntryRole &&
+    !isInternalStaffRole &&
     firestoreOnline === true &&
     myRegsLoadedUid !== user?.uid;
 
@@ -406,7 +429,7 @@ function MainPlatform() {
     authReady &&
     Boolean(user) &&
     !isSuperAdmin &&
-    !isDataEntryRole &&
+    !isInternalStaffRole &&
     !hasApprovedEngineerOrPharmacy &&
     (firestoreOnline !== true ||
       myRegsLoadedUid !== user?.uid ||
@@ -470,9 +493,11 @@ function MainPlatform() {
       if (!currentUser) {
         setRequestedRole('farmer');
         setMyRegsLoadedUid(null);
+        setApprovedRoleLoadedUid(null);
         setSessionSubmittedRegUid(null);
         setAwaitingPostSubmitAck(false);
         pendingRoleTargetRef.current = null;
+        pendingTeamGateRef.current = null;
         return;
       }
 
@@ -481,25 +506,34 @@ function MainPlatform() {
       pendingRoleTargetRef.current = null;
 
       if (pending === 'admin') {
+        pendingTeamGateRef.current = null;
         if (currentIsAdmin) {
           setRequestedRole('admin');
+          setActiveMainTab('data_admin');
           setRoleNotice('');
         } else {
           setRequestedRole('farmer');
+          setActiveMainTab('overview');
           setRoleNotice(
             langRef.current === 'ar'
-              ? 'صلاحية الإدارة العليا (Super Admin) محصورة ببريد المشرفة المعتمد فقط.'
-              : 'Super Admin portal is restricted exclusively to the verified supervisor email.'
+              ? 'تم رفض الدخول: صلاحية الإدارة العليا (Super Admin) محصورة ببريد المشرفة المعتمد فقط. تم إعادتك كزائر عادي.'
+              : 'Access denied: Super Admin portal is restricted exclusively to the verified supervisor email.'
           );
         }
-      } else if (pending === 'data_entry') {
-        setRequestedRole('data_entry');
-        setActiveMainTab('market');
+      } else if (
+        pending === 'data_entry' ||
+        pending === 'agronomy_lead' ||
+        pending === 'marketing'
+      ) {
+        // Defer granting/rejecting until approvedRoles/{uid} snapshot resolves
+        pendingTeamGateRef.current = pending;
         setRoleNotice('');
       } else if (pending === 'engineer') {
+        pendingTeamGateRef.current = null;
         setRequestedRole('engineer');
         setRoleNotice('');
       } else {
+        pendingTeamGateRef.current = null;
         setRequestedRole(currentIsAdmin ? 'admin' : 'farmer');
       }
     });
@@ -761,6 +795,7 @@ function MainPlatform() {
       setMyRegistrations([]);
       setMyRegsLoadedUid(null);
       setApprovedRole(null);
+      setApprovedRoleLoadedUid(null);
       setChatThreads([]);
       setMyPartnerAlerts([]);
       return;
@@ -793,8 +828,12 @@ function MainPlatform() {
       doc(db, 'approvedRoles', user.uid),
       (snap) => {
         setApprovedRole(snap.exists() ? (snap.data() as ApprovedRoleRecord) : null);
+        setApprovedRoleLoadedUid(activeUid);
       },
-      (err) => handleSnapshotError(err, OperationType.GET, `approvedRoles/${user.uid}`)
+      (err) => {
+        setApprovedRoleLoadedUid(activeUid);
+        handleSnapshotError(err, OperationType.GET, `approvedRoles/${user.uid}`);
+      }
     );
 
     const unsubMyPartnerAlerts = onSnapshot(
@@ -891,6 +930,153 @@ function MainPlatform() {
       unsubTargeted();
     };
   }, [authReady, user?.uid, isSuperAdmin, firestoreOnline]);
+
+  // Strict RBAC verification gate after Gmail login to any internal team portal
+  useEffect(() => {
+    if (
+      !authReady ||
+      !user?.uid ||
+      firestoreOnline !== true ||
+      approvedRoleLoadedUid !== user.uid ||
+      !pendingTeamGateRef.current
+    ) {
+      return;
+    }
+
+    const gate = pendingTeamGateRef.current;
+    pendingTeamGateRef.current = null;
+
+    if (gate === 'admin') {
+      if (isSuperAdmin) {
+        setRequestedRole('admin');
+        setActiveMainTab('data_admin');
+        setRoleNotice('');
+      } else {
+        setRequestedRole('farmer');
+        setActiveMainTab('overview');
+        setRoleNotice(
+          langRef.current === 'ar'
+            ? 'تم رفض الدخول: هذا البريد الإلكتروني غير مدرج ضمن قائمة فريق المؤسسة المعتمد لهذه الصلاحية. تم إعادتك كزائر عادي.'
+            : 'Access denied: this Gmail account is not authorized for this team portal. Redirected as a regular visitor.'
+        );
+      }
+      return;
+    }
+
+    if (isSuperAdmin || approvedRole?.role === gate) {
+      setRequestedRole(gate);
+      setActiveMainTab(gate === 'data_entry' ? 'market' : 'data_admin');
+      setRoleNotice('');
+    } else {
+      setRequestedRole('farmer');
+      setActiveMainTab('overview');
+      setRoleNotice(
+        langRef.current === 'ar'
+          ? 'تم رفض الدخول: هذا البريد الإلكتروني غير مدرج ضمن قائمة فريق المؤسسة المعتمد لهذه الصلاحية. تم إعادتك كزائر عادي.'
+          : 'Access denied: this Gmail account is not listed in the authorized team roster for this portal. Redirected as a regular visitor.'
+      );
+    }
+  }, [authReady, user?.uid, firestoreOnline, approvedRoleLoadedUid, approvedRole, isSuperAdmin]);
+
+  // Role-scoped Firestore listeners for internal staff (strict least-privilege, zero finance/commission leaks)
+  useEffect(() => {
+    if (!authReady || !user?.uid || firestoreOnline !== true) {
+      setMyDataEntryListings([]);
+      setAgronomyThreads([]);
+      setAgronomyListings([]);
+      setMarketingJoinRequests([]);
+      return;
+    }
+
+    const unsubs: (() => void)[] = [];
+    const uid = user.uid;
+
+    if (isDataEntryRole || (isSuperAdmin && activeRole === 'data_entry')) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'marketListings'), where('ownerUid', '==', uid), limit(50)),
+          (snap) => {
+            setMyDataEntryListings(
+              snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<MarketListingRecord, 'id'>),
+              }))
+            );
+          },
+          (err) => handleSnapshotError(err, OperationType.LIST, 'marketListings(data_entry)')
+        )
+      );
+    } else {
+      setMyDataEntryListings([]);
+    }
+
+    if (!isSuperAdmin && isAgronomyLeadRole) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'chatThreads'), where('topic', '==', 'agronomy'), limit(50)),
+          (snap) => {
+            setAgronomyThreads(
+              snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<ChatThreadRecord, 'id'>),
+              }))
+            );
+          },
+          (err) => handleSnapshotError(err, OperationType.LIST, 'chatThreads(agronomy_lead)')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'marketListings'), limit(100)),
+          (snap) => {
+            setAgronomyListings(
+              snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<MarketListingRecord, 'id'>),
+              }))
+            );
+          },
+          (err) => handleSnapshotError(err, OperationType.LIST, 'marketListings(agronomy_lead)')
+        )
+      );
+    } else {
+      setAgronomyThreads([]);
+      setAgronomyListings([]);
+    }
+
+    if (!isSuperAdmin && isMarketingRole) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'partnerJoinRequests'), limit(200)),
+          (snap) => {
+            setMarketingJoinRequests(
+              snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<PartnerJoinRequestRecord, 'id'>),
+              }))
+            );
+          },
+          (err) =>
+            handleSnapshotError(err, OperationType.LIST, 'partnerJoinRequests(marketing)')
+        )
+      );
+    } else {
+      setMarketingJoinRequests([]);
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [
+    authReady,
+    user?.uid,
+    firestoreOnline,
+    isSuperAdmin,
+    activeRole,
+    isDataEntryRole,
+    isAgronomyLeadRole,
+    isMarketingRole,
+  ]);
 
   // Automatically record every Google sign-in in users/{uid} (even before registration completion)
   const markCurrentUserRegistrationCompleted = async (currentUser: User) => {
@@ -1670,6 +1856,8 @@ function MainPlatform() {
         setFirestoreOnline(ok);
       }
     } catch {
+      pendingRoleTargetRef.current = null;
+      pendingTeamGateRef.current = null;
       // Popup closed or cancelled by user
     } finally {
       signInInFlightRef.current = false;
@@ -1679,39 +1867,60 @@ function MainPlatform() {
   const handleSwitchRole = async (targetRole: PlatformRole) => {
     setRoleNotice('');
     if (targetRole === 'farmer') {
+      pendingRoleTargetRef.current = null;
+      pendingTeamGateRef.current = null;
       setRequestedRole('farmer');
       return;
     }
 
     if (!user) {
       pendingRoleTargetRef.current = targetRole;
+      if (
+        targetRole === 'admin' ||
+        targetRole === 'data_entry' ||
+        targetRole === 'agronomy_lead' ||
+        targetRole === 'marketing'
+      ) {
+        pendingTeamGateRef.current = targetRole;
+      }
       await handleSignIn();
       return;
     }
 
     if (targetRole === 'admin' && !isSuperAdmin) {
       setRequestedRole('farmer');
+      setActiveMainTab('overview');
       setRoleNotice(
         lang === 'ar'
-          ? 'صلاحية الإدارة العليا (Super Admin) محصورة ببريد المشرفة المعتمد فقط.'
-          : 'Super Admin access is restricted exclusively to the verified supervisor email.'
+          ? 'تم رفض الدخول: هذا البريد الإلكتروني غير مدرج ضمن قائمة فريق المؤسسة المعتمد لهذه الصلاحية. تم إعادتك كزائر عادي.'
+          : 'Access denied: this Gmail account is not authorized for the Super Admin portal. Redirected as a regular visitor.'
       );
       return;
     }
 
-    if (targetRole === 'data_entry' && !isSuperAdmin && !isDataEntryRole) {
+    if (
+      (targetRole === 'data_entry' && !isSuperAdmin && !isDataEntryRole) ||
+      (targetRole === 'agronomy_lead' && !isSuperAdmin && !isAgronomyLeadRole) ||
+      (targetRole === 'marketing' && !isSuperAdmin && !isMarketingRole)
+    ) {
       setRequestedRole('farmer');
-      setActiveMainTab('market');
+      setActiveMainTab('overview');
       setRoleNotice(
         lang === 'ar'
-          ? 'هذا الحساب غير مضاف كموظف إدخال بيانات بعد. تواصل مع الإدارة العليا لتفعيل الصلاحية.'
-          : 'This account is not yet authorized as Data Entry staff. Please ask Super Admin to grant access.'
+          ? 'تم رفض الدخول: هذا البريد الإلكتروني غير مدرج ضمن قائمة فريق المؤسسة المعتمد لهذه الصلاحية. تم إعادتك كزائر عادي.'
+          : 'Access denied: this Gmail account is not listed in the authorized team roster for this portal. Redirected as a regular visitor.'
       );
       return;
     }
 
     if (targetRole === 'data_entry') {
       setActiveMainTab('market');
+    } else if (
+      targetRole === 'agronomy_lead' ||
+      targetRole === 'marketing' ||
+      targetRole === 'admin'
+    ) {
+      setActiveMainTab('data_admin');
     }
 
     setRequestedRole(targetRole);
@@ -1720,10 +1929,12 @@ function MainPlatform() {
   const handleSignOutToFarmer = async () => {
     setRoleNotice('');
     pendingRoleTargetRef.current = null;
+    pendingTeamGateRef.current = null;
     setRequestedRole('farmer');
     setAwaitingPostSubmitAck(false);
     setSessionSubmittedRegUid(null);
     setMyRegsLoadedUid(null);
+    setApprovedRoleLoadedUid(null);
     setChatOpen(false);
     await logoutUser();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1867,8 +2078,22 @@ function MainPlatform() {
       },
       {
         id: 'data_admin',
-        labelAr: activeRole === 'admin' && isSuperAdmin ? 'البيانات والإدارة' : 'البيانات والاستشارات',
-        labelEn: activeRole === 'admin' && isSuperAdmin ? 'Data & Admin' : 'Data & Requests',
+        labelAr:
+          activeRole === 'admin' && isSuperAdmin
+            ? 'البيانات والإدارة'
+            : activeRole === 'agronomy_lead'
+              ? 'الاستشارات والجودة'
+              : activeRole === 'marketing'
+                ? 'الشراكات والتسويق'
+                : 'البيانات والاستشارات',
+        labelEn:
+          activeRole === 'admin' && isSuperAdmin
+            ? 'Data & Admin'
+            : activeRole === 'agronomy_lead'
+              ? 'Consultations & Quality'
+              : activeRole === 'marketing'
+                ? 'Partnerships & Marketing'
+                : 'Data & Requests',
         icon: <Database className="w-4 h-4 shrink-0" />,
       },
     ];
@@ -1878,7 +2103,10 @@ function MainPlatform() {
   }, [activeRole, isSuperAdmin]);
 
   useEffect(() => {
-    if ((activeRole === 'farmer' || activeRole === 'data_entry') && activeMainTab === 'data_admin') {
+    if (
+      (activeRole === 'farmer' || activeRole === 'data_entry') &&
+      activeMainTab === 'data_admin'
+    ) {
       setActiveMainTab(activeRole === 'data_entry' ? 'market' : 'overview');
     }
     if (requiresMandatoryRegistration) {
@@ -2007,6 +2235,70 @@ function MainPlatform() {
                   className="px-3 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold cursor-pointer"
                 >
                   {lang === 'ar' ? 'فتح نموذج التسجيل' : 'Open Registration Form'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOutToFarmer()}
+                  className="px-3 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{lang === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeRole === 'agronomy_lead' && user && (
+          <div className="bg-teal-50 border-b border-teal-200">
+            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-teal-900">
+                <Stethoscope className="w-4 h-4 shrink-0 text-teal-700" />
+                <span>
+                  {lang === 'ar'
+                    ? `وضع المشرف الفني والزراعي (Agronomy Lead) — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`
+                    : `Agronomy Lead Mode — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigateToTab('data_admin')}
+                  className="px-3 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+                >
+                  {lang === 'ar' ? 'فتح الاستشارات والجودة' : 'Open Consultations & Quality'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOutToFarmer()}
+                  className="px-3 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{lang === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeRole === 'marketing' && user && (
+          <div className="bg-amber-50 border-b border-amber-200">
+            <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+                <Megaphone className="w-4 h-4 shrink-0 text-amber-700" />
+                <span>
+                  {lang === 'ar'
+                    ? `وضع أخصائي الشراكات والتسويق (Marketing) — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`
+                    : `Marketing & Partnerships Mode — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigateToTab('data_admin')}
+                  className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  {lang === 'ar' ? 'فتح الشراكات والتسويق' : 'Open Partnerships'}
                 </button>
                 <button
                   type="button"
@@ -2438,6 +2730,14 @@ function MainPlatform() {
               {/* TAB 6: REGISTRATION GATE (بوابة التسجيل) */}
               {activeMainTab === 'market' && (
                 <div className="space-y-5">
+                  {activeRole === 'data_entry' && user && (
+                    <DataEntryWorkspace
+                      lang={lang}
+                      myPendingListings={myDataEntryListings}
+                      onOpenRegistrationForm={() => scrollToSection('ecosystem-section')}
+                    />
+                  )}
+
                   {activeRole === 'engineer' && user && (
                     <EngineerRequestsSection
                       lang={lang}
@@ -2556,17 +2856,45 @@ function MainPlatform() {
                     />
                   )}
 
-                  <DataHubSection
-                    lang={lang}
-                    config={dataHubConfig}
-                    markers={mapMarkers}
-                    selectedGovId={selectedGovId}
-                    onSelectGov={setSelectedGovId}
-                    summaryRefreshTrigger={summaryRefreshTrigger}
-                    onSupabaseSynced={() => setSummaryRefreshTrigger((n) => n + 1)}
-                    embedded={true}
-                    isAdmin={activeRole === 'admin' && isSuperAdmin}
-                  />
+                  {activeRole === 'agronomy_lead' && user && (
+                    <AgronomyLeadWorkspace
+                      lang={lang}
+                      chatThreads={isSuperAdmin ? chatThreads : agronomyThreads}
+                      marketListings={isSuperAdmin ? allMarketListings : agronomyListings}
+                      onOpenChatThread={(thread) =>
+                        openGuidedChat(
+                          'agronomy',
+                          thread.subject,
+                          thread.creatorUid,
+                          thread.id
+                        )
+                      }
+                    />
+                  )}
+
+                  {activeRole === 'marketing' && user && (
+                    <MarketingWorkspace
+                      lang={lang}
+                      partnerJoinRequests={
+                        isSuperAdmin ? partnerJoinRequests : marketingJoinRequests
+                      }
+                      mapMarkers={mapMarkers}
+                    />
+                  )}
+
+                  {((activeRole === 'admin' && isSuperAdmin) || activeRole === 'engineer') && (
+                    <DataHubSection
+                      lang={lang}
+                      config={dataHubConfig}
+                      markers={mapMarkers}
+                      selectedGovId={selectedGovId}
+                      onSelectGov={setSelectedGovId}
+                      summaryRefreshTrigger={summaryRefreshTrigger}
+                      onSupabaseSynced={() => setSummaryRefreshTrigger((n) => n + 1)}
+                      embedded={true}
+                      isAdmin={activeRole === 'admin' && isSuperAdmin}
+                    />
+                  )}
                 </div>
               )}
             </div>
@@ -2764,9 +3092,12 @@ function MainPlatform() {
           prefillDetails={chatPrefillDetails}
           prefillTargetUid={chatPrefillTargetUid}
           selectedGovId={selectedGovId}
-          threads={chatThreads}
+          threads={
+            !isSuperAdmin && isAgronomyLeadRole ? agronomyThreads : chatThreads
+          }
           mapMarkers={mapMarkers}
           initialThreadId={chatInitialThreadId}
+          hideVisitorPhone={activeRole === 'agronomy_lead' && !isSuperAdmin}
           onSubmitLocalConsultation={handleSubmitLocalConsultation}
         />
       )}

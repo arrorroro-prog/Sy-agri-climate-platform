@@ -1,5 +1,12 @@
 export type Language = 'ar' | 'en';
-export type PlatformRole = 'farmer' | 'engineer' | 'data_entry' | 'admin';
+export type StaffTeamRole = 'data_entry' | 'agronomy_lead' | 'marketing';
+export type PlatformRole =
+  | 'farmer'
+  | 'engineer'
+  | 'data_entry'
+  | 'agronomy_lead'
+  | 'marketing'
+  | 'admin';
 export type MainTabId =
   | 'overview'
   | 'climate'
@@ -172,7 +179,7 @@ export interface MapMarkerRecord {
 
 export interface ApprovedRoleRecord {
   uid: string;
-  role: EntityType | 'data_entry';
+  role: EntityType | StaffTeamRole;
   displayName: string;
   governorateId: string;
 }
