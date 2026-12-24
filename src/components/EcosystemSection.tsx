@@ -49,6 +49,7 @@ import {
 import {
   UNIFIED_PARTNER_CATEGORIES,
   getPartnerCategoryMeta,
+  normalizeCategoryId,
   resolveOptionalGpsCoordinates,
 } from '../data/partnerCategories';
 import {
@@ -871,6 +872,128 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   const sortingMountingAreaM2 = Number((sortingPanelCount550W * 2.58 * 1.5).toFixed(1));
   const frostGuidance = getFrostPreventiveGuidance(forecast);
 
+  // Sync bottom registration log ("طلباتي وسجل الاعتماد") 1-to-1 with the selected role above
+  // Exception: engineer & pharmacy always display side-by-side in two separate columns.
+  const selectedCategoryId = normalizeCategoryId(entityType);
+  const selectedCategoryMeta = getPartnerCategoryMeta(selectedCategoryId);
+  const isAdvisorsSplitView =
+    selectedCategoryId === 'pharmacy' || selectedCategoryId === 'engineer';
+
+  const sortedMyRegistrations = [...myRegistrations].sort(
+    (a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt)
+  );
+  const engineerRegistrations = sortedMyRegistrations.filter(
+    (reg) => normalizeCategoryId(reg.entityType) === 'engineer'
+  );
+  const pharmacyRegistrations = sortedMyRegistrations.filter(
+    (reg) => normalizeCategoryId(reg.entityType) === 'pharmacy'
+  );
+  const exactRoleRegistrations = sortedMyRegistrations.filter(
+    (reg) => normalizeCategoryId(reg.entityType) === selectedCategoryId
+  );
+
+  const displayedRegCount = isAdvisorsSplitView
+    ? engineerRegistrations.length + pharmacyRegistrations.length
+    : exactRoleRegistrations.length;
+
+  const renderRegistrationCard = (reg: RegistrationRecord) => {
+    const g = getGovernorateById(reg.governorateId);
+    const roleLabel = getEntityRoleLabel(reg.entityType, isAr);
+    const dateTimeLabel = formatRegistrationDateTime(reg.enteredAt || reg.createdAt, isAr);
+    return (
+      <div
+        key={reg.id}
+        className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/12 space-y-2"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                reg.entityType === 'solar_provider'
+                  ? 'bg-amber-200 text-[#052E1C]'
+                  : reg.entityType === 'engineer'
+                    ? 'bg-blue-700 text-white'
+                    : reg.entityType === 'pharmacy'
+                      ? 'bg-cyan-700 text-white'
+                      : 'bg-[#052E1C] text-white'
+              }`}
+            >
+              {roleLabel}
+            </span>
+            {reg.partnerCode && (
+              <span
+                dir="ltr"
+                className="px-2 py-0.5 rounded-md bg-emerald-700 text-white text-[11px] font-bold font-mono-tabular"
+              >
+                {reg.partnerCode}
+              </span>
+            )}
+          </div>
+
+          <span className="flex items-center gap-1 text-xs font-bold">
+            {reg.status === 'approved' ? (
+              <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300/70 inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                {isAr ? 'معتمد' : 'Approved'}
+              </span>
+            ) : reg.status === 'verified' ? (
+              <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 border border-sky-300/70 inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                {isAr ? 'قيد الاعتماد' : 'Pending Approval'}
+              </span>
+            ) : reg.status === 'rejected' ? (
+              <span className="px-2 py-0.5 rounded-md bg-red-100 text-red-800 border border-red-300/70 inline-flex items-center gap-1">
+                <XCircle className="w-3.5 h-3.5 shrink-0" />
+                {isAr ? 'مرفوض' : 'Rejected'}
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300/70 inline-flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                {isAr ? 'مسجل بانتظار التوثيق' : 'Registered (Pending Verification)'}
+              </span>
+            )}
+          </span>
+        </div>
+
+        <div className="text-sm font-extrabold text-[#052E1C]">{reg.fullName}</div>
+
+        <p className="text-xs text-[#052E1C]/75 leading-relaxed">
+          {isAr ? g.nameAr : g.nameEn}
+          {reg.localityAddress ? ` · ${reg.localityAddress}` : ''}
+          {reg.cropOrSpecialty ? ` · ${reg.cropOrSpecialty}` : ''}
+        </p>
+
+        {reg.enteredByName && (
+          <p className="text-[11px] font-semibold text-emerald-900/80">
+            {isAr ? `أُدخل بواسطة: ${reg.enteredByName}` : `Entered by: ${reg.enteredByName}`}
+          </p>
+        )}
+
+        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#052E1C]/10 text-[11px] text-[#052E1C]/65">
+          <span className="inline-flex items-center gap-1 font-mono-tabular">
+            <Clock className="w-3 h-3 shrink-0" />
+            <span>{dateTimeLabel}</span>
+          </span>
+          {reg.areaDunams > 0 && (
+            <span className="font-mono-tabular font-bold text-[#052E1C]/75">
+              {reg.areaDunams} {isAr ? 'دونم' : 'dunams'}
+            </span>
+          )}
+        </div>
+
+        {reg.status === 'pending' && (
+          <button
+            type="button"
+            onClick={() => void handleWithdrawPending(reg.id)}
+            className="sr-only"
+          >
+            update
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <section
       id="ecosystem-section"
@@ -971,10 +1094,14 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                           ? 'صلاحية: الإدارة العليا (Super Admin)'
                           : 'Role: Super Admin'}
                     </span>
-                    <span className="text-emerald-700/70">·</span>
-                    <span>
-                      {approvedRole?.displayName || resolveAccountDisplayName(user?.email, user?.displayName)}
-                    </span>
+                    {isDataEntryStaff && (
+                      <>
+                        <span className="text-emerald-700/70">·</span>
+                        <span>
+                          {approvedRole?.displayName || resolveAccountDisplayName(user?.email, user?.displayName)}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -1914,23 +2041,27 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                     {isAr ? 'طلباتي وسجل الاعتماد' : 'My Registration Applications'}
                   </h4>
                   <p className="text-xs text-[#052E1C]/65 mt-0.5">
-                    {isAr
-                      ? 'تابع جميع طلباتك المرسلة لاعتمادها على الخريطة الوطنية وحالة كل طلب وتاريخ إرساله.'
-                      : 'Track all submitted registration requests, approval status, and submission timestamp.'}
+                    {isAdvisorsSplitView
+                      ? isAr
+                        ? 'عرض المهندسين الزراعيين والصيدليات الزراعية والبيطرية في عمودين منفصلين مع حالة كل سجل.'
+                        : 'Showing Agricultural Engineers and Agri/Vet Pharmacies in two separate columns with status.'
+                      : isAr
+                        ? `عرض سجلات فئة «${selectedCategoryMeta.labelAr}» فقط مطابقةً للدور المختار أعلاه.`
+                        : `Showing "${selectedCategoryMeta.labelEn}" records only, matching the selected role above.`}
                   </p>
                 </div>
                 {user && (
                   <span className="inline-flex items-center px-3 py-1 rounded-lg bg-[#F3EFE6] border border-[#052E1C]/10 text-xs font-bold text-[#052E1C] font-mono-tabular">
                     {isAr
-                      ? `إجمالي الطلبات: ${myRegistrations.length}`
-                      : `Total: ${myRegistrations.length}`}
+                      ? `عدد السجلات المعروضة: ${displayedRegCount}`
+                      : `Showing: ${displayedRegCount}`}
                   </span>
                 )}
               </div>
 
               {!user ? (
                 <div className="space-y-3">
-                  {effectiveFarmProfile && (
+                  {selectedCategoryId === 'farmer' && effectiveFarmProfile && (
                     <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-600/25 space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1976,118 +2107,78 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                     </button>
                   </div>
                 </div>
-              ) : myRegistrations.length === 0 ? (
+              ) : isAdvisorsSplitView ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                  {/* Column 1: Agricultural Engineers */}
+                  <div className="rounded-xl border border-blue-200/90 bg-blue-50/35 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-blue-200/80">
+                      <h5 className="text-sm font-extrabold text-blue-950 flex items-center gap-2">
+                        <Stethoscope className="w-4 h-4 text-blue-700 shrink-0" />
+                        <span>
+                          {isAr ? 'المهندسون الزراعيون' : 'Agricultural Engineers'}
+                        </span>
+                      </h5>
+                      <span className="px-2 py-0.5 rounded-md bg-blue-100 border border-blue-300/70 text-[11px] font-bold text-blue-900 font-mono-tabular">
+                        {engineerRegistrations.length}
+                      </span>
+                    </div>
+                    {engineerRegistrations.length === 0 ? (
+                      <div className="p-4 rounded-xl bg-white/80 border border-dashed border-blue-200 text-center text-xs text-[#052E1C]/65">
+                        {isAr
+                          ? 'لا توجد سجلات مهندسين زراعيين بعد.'
+                          : 'No agricultural engineer records yet.'}
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {engineerRegistrations.map((reg) => renderRegistrationCard(reg))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Column 2: Agricultural & Veterinary Pharmacies */}
+                  <div className="rounded-xl border border-cyan-200/90 bg-cyan-50/35 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-cyan-200/80">
+                      <h5 className="text-sm font-extrabold text-cyan-950 flex items-center gap-2">
+                        <Plus className="w-4 h-4 text-cyan-700 shrink-0" />
+                        <span>
+                          {isAr
+                            ? 'الصيدليات الزراعية والبيطرية'
+                            : 'Agri & Veterinary Pharmacies'}
+                        </span>
+                      </h5>
+                      <span className="px-2 py-0.5 rounded-md bg-cyan-100 border border-cyan-300/70 text-[11px] font-bold text-cyan-900 font-mono-tabular">
+                        {pharmacyRegistrations.length}
+                      </span>
+                    </div>
+                    {pharmacyRegistrations.length === 0 ? (
+                      <div className="p-4 rounded-xl bg-white/80 border border-dashed border-cyan-200 text-center text-xs text-[#052E1C]/65">
+                        {isAr
+                          ? 'لا توجد سجلات صيدليات زراعية أو بيطرية بعد.'
+                          : 'No agri/veterinary pharmacy records yet.'}
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {pharmacyRegistrations.map((reg) => renderRegistrationCard(reg))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : exactRoleRegistrations.length === 0 ? (
                 <div className="p-5 rounded-xl bg-[#FBF9F5] border border-dashed border-[#052E1C]/20 text-center space-y-1">
                   <p className="text-xs sm:text-sm font-bold text-[#052E1C]/80">
                     {isAr
-                      ? 'لا توجد طلبات مسجلة بعد.'
-                      : 'No registration requests submitted yet.'}
+                      ? `لا توجد سجلات مطابقة لفئة «${selectedCategoryMeta.labelAr}» بعد.`
+                      : `No records matching "${selectedCategoryMeta.labelEn}" yet.`}
                   </p>
                   <p className="text-xs text-[#052E1C]/65">
                     {isAr
-                      ? 'اختر دورك في نموذج التسجيل أعلاه ثم اضغط «إرسال للاعتماد» ليظهر طلبك وحالته هنا فوراً.'
-                      : 'Choose your role in the form above and click "Submit for Approval" to track your request here immediately.'}
+                      ? 'أكمل نموذج التسجيل أعلاه ثم اضغط «إرسال للاعتماد» ليظهر السجل وحالته هنا فوراً.'
+                      : 'Complete the form above and click "Submit for Approval" to track it here immediately.'}
                   </p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                  {[...myRegistrations]
-                    .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt))
-                    .map((reg) => {
-                      const g = getGovernorateById(reg.governorateId);
-                      const roleLabel = getEntityRoleLabel(reg.entityType, isAr);
-                      const dateTimeLabel = formatRegistrationDateTime(reg.enteredAt || reg.createdAt, isAr);
-                      return (
-                        <div
-                          key={reg.id}
-                          className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/12 space-y-2"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                                  reg.entityType === 'solar_provider'
-                                    ? 'bg-amber-200 text-[#052E1C]'
-                                    : 'bg-[#052E1C] text-white'
-                                }`}
-                              >
-                                {roleLabel}
-                              </span>
-                              {reg.partnerCode && (
-                                <span
-                                  dir="ltr"
-                                  className="px-2 py-0.5 rounded-md bg-emerald-700 text-white text-[11px] font-bold font-mono-tabular"
-                                >
-                                  {reg.partnerCode}
-                                </span>
-                              )}
-                            </div>
-
-                            <span className="flex items-center gap-1 text-xs font-bold">
-                              {reg.status === 'approved' ? (
-                                <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300/70 inline-flex items-center gap-1">
-                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                  {isAr ? 'معتمد نهائياً' : 'Approved'}
-                                </span>
-                              ) : reg.status === 'verified' ? (
-                                <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 border border-sky-300/70 inline-flex items-center gap-1">
-                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                  {isAr ? 'موثّق (بانتظار الاعتماد)' : 'Verified'}
-                                </span>
-                              ) : reg.status === 'rejected' ? (
-                                <span className="px-2 py-0.5 rounded-md bg-red-100 text-red-800 border border-red-300/70 inline-flex items-center gap-1">
-                                  <XCircle className="w-3.5 h-3.5 shrink-0" />
-                                  {isAr ? 'مرفوض' : 'Rejected'}
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300/70 inline-flex items-center gap-1">
-                                  <Clock className="w-3.5 h-3.5 shrink-0" />
-                                  {isAr ? 'مسجّل (بانتظار التوثيق)' : 'Registered (Pending)'}
-                                </span>
-                              )}
-                            </span>
-                          </div>
-
-                          <div className="text-sm font-extrabold text-[#052E1C]">
-                            {reg.fullName}
-                          </div>
-
-                          <p className="text-xs text-[#052E1C]/75 leading-relaxed">
-                            {isAr ? g.nameAr : g.nameEn}
-                            {reg.localityAddress ? ` · ${reg.localityAddress}` : ''}
-                            {reg.cropOrSpecialty ? ` · ${reg.cropOrSpecialty}` : ''}
-                          </p>
-
-                          {reg.enteredByName && (
-                            <p className="text-[11px] font-semibold text-emerald-900/80">
-                              {isAr ? `أُدخل بواسطة: ${reg.enteredByName}` : `Entered by: ${reg.enteredByName}`}
-                            </p>
-                          )}
-
-                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#052E1C]/10 text-[11px] text-[#052E1C]/65">
-                            <span className="inline-flex items-center gap-1 font-mono-tabular">
-                              <Clock className="w-3 h-3 shrink-0" />
-                              <span>{dateTimeLabel}</span>
-                            </span>
-                            {reg.areaDunams > 0 && (
-                              <span className="font-mono-tabular font-bold text-[#052E1C]/75">
-                                {reg.areaDunams} {isAr ? 'دونم' : 'dunams'}
-                              </span>
-                            )}
-                          </div>
-
-                          {reg.status === 'pending' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleWithdrawPending(reg.id)}
-                              className="sr-only"
-                            >
-                              update
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
+                  {exactRoleRegistrations.map((reg) => renderRegistrationCard(reg))}
                 </div>
               )}
             </div>

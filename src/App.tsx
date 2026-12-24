@@ -42,6 +42,7 @@ import {
   MarketListingRecord,
   MarketOrderRecord,
   NotificationRecord,
+  PartnerAlertRecord,
   PlatformRole,
   ProfileUpdateRequestRecord,
   ReferencePriceRecord,
@@ -115,6 +116,7 @@ import { SolarCompassCard } from './components/SolarCompassCard';
 import { ShareLinksBundle, ShareSummaryBar } from './components/ShareSummaryBar';
 import { FarmerFeedbackCard } from './components/FarmerFeedbackCard';
 import { MandatoryRegistrationModal } from './components/MandatoryRegistrationModal';
+import { PartnerAlertBanner } from './components/PartnerAlertBanner';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { RegistrationCtaBanner } from './components/RegistrationCtaBanner';
 import { PartnerPackagesModal } from './components/PartnerPackagesModal';
@@ -231,6 +233,8 @@ function MainPlatform() {
   const [registeredUsers, setRegisteredUsers] = useState<UserProfileRecord[]>([]);
   const [financialRecords, setFinancialRecords] = useState<FinancialRecord[]>([]);
   const [partnerCommissions, setPartnerCommissions] = useState<PartnerCommissionRecord[]>([]);
+  const [myPartnerAlerts, setMyPartnerAlerts] = useState<PartnerAlertRecord[]>([]);
+  const [adminPartnerAlerts, setAdminPartnerAlerts] = useState<PartnerAlertRecord[]>([]);
   const [partnerJoinRequests, setPartnerJoinRequests] = useState<PartnerJoinRequestRecord[]>([]);
   const [profileUpdateRequests, setProfileUpdateRequests] = useState<ProfileUpdateRequestRecord[]>([]);
   const [allApprovedRoles, setAllApprovedRoles] = useState<ApprovedRoleRecord[]>([]);
@@ -758,6 +762,7 @@ function MainPlatform() {
       setMyRegsLoadedUid(null);
       setApprovedRole(null);
       setChatThreads([]);
+      setMyPartnerAlerts([]);
       return;
     }
 
@@ -792,6 +797,23 @@ function MainPlatform() {
       (err) => handleSnapshotError(err, OperationType.GET, `approvedRoles/${user.uid}`)
     );
 
+    const unsubMyPartnerAlerts = onSnapshot(
+      query(
+        collection(db, 'partnerAlerts'),
+        where('recipientUid', '==', activeUid),
+        limit(20)
+      ),
+      (snap) => {
+        setMyPartnerAlerts(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<PartnerAlertRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleSnapshotError(err, OperationType.LIST, 'partnerAlerts')
+    );
+
     if (isSuperAdmin) {
       const adminChatQuery = query(collection(db, 'chatThreads'), limit(50));
       const unsubChats = onSnapshot(
@@ -810,6 +832,7 @@ function MainPlatform() {
       return () => {
         unsubMyReg();
         unsubRole();
+        unsubMyPartnerAlerts();
         unsubChats();
       };
     }
@@ -863,6 +886,7 @@ function MainPlatform() {
     return () => {
       unsubMyReg();
       unsubRole();
+      unsubMyPartnerAlerts();
       unsubCreated();
       unsubTargeted();
     };
@@ -1333,6 +1357,19 @@ function MainPlatform() {
       (err) => handleSnapshotError(err, OperationType.LIST, 'profileUpdateRequests(admin)')
     );
 
+    const unsubAdminPartnerAlerts = onSnapshot(
+      query(collection(db, 'partnerAlerts'), limit(200)),
+      (snap) => {
+        setAdminPartnerAlerts(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<PartnerAlertRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => handleSnapshotError(err, OperationType.LIST, 'partnerAlerts(admin)')
+    );
+
     return () => {
       unsubAllReg();
       unsubAllMarket();
@@ -1349,6 +1386,7 @@ function MainPlatform() {
       unsubAllBanners();
       unsubAdBookingRequests();
       unsubProfileUpdateRequests();
+      unsubAdminPartnerAlerts();
     };
   }, [authReady, isSuperAdmin, firestoreOnline]);
 
@@ -1927,6 +1965,9 @@ function MainPlatform() {
       />
 
       <main className="flex-1 bg-gradient-to-b from-[#F3EFE6]/45 to-[#FBF9F5]">
+        {user && myPartnerAlerts.length > 0 && (
+          <PartnerAlertBanner lang={lang} alerts={myPartnerAlerts} />
+        )}
         {authReady && !user && (
           <RegistrationCtaBanner
             lang={lang}
@@ -2475,6 +2516,7 @@ function MainPlatform() {
                       registeredUsers={registeredUsers}
                       financialRecords={financialRecords}
                       partnerCommissions={partnerCommissions}
+                      partnerAlerts={adminPartnerAlerts}
                       partnerJoinRequests={partnerJoinRequests}
                       profileUpdateRequests={profileUpdateRequests}
                       allApprovedRoles={allApprovedRoles}

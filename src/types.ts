@@ -467,6 +467,8 @@ export interface SolarProviderRecord {
   updatedAt?: unknown;
 }
 
+export type PartnerEfficiencyRating = 'elite' | 'compliant' | 'watchlist';
+
 export interface PartnerCommissionRecord {
   id: string;
   registrationId: string;
@@ -476,7 +478,24 @@ export interface PartnerCommissionRecord {
   marketerName?: string;
   followUpNotes?: string;
   nextRenewalDate?: string;
+  efficiencyRating?: PartnerEfficiencyRating;
   updatedAt?: unknown;
+}
+
+export type PartnerAlertSeverity = 'info' | 'warning' | 'urgent';
+
+export interface PartnerAlertRecord {
+  id: string;
+  registrationId: string;
+  recipientUid: string;
+  partnerName: string;
+  governorateId: string;
+  severity: PartnerAlertSeverity;
+  message: string;
+  acknowledged: boolean;
+  acknowledgedAt?: unknown;
+  createdByUid: string;
+  createdAt?: unknown;
 }
 
 export type PartnerJoinRequestStatus = 'new' | 'contacted' | 'converted';

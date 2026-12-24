@@ -141,10 +141,34 @@ export const QUALITY_GRADE_OPTIONS = [
   { id: 'second_commercial', ar: 'نخب ثاني تجاري', en: 'Grade B Commercial' },
 ] as const;
 
+export interface CropHarvestOption {
+  id: string;
+  ar: string;
+  en: string;
+}
+
+export interface CropHarvestConfig {
+  labelAr: string;
+  labelEn: string;
+  options: readonly CropHarvestOption[];
+  defaultPackagingId: (typeof PACKAGING_TYPE_OPTIONS)[number]['id'];
+}
+
 export const HARVEST_METHOD_OPTIONS = [
   { id: 'scissor_cut', ar: 'قطاف مقص', en: 'Scissor-Cut Harvest' },
   { id: 'standard_hand', ar: 'قطاف يدوي قياسي', en: 'Standard Hand Pick' },
   { id: 'mechanical', ar: 'قطاف آلي / ميداني', en: 'Mechanical / Field Harvest' },
+] as const;
+
+export const GRAIN_HARVEST_OPTIONS = [
+  { id: 'mechanical_threshing', ar: 'حصاد آلي / دراسة', en: 'Mechanical Harvest / Threshing' },
+  { id: 'automated_sieving', ar: 'غربلة وتنظيف آلي', en: 'Automated Sieving & Cleaning' },
+  { id: 'manual_harvest', ar: 'حصاد يدوي', en: 'Manual Harvest' },
+] as const;
+
+export const POTATO_DIGGING_OPTIONS = [
+  { id: 'mechanical_digging', ar: 'قلع آلي', en: 'Mechanical Digging' },
+  { id: 'manual_digging', ar: 'قلع يدوي', en: 'Manual Digging' },
 ] as const;
 
 export const PACKAGING_TYPE_OPTIONS = [
@@ -153,6 +177,31 @@ export const PACKAGING_TYPE_OPTIONS = [
   { id: 'mesh_sacks', ar: 'أكياس راشيل/خيش (25–50 كغ)', en: 'Mesh/Burlap Sacks (25–50 kg)' },
   { id: 'bulk_loose', ar: 'صب / دكّار مباشر', en: 'Bulk Loose Load' },
 ] as const;
+
+export function getCropHarvestConfig(cropId: string): CropHarvestConfig {
+  if (cropId === 'wheat_barley' || cropId === 'legumes') {
+    return {
+      labelAr: 'طريقة الحصاد والفرز',
+      labelEn: 'Harvest & Sorting Method',
+      options: GRAIN_HARVEST_OPTIONS,
+      defaultPackagingId: 'mesh_sacks',
+    };
+  }
+  if (cropId === 'potatoes') {
+    return {
+      labelAr: 'طريقة القلع',
+      labelEn: 'Digging Method',
+      options: POTATO_DIGGING_OPTIONS,
+      defaultPackagingId: 'mesh_sacks',
+    };
+  }
+  return {
+    labelAr: 'طريقة القطاف',
+    labelEn: 'Harvest Method',
+    options: HARVEST_METHOD_OPTIONS,
+    defaultPackagingId: 'plastic_crates',
+  };
+}
 
 export const MONTH_LABELS_AR = [
   'ك٢',

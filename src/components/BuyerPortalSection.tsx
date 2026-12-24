@@ -24,6 +24,7 @@ import {
   MONTH_LABELS_EN,
   PACKAGING_TYPE_OPTIONS,
   QUALITY_GRADE_OPTIONS,
+  getCropHarvestConfig,
   getCropSeasonStatus,
   getCurrentDamascusMonth,
   getSeasonStatusMeta,
@@ -122,6 +123,20 @@ export const BuyerPortalSection: React.FC<BuyerPortalSectionProps> = ({
     () => BUYER_SEASON_CROPS.find((c) => c.id === selectedCropId) || BUYER_SEASON_CROPS[0],
     [selectedCropId]
   );
+
+  const harvestConfig = useMemo(
+    () => getCropHarvestConfig(activeCrop.id),
+    [activeCrop.id]
+  );
+
+  // Sync harvest/digging/sorting method & default packaging automatically whenever crop changes
+  useEffect(() => {
+    const nextConfig = getCropHarvestConfig(selectedCropId);
+    setHarvestMethodId((prev) =>
+      nextConfig.options.some((opt) => opt.id === prev) ? prev : nextConfig.options[0].id
+    );
+    setPackagingTypeId(nextConfig.defaultPackagingId);
+  }, [selectedCropId]);
 
   const seasonStatus = getCropSeasonStatus(activeCrop, currentMonth);
   const seasonMeta = getSeasonStatusMeta(seasonStatus, isAr);
@@ -224,7 +239,7 @@ export const BuyerPortalSection: React.FC<BuyerPortalSectionProps> = ({
     const gradeMeta =
       QUALITY_GRADE_OPTIONS.find((g) => g.id === qualityGradeId) || QUALITY_GRADE_OPTIONS[0];
     const harvestMeta =
-      HARVEST_METHOD_OPTIONS.find((h) => h.id === harvestMethodId) || HARVEST_METHOD_OPTIONS[0];
+      harvestConfig.options.find((h) => h.id === harvestMethodId) || harvestConfig.options[0];
     const packMeta =
       PACKAGING_TYPE_OPTIONS.find((p) => p.id === packagingTypeId) || PACKAGING_TYPE_OPTIONS[0];
     const destGov = getGovernorateById(destinationGovId);
@@ -757,14 +772,14 @@ export const BuyerPortalSection: React.FC<BuyerPortalSectionProps> = ({
 
                 <div>
                   <label className="block text-xs font-bold text-[#052E1C] mb-1">
-                    {isAr ? 'طريقة القطاف *' : 'Harvest Method *'}
+                    {isAr ? `${harvestConfig.labelAr} *` : `${harvestConfig.labelEn} *`}
                   </label>
                   <select
                     value={harvestMethodId}
                     onChange={(e) => setHarvestMethodId(e.target.value)}
                     className="w-full h-10 px-3 rounded-xl border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-semibold text-[#052E1C] focus:outline-none focus:border-emerald-600"
                   >
-                    {HARVEST_METHOD_OPTIONS.map((opt) => (
+                    {harvestConfig.options.map((opt) => (
                       <option key={opt.id} value={opt.id}>
                         {isAr ? opt.ar : opt.en}
                       </option>
@@ -880,7 +895,9 @@ export const BuyerPortalSection: React.FC<BuyerPortalSectionProps> = ({
 
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-amber-200 font-bold">
-                        {isAr ? 'عمولة المنصة (2%)' : 'Platform Commission (2%)'}
+                        {isAr
+                          ? 'رسوم التوثيق وضمان الجودة (2%)'
+                          : 'Documentation & Quality Assurance Fee (2%)'}
                       </span>
                       <div className="text-end font-mono-tabular">
                         <div className="font-bold text-amber-300">{formatUsd(commissionUsd)}</div>

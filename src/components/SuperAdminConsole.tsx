@@ -18,6 +18,7 @@ import {
   AlertTriangle,
   BarChart3,
   BellPlus,
+  BellRing,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -64,7 +65,9 @@ import {
   Language,
   MarketListingRecord,
   MarketOrderRecord,
+  PartnerAlertRecord,
   PartnerCommissionRecord,
+  PartnerEfficiencyRating,
   PartnerJoinRequestRecord,
   PartnerJoinRequestStatus,
   ProfileUpdateRequestRecord,
@@ -109,6 +112,7 @@ import { AdminQuickMerchantTool } from './AdminQuickMerchantTool';
 import { AdminSponsoredBannersSection } from './AdminSponsoredBannersSection';
 import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
 import { AdminEditRegistrationModal } from './AdminEditRegistrationModal';
+import { AdminPartnerAlertModal } from './AdminPartnerAlertModal';
 import { DEFAULT_SHIPPING_RATES_CSV_URL } from '../utils/shippingRatesCsv';
 import { downloadCsvUtf8Bom, getDamascusDateStamp } from '../utils/csvExport';
 import {
@@ -124,6 +128,7 @@ interface SuperAdminConsoleProps {
   registeredUsers?: UserProfileRecord[];
   financialRecords?: FinancialRecord[];
   partnerCommissions?: PartnerCommissionRecord[];
+  partnerAlerts?: PartnerAlertRecord[];
   partnerJoinRequests?: PartnerJoinRequestRecord[];
   profileUpdateRequests?: ProfileUpdateRequestRecord[];
   allApprovedRoles?: ApprovedRoleRecord[];
@@ -190,6 +195,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   registeredUsers = [],
   financialRecords = [],
   partnerCommissions = [],
+  partnerAlerts = [],
   partnerJoinRequests = [],
   profileUpdateRequests = [],
   allApprovedRoles = [],
@@ -246,6 +252,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   const [editingReg, setEditingReg] = useState<RegistrationRecord | null>(null);
   const [deletingReg, setDeletingReg] = useState<RegistrationRecord | null>(null);
   const [deletingRegBusy, setDeletingRegBusy] = useState(false);
+  const [alertTargetReg, setAlertTargetReg] = useState<RegistrationRecord | null>(null);
+  const [savingRatingRegId, setSavingRatingRegId] = useState<string | null>(null);
+  const [movingPendingRegId, setMovingPendingRegId] = useState<string | null>(null);
   const [syncingPhoneIndex, setSyncingPhoneIndex] = useState(false);
 
   useEffect(() => {
@@ -1044,7 +1053,78 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       marketerName: sanitizeText(rawMarketer, 120),
       followUpNotes: sanitizeText(rawFollowUp, 500),
       nextRenewalDate: validRenewal,
+      ...(commRecord?.efficiencyRating ? { efficiencyRating: commRecord.efficiencyRating } : {}),
     };
+  };
+
+  const handleUpdateEfficiencyRating = async (
+    reg: RegistrationRecord,
+    nextRating: PartnerEfficiencyRating | ''
+  ) => {
+    const prev = commissionByRegId.get(reg.id);
+    setSavingRatingRegId(reg.id);
+    try {
+      const payload: Record<string, unknown> = {
+        registrationId: reg.id,
+        partnerCode: sanitizeText(reg.partnerCode || prev?.partnerCode || '', 32),
+        commissionPct: prev ? prev.commissionPct : 0,
+        notes: sanitizeText(prev?.notes || '', 300),
+        marketerName: sanitizeText(prev?.marketerName || '', 120),
+        followUpNotes: sanitizeText(prev?.followUpNotes || '', 500),
+        nextRenewalDate: prev?.nextRenewalDate || '',
+        updatedAt: serverTimestamp(),
+      };
+      if (nextRating) {
+        payload.efficiencyRating = nextRating;
+      }
+      await setDoc(doc(db, 'partnerCommissions', reg.id), payload);
+      const label =
+        nextRating === 'elite'
+          ? isAr
+            ? 'نخبة'
+            : 'Elite'
+          : nextRating === 'compliant'
+            ? isAr
+              ? 'ملتزم'
+              : 'Compliant'
+            : nextRating === 'watchlist'
+              ? isAr
+                ? 'تحت المراقبة'
+                : 'Under Watch'
+              : isAr
+                ? 'غير محدد'
+                : 'Unrated';
+      setStatusMsg(
+        isAr
+          ? `تم تحديث تقييم الكفاءة السري للشريك «${reg.fullName}» إلى: ${label} (مرئي للإدارة فقط).`
+          : `Updated confidential efficiency rating for ${reg.fullName} to: ${label}.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `partnerCommissions/${reg.id}`);
+    } finally {
+      setSavingRatingRegId(null);
+    }
+  };
+
+  const handleMoveToPending = async (reg: RegistrationRecord) => {
+    setMovingPendingRegId(reg.id);
+    try {
+      await updateDoc(doc(db, 'registrations', reg.id), {
+        status: 'pending',
+        updatedAt: serverTimestamp(),
+      });
+      await deleteDoc(doc(db, 'mapMarkers', reg.id)).catch(() => undefined);
+      await deleteDoc(doc(db, 'solarProviders', reg.id)).catch(() => undefined);
+      setStatusMsg(
+        isAr
+          ? `تم نقل الشريك «${reg.fullName}» إلى قائمة الانتظار وإيقاف ظهوره على الخريطة العامة لحين إعادة الاعتماد.`
+          : `Moved ${reg.fullName} back to the waiting list and removed from public map until re-approved.`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `registrations/${reg.id}`);
+    } finally {
+      setMovingPendingRegId(null);
+    }
   };
 
   const handleSavePartnerCrm = async (reg: RegistrationRecord) => {
@@ -2525,6 +2605,12 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 
                     const matchedPendingUpdate =
                       pendingUpdateByNormPhone.get(normalizeSyrianPhone(reg.phone)) || null;
+                    const efficiencyRating = commRecord?.efficiencyRating;
+                    const isSavingRating = savingRatingRegId === reg.id;
+                    const isMovingPending = movingPendingRegId === reg.id;
+                    const unreadPartnerAlertsCount = partnerAlerts.filter(
+                      (a) => a.registrationId === reg.id && !a.acknowledged
+                    ).length;
 
                     return (
                       <React.Fragment key={reg.id}>
@@ -2538,6 +2624,29 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                                   className="px-2 py-0.5 rounded bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 text-[11px] font-mono-tabular font-bold"
                                 >
                                   {reg.partnerCode}
+                                </span>
+                              )}
+                              {reg.status === 'approved' && efficiencyRating && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${
+                                    efficiencyRating === 'elite'
+                                      ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-100'
+                                      : efficiencyRating === 'compliant'
+                                        ? 'bg-sky-500/20 border-sky-400/55 text-sky-100'
+                                        : 'bg-rose-500/30 border-rose-400/70 text-rose-100'
+                                  }`}
+                                >
+                                  {efficiencyRating === 'elite'
+                                    ? isAr
+                                      ? 'تقييم سري: نخبة'
+                                      : 'Secret: Elite'
+                                    : efficiencyRating === 'compliant'
+                                      ? isAr
+                                        ? 'تقييم سري: ملتزم'
+                                        : 'Secret: Compliant'
+                                      : isAr
+                                        ? 'تقييم سري: تحت المراقبة'
+                                        : 'Secret: Under Watch'}
                                 </span>
                               )}
                               {matchedPendingUpdate && (
@@ -2734,6 +2843,47 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                                 <XCircle className="w-3.5 h-3.5" />
                                 <span>{isAr ? 'رفض' : 'Reject'}</span>
                               </button>
+                              {reg.status === 'approved' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAlertTargetReg(reg)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/55 text-amber-100 text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <BellRing className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{isAr ? 'إرسال تنبيه' : 'Send Alert'}</span>
+                                    {unreadPartnerAlertsCount > 0 && (
+                                      <span className="px-1.5 py-0.2 rounded bg-rose-500 text-white text-[10px] font-mono-tabular">
+                                        {unreadPartnerAlertsCount}
+                                      </span>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isMovingPending}
+                                    onClick={() => void handleMoveToPending(reg)}
+                                    className={`px-2.5 py-1.5 rounded-lg disabled:opacity-50 text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                                      efficiencyRating === 'watchlist'
+                                        ? 'bg-rose-600 hover:bg-rose-500 text-white border border-rose-300/70'
+                                        : 'bg-white/10 hover:bg-white/20 border border-white/20 text-amber-100'
+                                    }`}
+                                    title={
+                                      isAr
+                                        ? 'نقل الشريك مؤقتاً لقائمة الانتظار وإيقاف ظهوره على الخريطة عند انخفاض الكفاءة'
+                                        : 'Move partner back to waiting list and hide from map'
+                                    }
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                    <span>
+                                      {isMovingPending
+                                        ? '...'
+                                        : isAr
+                                          ? 'نقل لقائمة الانتظار'
+                                          : 'Move to Waitlist'}
+                                    </span>
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -2826,6 +2976,54 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                                 </button>
                               </div>
                             </div>
+                            {reg.status === 'approved' && (
+                              <div className="mt-2 rounded-xl bg-[#042316]/75 border border-amber-400/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-[11px] font-bold text-amber-200">
+                                    {isAr
+                                      ? 'تقييم الكفاءة السري (للإدارة فقط):'
+                                      : 'Confidential Efficiency Rating (Admin Only):'}
+                                  </span>
+                                  <select
+                                    disabled={isSavingRating}
+                                    value={efficiencyRating || ''}
+                                    onChange={(e) =>
+                                      void handleUpdateEfficiencyRating(
+                                        reg,
+                                        e.target.value as PartnerEfficiencyRating | ''
+                                      )
+                                    }
+                                    className={`h-8 px-2.5 rounded-lg bg-[#052E1C] border text-xs font-bold text-white focus:outline-none ${
+                                      efficiencyRating === 'elite'
+                                        ? 'border-emerald-400/70 text-emerald-200'
+                                        : efficiencyRating === 'compliant'
+                                          ? 'border-sky-400/70 text-sky-200'
+                                          : efficiencyRating === 'watchlist'
+                                            ? 'border-rose-400/80 text-rose-200'
+                                            : 'border-white/20 text-white/80'
+                                    }`}
+                                  >
+                                    <option value="">{isAr ? '— غير محدد —' : '— Unrated —'}</option>
+                                    <option value="elite">{isAr ? 'نخبة' : 'Elite'}</option>
+                                    <option value="compliant">{isAr ? 'ملتزم' : 'Compliant'}</option>
+                                    <option value="watchlist">{isAr ? 'تحت المراقبة' : 'Under Watch'}</option>
+                                  </select>
+                                  {isSavingRating && (
+                                    <span className="text-[10px] text-emerald-200/80">
+                                      {isAr ? 'جاري الحفظ...' : 'Saving...'}
+                                    </span>
+                                  )}
+                                </div>
+                                {efficiencyRating === 'watchlist' && (
+                                  <span className="text-[10px] font-bold text-rose-200 inline-flex items-center gap-1">
+                                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                    {isAr
+                                      ? 'يُنصح بإرسال تنبيه رسمي أو نقل الشريك لقائمة الانتظار.'
+                                      : 'Consider sending an alert or moving to waitlist.'}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             {isGeoExpanded && (
                               <div className="mt-2.5 rounded-xl bg-[#042316]/95 border border-emerald-400/25 p-3 space-y-2.5">
                                 <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
@@ -4111,6 +4309,17 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           }
           onClose={() => setEditingReg(null)}
           onSaved={(msg) => setStatusMsg(msg)}
+        />
+      )}
+
+      {alertTargetReg && (
+        <AdminPartnerAlertModal
+          lang={lang}
+          registration={alertTargetReg}
+          efficiencyRating={commissionByRegId.get(alertTargetReg.id)?.efficiencyRating}
+          existingAlerts={partnerAlerts}
+          onClose={() => setAlertTargetReg(null)}
+          onSent={(msg) => setStatusMsg(msg)}
         />
       )}
 
