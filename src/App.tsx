@@ -1932,7 +1932,13 @@ function MainPlatform() {
     if (signInInFlightRef.current) return;
     signInInFlightRef.current = true;
     try {
-      await signInWithGoogle();
+      const signedInUser = await signInWithGoogle();
+      if (!signedInUser) {
+        pendingRoleTargetRef.current = null;
+        pendingTeamGateRef.current = null;
+        setPendingTeamGate(null);
+        return;
+      }
       if (firestoreOnlineRef.current === false) {
         const ok = await retryFirestoreConnection();
         setFirestoreOnline(ok);
@@ -1958,6 +1964,7 @@ function MainPlatform() {
     }
 
     if (!user) {
+      if (signInInFlightRef.current) return;
       pendingRoleTargetRef.current = targetRole;
       if (
         targetRole === 'admin' ||

@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   disableNetwork,
@@ -11,7 +11,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 function createFirestoreInstance() {
   try {
     return initializeFirestore(
@@ -265,6 +265,7 @@ export async function retryFirestoreConnection(): Promise<boolean> {
 }
 
 let activeSignInPromise: Promise<User | null> | null = null;
+let activeSignOutPromise: Promise<void> | null = null;
 
 function isBenignPopupRaceError(error: unknown): boolean {
   const code =
@@ -283,28 +284,47 @@ export async function signInWithGoogle(): Promise<User | null> {
   if (activeSignInPromise) {
     return activeSignInPromise;
   }
-  activeSignInPromise = (async () => {
-    try {
-      const result = await signInWithPopup(auth, googleProvider);
-      return result.user;
-    } catch (error) {
-      // Firebase Auth 13.x can fire PopupOperation.reject twice during iframe/popup close races
-      if (isBenignPopupRaceError(error)) {
-        if (auth.currentUser) {
-          return auth.currentUser;
+
+  // Keep signInWithPopup synchronous inside the click gesture when no sign-out is in flight
+  const startPopup = (): Promise<User | null> =>
+    signInWithPopup(auth, googleProvider).then(
+      (result) => result.user,
+      (error: unknown) => {
+        // Firebase Auth 13.x can fire PopupOperation.reject twice during iframe/popup close races
+        if (isBenignPopupRaceError(error)) {
+          return auth.currentUser ?? null;
         }
-        return null;
+        throw error;
       }
-      throw error;
-    }
-  })().finally(() => {
+    );
+
+  const pendingSignOut = activeSignOutPromise;
+  const runPromise = pendingSignOut
+    ? pendingSignOut.catch(() => undefined).then(() => startPopup())
+    : startPopup();
+
+  activeSignInPromise = runPromise.finally(() => {
     activeSignInPromise = null;
   });
+
   return activeSignInPromise;
 }
 
 export async function logoutUser(): Promise<void> {
-  await signOut(auth);
+  if (activeSignOutPromise) {
+    return activeSignOutPromise;
+  }
+  const pendingSignIn = activeSignInPromise;
+  activeSignOutPromise = (async () => {
+    // Wait for any active popup handshake to finish before calling signOut to prevent auth state race assertions
+    if (pendingSignIn) {
+      await pendingSignIn.catch(() => null);
+    }
+    await signOut(auth);
+  })().finally(() => {
+    activeSignOutPromise = null;
+  });
+  return activeSignOutPromise;
 }
 
 // Validation helpers synchronized with firebase-blueprint.json
