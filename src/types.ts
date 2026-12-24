@@ -496,7 +496,7 @@ export interface PartnerJoinRequestRecord {
 
 export type DealTicketType = 'crop_supply' | 'crop_demand' | 'solar_request';
 export type DealTicketUnit = 'ton' | 'kg' | 'kw';
-export type DealTicketStatus = 'active' | 'in_progress' | 'closed';
+export type DealTicketStatus = 'pending_confirmation' | 'active' | 'in_progress' | 'closed';
 export type DealCommissionStatus = 'pending' | 'settling' | 'collected';
 
 export interface DealTicketRecord {

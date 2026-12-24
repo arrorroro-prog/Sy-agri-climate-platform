@@ -103,6 +103,7 @@ import { DirectMarketSection } from './components/DirectMarketSection';
 import { LiveDealActivityTicker } from './components/PublicDealActivityWidgets';
 import { FeaturedPartnerBanner } from './components/FeaturedPartnerBanner';
 import { B2BSupplyCard } from './components/B2BSupplyCard';
+import { BuyerPortalSection } from './components/BuyerPortalSection';
 import { StudiesMethodologySection } from './components/StudiesMethodologySection';
 import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
@@ -2530,10 +2531,20 @@ function MainPlatform() {
           </div>
 
           {(activeMainTab === 'overview' || activeMainTab === 'exchange') && (
-            <div className="mt-5 sm:mt-6">
+            <div className="mt-5 sm:mt-6 space-y-5 sm:space-y-6">
               <B2BSupplyCard
                 lang={lang}
                 onRegisterFactory={handleOpenFactoryRegistration}
+              />
+              <BuyerPortalSection
+                lang={lang}
+                selectedGovId={selectedGovId}
+                referencePrices={referencePrices}
+                shippingRatesCsvUrl={
+                  dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL
+                }
+                exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
+                adminWhatsappPhone={dataHubConfig.adminWhatsappPhone || ''}
               />
             </div>
           )}

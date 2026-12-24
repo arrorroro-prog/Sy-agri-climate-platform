@@ -595,7 +595,7 @@ service cloud.firestore {
         && data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 120
         && data.ownerPhone is string && data.ownerPhone.size() >= 6 && data.ownerPhone.size() <= 32
         && data.notes is string && data.notes.size() <= 400
-        && data.status in ['active', 'in_progress', 'closed']
+        && data.status in ['pending_confirmation', 'active', 'in_progress', 'closed']
         && data.publishedToMarket is bool
         && data.marketListingId is string && data.marketListingId.size() <= 128
         && (!('contractValueUsd' in data) || ((data.contractValueUsd is int || data.contractValueUsd is float) && data.contractValueUsd >= 0 && data.contractValueUsd <= 100000000))
@@ -1175,8 +1175,8 @@ service cloud.firestore {
 
     // 17. Monotonic Sequence Counters (elsoLeadSeq public create/inc; partnerCodeSeq & dealTicketSeq strictly Super Admin)
     match /counters/{counterId} {
-      allow get: if (isValidId(counterId) && counterId == 'elsoLeadSeq')
-        || (isSuperAdmin() && isValidId(counterId) && (counterId == 'partnerCodeSeq' || counterId == 'dealTicketSeq'));
+      allow get: if (isValidId(counterId) && (counterId == 'elsoLeadSeq' || counterId == 'dealTicketSeq'))
+        || (isSuperAdmin() && isValidId(counterId) && counterId == 'partnerCodeSeq');
       allow list: if false;
 
       allow create: if (
@@ -1191,8 +1191,7 @@ service cloud.firestore {
           && isValidPartnerCodeCounter(incoming())
           && incoming().seq == 1
         ) || (
-          isSuperAdmin()
-          && isValidId(counterId)
+          isValidId(counterId)
           && counterId == 'dealTicketSeq'
           && isValidPartnerCodeCounter(incoming())
           && (incoming().seq == 1 || incoming().seq == 105)
@@ -1204,9 +1203,14 @@ service cloud.firestore {
           && isValidElsoLeadCounter(incoming())
           && incoming().seq == existing().seq + 1
         ) || (
+          isValidId(counterId)
+          && counterId == 'dealTicketSeq'
+          && isValidPartnerCodeCounter(incoming())
+          && incoming().seq == existing().seq + 1
+        ) || (
           isSuperAdmin()
           && isValidId(counterId)
-          && (counterId == 'partnerCodeSeq' || counterId == 'dealTicketSeq')
+          && counterId == 'partnerCodeSeq'
           && isValidPartnerCodeCounter(incoming())
           && incoming().seq == existing().seq + 1
         );
@@ -1214,15 +1218,30 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 17b. Admin Verified Deal Tickets (PII Protected: Super Admin read/write/delete ONLY)
+    // 17b. Admin Verified Deal Tickets & Public Buyer Orders (PII Protected: Super Admin read/update/delete ONLY)
     match /dealTickets/{ticketId} {
       allow get, list: if isSuperAdmin();
 
-      allow create: if isSuperAdmin()
-        && isValidId(ticketId)
-        && isValidDealTicket(incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      allow create: if (
+          isSuperAdmin()
+          && isValidId(ticketId)
+          && isValidDealTicket(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+        ) || (
+          isValidId(ticketId)
+          && isValidDealTicket(incoming())
+          && incoming().dealType == 'crop_demand'
+          && incoming().status == 'pending_confirmation'
+          && incoming().publishedToMarket == false
+          && incoming().marketListingId == ''
+          && (!('commissionPct' in incoming()) || incoming().commissionPct == 2)
+          && (!('postedToFinance' in incoming()) || incoming().postedToFinance == false)
+          && (!('financialRecordId' in incoming()) || incoming().financialRecordId == '')
+          && (!('commissionStatus' in incoming()) || incoming().commissionStatus == 'pending')
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+        );
 
       allow update: if isSuperAdmin()
         && isValidId(ticketId)

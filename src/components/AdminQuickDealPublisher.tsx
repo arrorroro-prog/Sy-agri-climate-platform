@@ -76,6 +76,11 @@ const DEAL_STATUS_META: Record<
   DealTicketStatus,
   { ar: string; en: string; badgeClass: string }
 > = {
+  pending_confirmation: {
+    ar: 'بانتظار التأكيد',
+    en: 'Pending Confirmation',
+    badgeClass: 'bg-sky-500/20 border-sky-400/50 text-sky-200',
+  },
   active: {
     ar: 'نشطة',
     en: 'Active',
@@ -487,21 +492,23 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
         updatedAt: serverTimestamp(),
       });
 
-      // Strictly 6 non-sensitive keys for public ticker & market activity chart
-      batch.set(doc(db, 'publicDealActivity', ticket.id), {
-        dealCode: ticket.dealCode,
-        dealType: ticket.dealType,
-        governorateId: ticket.governorateId,
-        status: nextStatus,
-        monthKey,
-        updatedAt: serverTimestamp(),
-      });
-
-      if (ticket.publishedToMarket && ticket.marketListingId) {
-        batch.update(doc(db, 'marketListings', ticket.marketListingId), {
-          dealStatus: nextStatus,
+      // Strictly sync confirmed statuses only (never expose pending_confirmation publicly)
+      if (nextStatus !== 'pending_confirmation') {
+        batch.set(doc(db, 'publicDealActivity', ticket.id), {
+          dealCode: ticket.dealCode,
+          dealType: ticket.dealType,
+          governorateId: ticket.governorateId,
+          status: nextStatus,
+          monthKey,
           updatedAt: serverTimestamp(),
         });
+
+        if (ticket.publishedToMarket && ticket.marketListingId) {
+          batch.update(doc(db, 'marketListings', ticket.marketListingId), {
+            dealStatus: nextStatus,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
 
       await batch.commit();
@@ -549,8 +556,11 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
     setSyncingPublic(true);
     try {
       const chunkSize = 150; // Safe below Firestore 500-op batch limit (2 writes per ticket max)
-      for (let i = 0; i < dealTickets.length; i += chunkSize) {
-        const chunk = dealTickets.slice(i, i + chunkSize);
+      const syncableTickets = dealTickets.filter(
+        (t) => t.status !== 'pending_confirmation'
+      );
+      for (let i = 0; i < syncableTickets.length; i += chunkSize) {
+        const chunk = syncableTickets.slice(i, i + chunkSize);
         const batch = writeBatch(db);
         chunk.forEach((ticket) => {
           batch.set(doc(db, 'publicDealActivity', ticket.id), {
@@ -1272,6 +1282,9 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
                         }
                         className="h-8 px-2 rounded-lg bg-[#042316] border border-white/20 text-[11px] font-bold text-white cursor-pointer"
                       >
+                        <option value="pending_confirmation">
+                          {DEAL_STATUS_META.pending_confirmation.ar}
+                        </option>
                         <option value="active">{DEAL_STATUS_META.active.ar}</option>
                         <option value="in_progress">{DEAL_STATUS_META.in_progress.ar}</option>
                         <option value="closed">{DEAL_STATUS_META.closed.ar}</option>

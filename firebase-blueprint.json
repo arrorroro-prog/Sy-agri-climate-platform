@@ -719,7 +719,7 @@
           "ownerName": { "type": "string", "minLength": 2, "maxLength": 120 },
           "ownerPhone": { "type": "string", "minLength": 6, "maxLength": 32 },
           "notes": { "type": "string", "maxLength": 400 },
-          "status": { "type": "string", "enum": ["active", "in_progress", "closed"] },
+          "status": { "type": "string", "enum": ["pending_confirmation", "active", "in_progress", "closed"] },
           "publishedToMarket": { "type": "boolean" },
           "marketListingId": { "type": "string", "maxLength": 128 },
           "contractValueUsd": { "type": "number", "minimum": 0, "maximum": 100000000 },

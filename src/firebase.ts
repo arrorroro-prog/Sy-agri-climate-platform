@@ -32,7 +32,7 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const SUPER_ADMIN_EMAIL = 'a.r.r.orroro@gmail.com';
-export const SUPER_ADMIN_DISPLAY_NAME = 'المهندسة ربا';
+export const SUPER_ADMIN_DISPLAY_NAME = 'المهندسة ربا - مؤسسة المنظومة الذكية';
 
 export function resolveAccountDisplayName(
   email?: string | null,
