@@ -70,6 +70,7 @@ service cloud.firestore {
           'governorateId', 'localityAddress', 'cropOrSpecialty', 'season',
           'areaDunams', 'irrigationSystem', 'lat', 'lng', 'coverageScope', 'status',
           'enteredByUid', 'enteredByName', 'enteredAt', 'partnerCode',
+          'missionId', 'estimatedTons',
           'verifiedAt', 'approvedAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
@@ -91,6 +92,8 @@ service cloud.firestore {
         && (!('enteredByName' in data) || (data.enteredByName is string && data.enteredByName.size() >= 1 && data.enteredByName.size() <= 120))
         && (!('enteredAt' in data) || data.enteredAt is timestamp)
         && (!('partnerCode' in data) || (data.partnerCode is string && data.partnerCode.size() <= 32))
+        && (!('missionId' in data) || (data.missionId is string && data.missionId.size() <= 128 && data.missionId.matches('^$|^[a-zA-Z0-9_\\-]+$')))
+        && (!('estimatedTons' in data) || ((data.estimatedTons is int || data.estimatedTons is float) && data.estimatedTons >= 0 && data.estimatedTons <= 100000))
         && (!('verifiedAt' in data) || data.verifiedAt is timestamp)
         && (!('approvedAt' in data) || data.approvedAt is timestamp)
         && data.createdAt is timestamp
@@ -175,7 +178,7 @@ service cloud.firestore {
           'isApproved', 'status', 'qualityGrade', 'pricePerKgSyp', 'whatsappPhone',
           'imageDataUrl', 'quantityLabel', 'isFeatured', 'isMerchantVerified',
           'isAdminVerifiedDeal', 'dealCode', 'dealStatus',
-          'paymentMethod', 'deliveryOption', 'regionName', 'createdAt', 'updatedAt'
+          'paymentMethod', 'deliveryOption', 'regionName', 'missionId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerUid)
         && data.sellerName is string && data.sellerName.size() >= 2 && data.sellerName.size() <= 120
@@ -202,6 +205,7 @@ service cloud.firestore {
         && (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 120))
         && (!('deliveryOption' in data) || (data.deliveryOption is string && data.deliveryOption.size() <= 120))
         && (!('regionName' in data) || (data.regionName is string && data.regionName.size() <= 80))
+        && (!('missionId' in data) || (data.missionId is string && data.missionId.size() <= 128 && data.missionId.matches('^$|^[a-zA-Z0-9_\\-]+$')))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1374,9 +1378,16 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 20. Public Partner Quick-Join Requests (Public create; Marketing follow-up new->contacted; Super Admin full)
+    // 20. Public Partner Quick-Join Requests (Public create; Marketing follow-up non-farmer partner requests new<->contacted; Super Admin full)
     match /partnerJoinRequests/{reqId} {
-      allow get, list: if isSuperAdmin() || (isVerified() && isMarketingStaff(request.auth.uid));
+      allow get: if isSuperAdmin()
+        || (isVerified()
+          && isMarketingStaff(request.auth.uid)
+          && existing().requestedRole in ['merchant', 'factory', 'sorting_center', 'pharmacy', 'solar_provider', 'transport']);
+      allow list: if isSuperAdmin()
+        || (isVerified()
+          && isMarketingStaff(request.auth.uid)
+          && resource.data.requestedRole in ['merchant', 'factory', 'sorting_center', 'pharmacy', 'solar_provider', 'transport']);
 
       allow create: if isValidId(reqId)
         && isValidPartnerJoinRequest(incoming())
@@ -1391,6 +1402,7 @@ service cloud.firestore {
           || (
             isVerified()
             && isMarketingStaff(request.auth.uid)
+            && existing().requestedRole in ['merchant', 'factory', 'sorting_center', 'pharmacy', 'solar_provider', 'transport']
             && incoming().status in ['new', 'contacted']
             && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
           )
@@ -1493,6 +1505,45 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledged', 'acknowledgedAt'])
           )
         );
+
+      allow delete: if isSuperAdmin();
+    }
+
+    function isValidSeasonalMission(data) {
+      return data.keys().hasAll([
+          'title', 'targetCrop', 'targetTons', 'approvedTons',
+          'qualityTerms', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'targetCrop', 'targetTons', 'approvedTons',
+          'qualityTerms', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.targetCrop is string && data.targetCrop.size() >= 2 && data.targetCrop.size() <= 60
+        && (data.targetTons is int || data.targetTons is float) && data.targetTons > 0 && data.targetTons <= 1000000
+        && (data.approvedTons is int || data.approvedTons is float) && data.approvedTons >= 0 && data.approvedTons <= 10000000
+        && data.qualityTerms is string && data.qualityTerms.size() <= 500
+        && data.status in ['active', 'paused', 'completed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 25. Dynamic Seasonal Missions & Campaigns (Super Admin write; Super Admin, Data Entry & Marketing read ONLY — hidden from visitors/farmers/engineers)
+    match /seasonalMissions/{missionId} {
+      allow get, list: if isSuperAdmin()
+        || (isVerified() && (isDataEntry(request.auth.uid) || isMarketingStaff(request.auth.uid)));
+
+      allow create: if isSuperAdmin()
+        && isValidId(missionId)
+        && isValidSeasonalMission(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(missionId)
+        && isValidSeasonalMission(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
 
       allow delete: if isSuperAdmin();
     }

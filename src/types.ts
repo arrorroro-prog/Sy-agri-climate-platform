@@ -122,6 +122,8 @@ export interface RegistrationRecord {
   enteredByName?: string;
   enteredAt?: unknown;
   partnerCode?: string;
+  missionId?: string;
+  estimatedTons?: number;
   verifiedAt?: unknown;
   approvedAt?: unknown;
   createdAt?: unknown;
@@ -229,6 +231,7 @@ export interface MarketListingRecord {
   paymentMethod?: string;
   deliveryOption?: string;
   regionName?: string;
+  missionId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -590,5 +593,16 @@ export interface AdBookingRequestRecord {
   createdAt?: unknown;
 }
 
+export type SeasonalMissionStatus = 'active' | 'paused' | 'completed';
 
-
+export interface SeasonalMissionRecord {
+  id: string;
+  title: string;
+  targetCrop: string;
+  targetTons: number;
+  approvedTons: number;
+  qualityTerms: string;
+  status: SeasonalMissionStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

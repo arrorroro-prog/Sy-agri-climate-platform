@@ -1,20 +1,23 @@
 import React, { useState } from 'react';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { CheckCircle2, Clock, Loader2, PlusCircle, Send, Sprout, UserCheck } from 'lucide-react';
-import { Language, MarketListingRecord } from '../types';
+import { Language, MarketListingRecord, SeasonalMissionRecord } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import { EXCHANGE_CROPS, getExchangeCropMeta } from '../data/marketCrops';
 import { OperationType, auth, db, handleFirestoreError, sanitizeText } from '../firebase';
+import { SeasonalMissionsPanel } from './SeasonalMissionsPanel';
 
 interface DataEntryWorkspaceProps {
   lang: Language;
   myPendingListings: MarketListingRecord[];
+  seasonalMissions?: SeasonalMissionRecord[];
   onOpenRegistrationForm: () => void;
 }
 
 export const DataEntryWorkspace: React.FC<DataEntryWorkspaceProps> = ({
   lang,
   myPendingListings,
+  seasonalMissions = [],
   onOpenRegistrationForm,
 }) => {
   const isAr = lang === 'ar';
@@ -31,10 +34,13 @@ export const DataEntryWorkspace: React.FC<DataEntryWorkspaceProps> = ({
     isAr ? 'متاح خلال أسبوع' : 'Available this week'
   );
   const [notes, setNotes] = useState('');
+  const [missionId, setMissionId] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  const activeMissions = seasonalMissions.filter((m) => m.status === 'active');
 
   const handleSubmitPendingOffer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,12 +94,14 @@ export const DataEntryWorkspace: React.FC<DataEntryWorkspaceProps> = ({
         isFeatured: false,
         isAdminVerifiedDeal: false,
         status: 'pending',
+        ...(missionId ? { missionId } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
       setSellerName('');
       setPricePerTon('');
       setNotes('');
+      setMissionId('');
       setStatusMsg(
         isAr
           ? 'تم إرسال العرض/الطلب بنجاح كمسودة معلّقة بانتظار المراجعة والاعتماد النهائي من الإدارة العليا.'
@@ -108,7 +116,10 @@ export const DataEntryWorkspace: React.FC<DataEntryWorkspaceProps> = ({
   };
 
   return (
-    <section className="rounded-2xl bg-sky-950/95 border border-sky-400/35 text-white p-5 sm:p-6 shadow-md space-y-5">
+    <div className="space-y-5">
+      <SeasonalMissionsPanel lang={lang} missions={seasonalMissions} isAdmin={false} />
+
+      <section className="rounded-2xl bg-sky-950/95 border border-sky-400/35 text-white p-5 sm:p-6 shadow-md space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/15 pb-4">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-sky-300">
@@ -277,6 +288,29 @@ export const DataEntryWorkspace: React.FC<DataEntryWorkspaceProps> = ({
               className="w-full h-9 px-2.5 rounded-lg bg-[#052E1C] border border-white/20 text-xs text-white"
             />
           </div>
+
+          <div className="sm:col-span-2 lg:col-span-3">
+            <label className="block text-[11px] font-bold text-sky-100 mb-1">
+              {isAr ? 'تابع لمهمة موسمية (اختياري)' : 'Linked Seasonal Mission (optional)'}
+            </label>
+            <select
+              value={missionId}
+              onChange={(e) => setMissionId(e.target.value)}
+              className="w-full h-9 px-2.5 rounded-lg bg-[#052E1C] border border-white/20 text-xs font-bold text-white"
+            >
+              <option value="">
+                {isAr ? '— بدون ربط بمهمة موسمية —' : '— Not linked to a mission —'}
+              </option>
+              {activeMissions.map((m) => {
+                const cm = getExchangeCropMeta(m.targetCrop);
+                return (
+                  <option key={m.id} value={m.id}>
+                    {m.title} ({isAr ? cm.ar : cm.en} · {m.targetTons} {isAr ? 'طن' : 't'})
+                  </option>
+                );
+              })}
+            </select>
+          </div>
         </div>
 
         {errorMsg && (
@@ -351,6 +385,7 @@ export const DataEntryWorkspace: React.FC<DataEntryWorkspaceProps> = ({
           </div>
         </div>
       )}
-    </section>
+      </section>
+    </div>
   );
 };

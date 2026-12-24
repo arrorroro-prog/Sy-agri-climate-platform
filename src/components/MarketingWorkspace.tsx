@@ -7,18 +7,35 @@ import {
   MapPin,
   Megaphone,
 } from 'lucide-react';
-import { Language, MapMarkerRecord, PartnerJoinRequestRecord } from '../types';
+import {
+  Language,
+  MapMarkerRecord,
+  PartnerJoinRequestRecord,
+  SeasonalMissionRecord,
+} from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import { getPartnerCategoryMeta } from '../data/partnerCategories';
 import { OperationType, db, handleFirestoreError } from '../firebase';
+import { SeasonalMissionsPanel } from './SeasonalMissionsPanel';
 
 interface MarketingWorkspaceProps {
   lang: Language;
   partnerJoinRequests: PartnerJoinRequestRecord[];
   mapMarkers: MapMarkerRecord[];
+  seasonalMissions?: SeasonalMissionRecord[];
 }
 
 const TARGET_SEATS_PER_GOV = 12;
+
+// Strict partner/company allowlist — excludes farmer, farmland, and engineer records
+const MARKETING_ALLOWED_ROLES = new Set<string>([
+  'merchant',
+  'factory',
+  'sorting_center',
+  'pharmacy',
+  'solar_provider',
+  'transport',
+]);
 
 /**
  * Marketing & Partnerships RBAC Workspace:
@@ -30,6 +47,7 @@ export const MarketingWorkspace: React.FC<MarketingWorkspaceProps> = ({
   lang,
   partnerJoinRequests,
   mapMarkers,
+  seasonalMissions = [],
 }) => {
   const isAr = lang === 'ar';
   const [activeTab, setActiveTab] = useState<'requests' | 'seats'>('requests');
@@ -58,10 +76,16 @@ export const MarketingWorkspace: React.FC<MarketingWorkspaceProps> = ({
     }
   };
 
+  const partnerRequests = useMemo(
+    () => partnerJoinRequests.filter((req) => MARKETING_ALLOWED_ROLES.has(req.requestedRole)),
+    [partnerJoinRequests]
+  );
+
   const seatStatsByGov = useMemo(() => {
     const countMap = new Map<string, number>();
     for (const marker of mapMarkers) {
       if (!marker.isActive) continue;
+      if (!MARKETING_ALLOWED_ROLES.has(marker.entityType)) continue;
       countMap.set(marker.governorateId, (countMap.get(marker.governorateId) || 0) + 1);
     }
     return SYRIA_GOVERNORATES.map((g) => {
@@ -78,7 +102,10 @@ export const MarketingWorkspace: React.FC<MarketingWorkspaceProps> = ({
   }, [mapMarkers]);
 
   return (
-    <section className="rounded-2xl bg-amber-950/95 border border-amber-400/35 text-white p-5 sm:p-6 shadow-md space-y-5">
+    <div className="space-y-5">
+      <SeasonalMissionsPanel lang={lang} missions={seasonalMissions} isAdmin={false} />
+
+      <section className="rounded-2xl bg-amber-950/95 border border-amber-400/35 text-white p-5 sm:p-6 shadow-md space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/15 pb-4">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
@@ -109,8 +136,8 @@ export const MarketingWorkspace: React.FC<MarketingWorkspaceProps> = ({
             <Building2 className="w-3.5 h-3.5 shrink-0" />
             <span>
               {isAr
-                ? `طلبات الشركات (${partnerJoinRequests.length})`
-                : `Company Requests (${partnerJoinRequests.length})`}
+                ? `طلبات الشركات والشركاء (${partnerRequests.length})`
+                : `Partner & Company Requests (${partnerRequests.length})`}
             </span>
           </button>
 
@@ -139,15 +166,15 @@ export const MarketingWorkspace: React.FC<MarketingWorkspaceProps> = ({
       )}
 
       {activeTab === 'requests' ? (
-        partnerJoinRequests.length === 0 ? (
+        partnerRequests.length === 0 ? (
           <div className="rounded-xl bg-[#042316]/70 border border-dashed border-white/20 p-6 text-center text-xs text-amber-100/75">
             {isAr
-              ? 'لا توجد طلبات انضمام شركات أو شراكات حالياً.'
-              : 'No company join requests at the moment.'}
+              ? 'لا توجد طلبات انضمام شركات أو تجار أو مصانع أو مراكز فرز أو صيدليات أو شركات طاقة شمسية حالياً (سجلات المزارعين مستبعدة).'
+              : 'No company, merchant, factory, sorting center, pharmacy, or solar partner requests at the moment (farmer records excluded).'}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {partnerJoinRequests.map((req) => {
+            {partnerRequests.map((req) => {
               const g = getGovernorateById(req.governorateId);
               const cat = getPartnerCategoryMeta(req.requestedRole);
               const busy = busyId === req.id;
@@ -260,6 +287,7 @@ export const MarketingWorkspace: React.FC<MarketingWorkspaceProps> = ({
           ))}
         </div>
       )}
-    </section>
+      </section>
+    </div>
   );
 };

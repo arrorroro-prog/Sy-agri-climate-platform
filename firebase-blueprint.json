@@ -24,6 +24,8 @@
         "enteredByName": { "type": "string", "maxLength": 120 },
         "enteredAt": { "type": "string", "format": "date-time" },
         "partnerCode": { "type": "string", "maxLength": 32 },
+        "missionId": { "type": "string", "maxLength": 128, "pattern": "^$|^[a-zA-Z0-9_\\-]+$" },
+        "estimatedTons": { "type": "number", "minimum": 0, "maximum": 100000 },
         "verifiedAt": { "type": "string", "format": "date-time" },
         "approvedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -168,6 +170,7 @@
         "paymentMethod": { "type": "string", "maxLength": 120 },
         "deliveryOption": { "type": "string", "maxLength": 120 },
         "regionName": { "type": "string", "maxLength": 80 },
+        "missionId": { "type": "string", "maxLength": 128, "pattern": "^$|^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -584,6 +587,31 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SeasonalMission": {
+      "title": "SeasonalMission",
+      "description": "Internal dynamic seasonal missions & campaigns created by Super Admin and visible only to Super Admin, Data Entry, and Marketing staff (zero farmer PII).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "targetCrop": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetTons": { "type": "number", "minimum": 0.1, "maximum": 1000000 },
+        "approvedTons": { "type": "number", "minimum": 0, "maximum": 10000000 },
+        "qualityTerms": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["active", "paused", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "targetCrop",
+        "targetTons",
+        "approvedTons",
+        "qualityTerms",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -860,6 +888,10 @@
         "required": ["registrationId", "recipientUid", "partnerName", "governorateId", "severity", "message", "acknowledged", "createdByUid", "createdAt"]
       },
       "description": "Direct admin-to-partner alert banners with acknowledgement (owner & Super Admin only)."
+    },
+    "/seasonalMissions/{missionId}": {
+      "schema": { "$ref": "#/entities/SeasonalMission" },
+      "description": "Dynamic seasonal missions managed by Super Admin; readable only by Super Admin, Data Entry, and Marketing staff (hidden from visitors, farmers, and external engineers)."
     }
   }
 }

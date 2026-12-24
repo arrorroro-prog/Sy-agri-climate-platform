@@ -73,6 +73,7 @@ import {
   ProfileUpdateRequestRecord,
   ReferencePriceRecord,
   RegistrationRecord,
+  SeasonalMissionRecord,
   SponsoredBannerRecord,
   StaffTeamRole,
   UserProfileRecord,
@@ -95,6 +96,8 @@ import {
 } from '../services/climateService';
 import {
   OperationType,
+  SUPER_ADMIN_TITLE_AR,
+  SUPER_ADMIN_TITLE_EN,
   db,
   handleFirestoreError,
   resolveAccountDisplayName,
@@ -115,6 +118,7 @@ import { AdminSponsoredBannersSection } from './AdminSponsoredBannersSection';
 import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
 import { AdminEditRegistrationModal } from './AdminEditRegistrationModal';
 import { AdminPartnerAlertModal } from './AdminPartnerAlertModal';
+import { SeasonalMissionsPanel } from './SeasonalMissionsPanel';
 import { DEFAULT_SHIPPING_RATES_CSV_URL } from '../utils/shippingRatesCsv';
 import { downloadCsvUtf8Bom, getDamascusDateStamp } from '../utils/csvExport';
 import {
@@ -151,6 +155,7 @@ interface SuperAdminConsoleProps {
   onVisitorRadarCleared?: () => void;
   onOpenChatDrawer: () => void;
   embedded?: boolean;
+  seasonalMissions?: SeasonalMissionRecord[];
 }
 
 function getDamascusDayKey(date = new Date()): string {
@@ -218,6 +223,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   onVisitorRadarCleared,
   onOpenChatDrawer,
   embedded = false,
+  seasonalMissions = [],
 }) => {
   const isAr = lang === 'ar';
   const [tab, setTab] = useState<
@@ -1572,6 +1578,26 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
         ).catch(() => undefined);
       }
 
+      if (reg.missionId) {
+        const regTons = registrations.reduce((sum, r) => {
+          const nextStatus = r.id === reg.id ? 'approved' : r.status;
+          return nextStatus === 'approved' && r.missionId === reg.missionId
+            ? sum + (Number(r.estimatedTons) || 0)
+            : sum;
+        }, 0);
+        const listTons = marketListings.reduce(
+          (sum, l) =>
+            l.isApproved && l.missionId === reg.missionId
+              ? sum + (Number(l.quantityTons) || 0)
+              : sum,
+          0
+        );
+        await updateDoc(doc(db, 'seasonalMissions', reg.missionId), {
+          approvedTons: Number((regTons + listTons).toFixed(2)),
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+      }
+
       setStatusMsg(
         isAr
           ? `تم الاعتماد النهائي لـ ${reg.fullName} وإصدار رمز الشريك الرسمي ${issuedCode} ونشره على المنصة.`
@@ -1592,6 +1618,25 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
       });
       await deleteDoc(doc(db, 'mapMarkers', reg.id)).catch(() => undefined);
       await deleteDoc(doc(db, 'solarProviders', reg.id)).catch(() => undefined);
+      if (reg.missionId) {
+        const regTons = registrations.reduce((sum, r) => {
+          const nextStatus = r.id === reg.id ? 'rejected' : r.status;
+          return nextStatus === 'approved' && r.missionId === reg.missionId
+            ? sum + (Number(r.estimatedTons) || 0)
+            : sum;
+        }, 0);
+        const listTons = marketListings.reduce(
+          (sum, l) =>
+            l.isApproved && l.missionId === reg.missionId
+              ? sum + (Number(l.quantityTons) || 0)
+              : sum,
+          0
+        );
+        await updateDoc(doc(db, 'seasonalMissions', reg.missionId), {
+          approvedTons: Number((regTons + listTons).toFixed(2)),
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+      }
       setStatusMsg(isAr ? `تم رفض طلب ${reg.fullName}.` : `Rejected ${reg.fullName}.`);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `registrations/${reg.id}`);
@@ -1849,8 +1894,8 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               <ShieldCheck className="w-4 h-4" />
               <span>
                 {isAr
-                  ? 'لوحة الإدارة العليا المحمية · a.r.r.orroro@gmail.com'
-                  : 'Protected Super Admin Console · a.r.r.orroro@gmail.com'}
+                  ? `لوحة الإدارة العليا المحمية · ${SUPER_ADMIN_TITLE_AR} · a.r.r.orroro@gmail.com`
+                  : `Protected Super Admin Console · ${SUPER_ADMIN_TITLE_EN} · a.r.r.orroro@gmail.com`}
               </span>
             </div>
             <h2 className="text-2xl font-extrabold text-white">
@@ -1990,6 +2035,17 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               {isAr ? `المحادثات (${chatThreads.length})` : `Chats (${chatThreads.length})`}
             </button>
           </div>
+        </div>
+
+        {/* Dynamic Seasonal Missions & Campaigns (Super Admin full CRUD) */}
+        <div className="mb-5">
+          <SeasonalMissionsPanel
+            lang={lang}
+            missions={seasonalMissions}
+            isAdmin={true}
+            registrations={registrations}
+            marketListings={marketListings}
+          />
         </div>
 
         {/* Live Visitor Radar + Weekly/Monthly Counters + Ratings & Visitor Feedback */}
@@ -3449,7 +3505,8 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                             {u.email}
                           </td>
                           <td className="py-3 px-3 font-bold text-white whitespace-nowrap">
-                            {resolveAccountDisplayName(u.email, u.displayName)}
+                            {approvedRoleByUid.get(u.uid)?.displayName?.trim() ||
+                              resolveAccountDisplayName(u.email, u.displayName)}
                           </td>
                           <td className="py-3 px-3 font-mono-tabular text-xs text-white/75 whitespace-nowrap">
                             {formatDamascusDateTime(u.lastLoginAt, isAr)}

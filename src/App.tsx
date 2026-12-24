@@ -15,6 +15,8 @@ import {
 } from 'firebase/firestore';
 import {
   OperationType,
+  SUPER_ADMIN_TITLE_AR,
+  SUPER_ADMIN_TITLE_EN,
   auth,
   db,
   handleFirestoreError,
@@ -47,6 +49,7 @@ import {
   ProfileUpdateRequestRecord,
   ReferencePriceRecord,
   RegistrationRecord,
+  SeasonalMissionRecord,
   SolarProviderRecord,
   UnlockedFarmProfile,
   UserProfileRecord,
@@ -231,6 +234,7 @@ function MainPlatform() {
   const [agronomyThreads, setAgronomyThreads] = useState<ChatThreadRecord[]>([]);
   const [agronomyListings, setAgronomyListings] = useState<MarketListingRecord[]>([]);
   const [marketingJoinRequests, setMarketingJoinRequests] = useState<PartnerJoinRequestRecord[]>([]);
+  const [seasonalMissions, setSeasonalMissions] = useState<SeasonalMissionRecord[]>([]);
 
   // Super Admin collections (strictly populated ONLY when isSuperAdmin is true)
   const [allRegistrations, setAllRegistrations] = useState<RegistrationRecord[]>([]);
@@ -358,6 +362,9 @@ function MainPlatform() {
   const pendingTeamGateRef = useRef<'admin' | 'data_entry' | 'agronomy_lead' | 'marketing' | null>(
     null
   );
+  const [pendingTeamGate, setPendingTeamGate] = useState<
+    'admin' | 'data_entry' | 'agronomy_lead' | 'marketing' | null
+  >(null);
   const [roleNotice, setRoleNotice] = useState<string>('');
 
   const hasApprovedEngineerOrPharmacy =
@@ -407,6 +414,19 @@ function MainPlatform() {
       ? true
       : activeRole === 'data_entry' && (isSuperAdmin || isDataEntryRole);
 
+  // Dynamically resolve team member name strictly from approvedRoles record, or label preview sessions explicitly
+  const isPreviewingTeamRole =
+    isSuperAdmin && activeRole !== 'admin' && activeRole !== 'farmer';
+  const activeStaffDisplayName = useMemo(() => {
+    if (!user) return '';
+    if (isPreviewingTeamRole) {
+      return lang === 'ar'
+        ? 'حساب معاينة تجريبي - بدون موظف معين'
+        : 'Preview Account — No Assigned Staff';
+    }
+    return approvedRole?.displayName?.trim() || user.email || '';
+  }, [user, isPreviewingTeamRole, approvedRole?.displayName, lang]);
+
   // Firestore network readiness state
   const [firestoreOnline, setFirestoreOnline] = useState<boolean | null>(null);
   const firestoreOnlineRef = useRef<boolean | null>(null);
@@ -422,6 +442,7 @@ function MainPlatform() {
     Boolean(user) &&
     !isSuperAdmin &&
     !isInternalStaffRole &&
+    !pendingTeamGate &&
     firestoreOnline === true &&
     myRegsLoadedUid !== user?.uid;
 
@@ -430,6 +451,7 @@ function MainPlatform() {
     Boolean(user) &&
     !isSuperAdmin &&
     !isInternalStaffRole &&
+    !pendingTeamGate &&
     !hasApprovedEngineerOrPharmacy &&
     (firestoreOnline !== true ||
       myRegsLoadedUid !== user?.uid ||
@@ -498,6 +520,7 @@ function MainPlatform() {
         setAwaitingPostSubmitAck(false);
         pendingRoleTargetRef.current = null;
         pendingTeamGateRef.current = null;
+        setPendingTeamGate(null);
         return;
       }
 
@@ -507,6 +530,7 @@ function MainPlatform() {
 
       if (pending === 'admin') {
         pendingTeamGateRef.current = null;
+        setPendingTeamGate(null);
         if (currentIsAdmin) {
           setRequestedRole('admin');
           setActiveMainTab('data_admin');
@@ -517,8 +541,9 @@ function MainPlatform() {
           setRoleNotice(
             langRef.current === 'ar'
               ? 'تم رفض الدخول: صلاحية الإدارة العليا (Super Admin) محصورة ببريد المشرفة المعتمد فقط. تم إعادتك كزائر عادي.'
-              : 'Access denied: Super Admin portal is restricted exclusively to the verified supervisor email.'
+              : 'Access denied: Super Admin portal is restricted exclusively to the verified supervisor email. Redirected as a regular visitor.'
           );
+          void logoutUser();
         }
       } else if (
         pending === 'data_entry' ||
@@ -527,13 +552,16 @@ function MainPlatform() {
       ) {
         // Defer granting/rejecting until approvedRoles/{uid} snapshot resolves
         pendingTeamGateRef.current = pending;
+        setPendingTeamGate(pending);
         setRoleNotice('');
       } else if (pending === 'engineer') {
         pendingTeamGateRef.current = null;
+        setPendingTeamGate(null);
         setRequestedRole('engineer');
         setRoleNotice('');
       } else {
         pendingTeamGateRef.current = null;
+        setPendingTeamGate(null);
         setRequestedRole(currentIsAdmin ? 'admin' : 'farmer');
       }
     });
@@ -945,6 +973,7 @@ function MainPlatform() {
 
     const gate = pendingTeamGateRef.current;
     pendingTeamGateRef.current = null;
+    setPendingTeamGate(null);
 
     if (gate === 'admin') {
       if (isSuperAdmin) {
@@ -959,6 +988,7 @@ function MainPlatform() {
             ? 'تم رفض الدخول: هذا البريد الإلكتروني غير مدرج ضمن قائمة فريق المؤسسة المعتمد لهذه الصلاحية. تم إعادتك كزائر عادي.'
             : 'Access denied: this Gmail account is not authorized for this team portal. Redirected as a regular visitor.'
         );
+        void logoutUser();
       }
       return;
     }
@@ -975,6 +1005,7 @@ function MainPlatform() {
           ? 'تم رفض الدخول: هذا البريد الإلكتروني غير مدرج ضمن قائمة فريق المؤسسة المعتمد لهذه الصلاحية. تم إعادتك كزائر عادي.'
           : 'Access denied: this Gmail account is not listed in the authorized team roster for this portal. Redirected as a regular visitor.'
       );
+      void logoutUser();
     }
   }, [authReady, user?.uid, firestoreOnline, approvedRoleLoadedUid, approvedRole, isSuperAdmin]);
 
@@ -985,6 +1016,7 @@ function MainPlatform() {
       setAgronomyThreads([]);
       setAgronomyListings([]);
       setMarketingJoinRequests([]);
+      setSeasonalMissions([]);
       return;
     }
 
@@ -1047,7 +1079,18 @@ function MainPlatform() {
     if (!isSuperAdmin && isMarketingRole) {
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'partnerJoinRequests'), limit(200)),
+          query(
+            collection(db, 'partnerJoinRequests'),
+            where('requestedRole', 'in', [
+              'merchant',
+              'factory',
+              'sorting_center',
+              'pharmacy',
+              'solar_provider',
+              'transport',
+            ]),
+            limit(200)
+          ),
           (snap) => {
             setMarketingJoinRequests(
               snap.docs.map((d) => ({
@@ -1062,6 +1105,25 @@ function MainPlatform() {
       );
     } else {
       setMarketingJoinRequests([]);
+    }
+
+    if (isSuperAdmin || isDataEntryRole || isMarketingRole) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'seasonalMissions'), limit(50)),
+          (snap) => {
+            setSeasonalMissions(
+              snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<SeasonalMissionRecord, 'id'>),
+              }))
+            );
+          },
+          (err) => handleSnapshotError(err, OperationType.LIST, 'seasonalMissions')
+        )
+      );
+    } else {
+      setSeasonalMissions([]);
     }
 
     return () => {
@@ -1080,7 +1142,14 @@ function MainPlatform() {
 
   // Automatically record every Google sign-in in users/{uid} (even before registration completion)
   const markCurrentUserRegistrationCompleted = async (currentUser: User) => {
-    if (!currentUser.email || !currentUser.emailVerified || firestoreOnline !== true) return;
+    if (
+      !currentUser.email ||
+      !currentUser.emailVerified ||
+      firestoreOnline !== true ||
+      auth.currentUser?.uid !== currentUser.uid
+    ) {
+      return;
+    }
     const userRef = doc(db, 'users', currentUser.uid);
     const safeEmail = sanitizeText(currentUser.email, 160);
     const safeName = sanitizeText(
@@ -1089,6 +1158,7 @@ function MainPlatform() {
     );
     try {
       const snap = await getDoc(userRef);
+      if (auth.currentUser?.uid !== currentUser.uid) return;
       if (snap.exists()) {
         await updateDoc(userRef, {
           displayName: safeName,
@@ -1108,6 +1178,7 @@ function MainPlatform() {
       hasMarkedCompletedUidRef.current = currentUser.uid;
       loginSyncedUidRef.current = currentUser.uid;
     } catch (err) {
+      if (auth.currentUser?.uid !== currentUser.uid) return;
       try {
         handleFirestoreError(err, OperationType.WRITE, `users/${currentUser.uid}`);
       } catch {
@@ -1124,22 +1195,28 @@ function MainPlatform() {
       }
       return;
     }
+    // Wait until any team-portal RBAC verification finishes so rejected logins never write users/{uid}
+    if (pendingTeamGate || pendingTeamGateRef.current) return;
+    if (auth.currentUser?.uid !== user.uid) return;
     if (loginSyncedUidRef.current === user.uid) return;
     loginSyncedUidRef.current = user.uid;
 
-    const userRef = doc(db, 'users', user.uid);
+    const activeUid = user.uid;
+    const userRef = doc(db, 'users', activeUid);
     const safeEmail = sanitizeText(user.email, 160);
     const safeName = sanitizeText(
       resolveAccountDisplayName(safeEmail, user.displayName),
       120
     );
 
+    let cancelled = false;
     void (async () => {
       try {
         const snap = await getDoc(userRef);
+        if (cancelled || auth.currentUser?.uid !== activeUid || pendingTeamGateRef.current) return;
         if (!snap.exists()) {
           await setDoc(userRef, {
-            uid: user.uid,
+            uid: activeUid,
             email: safeEmail,
             displayName: safeName,
             hasCompletedRegistration: false,
@@ -1153,15 +1230,20 @@ function MainPlatform() {
           });
         }
       } catch (err) {
+        if (cancelled || auth.currentUser?.uid !== activeUid) return;
         loginSyncedUidRef.current = null;
         try {
-          handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+          handleFirestoreError(err, OperationType.WRITE, `users/${activeUid}`);
         } catch {
           // Keep login tracking non-blocking
         }
       }
     })();
-  }, [authReady, user, firestoreOnline]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, firestoreOnline, pendingTeamGate]);
 
   useEffect(() => {
     if (
@@ -1858,6 +1940,7 @@ function MainPlatform() {
     } catch {
       pendingRoleTargetRef.current = null;
       pendingTeamGateRef.current = null;
+      setPendingTeamGate(null);
       // Popup closed or cancelled by user
     } finally {
       signInInFlightRef.current = false;
@@ -1869,6 +1952,7 @@ function MainPlatform() {
     if (targetRole === 'farmer') {
       pendingRoleTargetRef.current = null;
       pendingTeamGateRef.current = null;
+      setPendingTeamGate(null);
       setRequestedRole('farmer');
       return;
     }
@@ -1882,6 +1966,7 @@ function MainPlatform() {
         targetRole === 'marketing'
       ) {
         pendingTeamGateRef.current = targetRole;
+        setPendingTeamGate(targetRole);
       }
       await handleSignIn();
       return;
@@ -1895,6 +1980,7 @@ function MainPlatform() {
           ? 'تم رفض الدخول: هذا البريد الإلكتروني غير مدرج ضمن قائمة فريق المؤسسة المعتمد لهذه الصلاحية. تم إعادتك كزائر عادي.'
           : 'Access denied: this Gmail account is not authorized for the Super Admin portal. Redirected as a regular visitor.'
       );
+      void logoutUser();
       return;
     }
 
@@ -1910,6 +1996,7 @@ function MainPlatform() {
           ? 'تم رفض الدخول: هذا البريد الإلكتروني غير مدرج ضمن قائمة فريق المؤسسة المعتمد لهذه الصلاحية. تم إعادتك كزائر عادي.'
           : 'Access denied: this Gmail account is not listed in the authorized team roster for this portal. Redirected as a regular visitor.'
       );
+      void logoutUser();
       return;
     }
 
@@ -1930,6 +2017,7 @@ function MainPlatform() {
     setRoleNotice('');
     pendingRoleTargetRef.current = null;
     pendingTeamGateRef.current = null;
+    setPendingTeamGate(null);
     setRequestedRole('farmer');
     setAwaitingPostSubmitAck(false);
     setSessionSubmittedRegUid(null);
@@ -2224,8 +2312,8 @@ function MainPlatform() {
                 <UserCheck className="w-4 h-4 shrink-0 text-sky-700" />
                 <span>
                   {lang === 'ar'
-                    ? `وضع موظف إدخال البيانات (تسجيل فقط) — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`
-                    : `Data Entry Staff Mode (Stage 1 only) — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`}
+                    ? `وضع موظف إدخال البيانات (تسجيل فقط) — ${activeStaffDisplayName}`
+                    : `Data Entry Staff Mode (Stage 1 only) — ${activeStaffDisplayName}`}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -2256,8 +2344,8 @@ function MainPlatform() {
                 <Stethoscope className="w-4 h-4 shrink-0 text-teal-700" />
                 <span>
                   {lang === 'ar'
-                    ? `وضع المشرف الفني والزراعي (Agronomy Lead) — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`
-                    : `Agronomy Lead Mode — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`}
+                    ? `وضع المشرف الفني والزراعي (Agronomy Lead) — ${activeStaffDisplayName}`
+                    : `Agronomy Lead Mode — ${activeStaffDisplayName}`}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -2288,8 +2376,8 @@ function MainPlatform() {
                 <Megaphone className="w-4 h-4 shrink-0 text-amber-700" />
                 <span>
                   {lang === 'ar'
-                    ? `وضع أخصائي الشراكات والتسويق (Marketing) — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`
-                    : `Marketing & Partnerships Mode — ${approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName)}`}
+                    ? `وضع أخصائي الشراكات والتسويق (Marketing) — ${activeStaffDisplayName}`
+                    : `Marketing & Partnerships Mode — ${activeStaffDisplayName}`}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -2320,8 +2408,8 @@ function MainPlatform() {
                 <UserCheck className="w-4 h-4 shrink-0" />
                 <span>
                   {lang === 'ar'
-                    ? `وضع المهندس (engineer) — ${resolveAccountDisplayName(user.email, user.displayName)}`
-                    : `Engineer Mode — ${resolveAccountDisplayName(user.email, user.displayName)}`}
+                    ? `وضع المهندس (engineer) — ${activeStaffDisplayName}`
+                    : `Engineer Mode — ${activeStaffDisplayName}`}
                 </span>
               </div>
               <button
@@ -2345,8 +2433,8 @@ function MainPlatform() {
                 <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
                 <span>
                   {lang === 'ar'
-                    ? `وضع المشرفة العليا (admin) — ${user?.email}`
-                    : `Super Admin Mode — ${user?.email}`}
+                    ? `وضع الإدارة العليا (Super Admin) — ${SUPER_ADMIN_TITLE_AR} · ${user?.email}`
+                    : `Super Admin Mode — ${SUPER_ADMIN_TITLE_EN} · ${user?.email}`}
                 </span>
               </div>
               <button
@@ -2734,6 +2822,7 @@ function MainPlatform() {
                     <DataEntryWorkspace
                       lang={lang}
                       myPendingListings={myDataEntryListings}
+                      seasonalMissions={seasonalMissions}
                       onOpenRegistrationForm={() => scrollToSection('ecosystem-section')}
                     />
                   )}
@@ -2749,7 +2838,7 @@ function MainPlatform() {
                       onOpenChatThread={(threadId) =>
                         openGuidedChat('agronomy', '', 'support_admin', threadId)
                       }
-                      engineerDisplayName={resolveAccountDisplayName(user.email, user.displayName)}
+                      engineerDisplayName={activeStaffDisplayName}
                       embedded={true}
                     />
                   )}
@@ -2791,6 +2880,7 @@ function MainPlatform() {
                     onStaffLoginDataEntry={() => void handleSwitchRole('data_entry')}
                     preferredEntityType={preferredRegistrationEntityType}
                     preselectSeq={registrationPreselectSeq}
+                    seasonalMissions={canEnterDetailedRegistration ? seasonalMissions : []}
                   />
                 </div>
               )}
@@ -2837,6 +2927,7 @@ function MainPlatform() {
                       onVisitorRadarCleared={() => setLastNewVisitorEvent(null)}
                       onOpenChatDrawer={() => setChatOpen(true)}
                       embedded={true}
+                      seasonalMissions={seasonalMissions}
                     />
                   )}
 
@@ -2851,7 +2942,7 @@ function MainPlatform() {
                       onOpenChatThread={(threadId) =>
                         openGuidedChat('agronomy', '', 'support_admin', threadId)
                       }
-                      engineerDisplayName={resolveAccountDisplayName(user.email, user.displayName)}
+                      engineerDisplayName={activeStaffDisplayName}
                       embedded={true}
                     />
                   )}
@@ -2879,6 +2970,7 @@ function MainPlatform() {
                         isSuperAdmin ? partnerJoinRequests : marketingJoinRequests
                       }
                       mapMarkers={mapMarkers}
+                      seasonalMissions={seasonalMissions}
                     />
                   )}
 
@@ -2927,8 +3019,8 @@ function MainPlatform() {
           <div className="flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="text-xs sm:text-sm font-semibold text-[#052E1C]/75 text-center md:text-start">
               {lang === 'ar'
-                ? `© ${new Date().getFullYear()} منظومة الزراعة الذكية والتنبؤ المناخي - سوريا (${SYRIA_GOVERNORATES.length} محافظة)`
-                : `© ${new Date().getFullYear()} Syria Smart Agriculture & Climate Forecasting Platform (14 Governorates)`}
+                ? `© ${new Date().getFullYear()} منظومة الزراعة الذكية والتنبؤ المناخي - سوريا (${SYRIA_GOVERNORATES.length} محافظة) · جميع الحقوق محفوظة: ${SUPER_ADMIN_TITLE_AR}`
+                : `© ${new Date().getFullYear()} Syria Smart Agriculture & Climate Forecasting Platform (14 Governorates) · All rights reserved: ${SUPER_ADMIN_TITLE_EN}`}
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3">

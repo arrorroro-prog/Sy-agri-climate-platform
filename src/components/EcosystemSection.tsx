@@ -36,6 +36,7 @@ import {
   PredictiveRecommendation,
   RegistrationRecord,
   SeasonType,
+  SeasonalMissionRecord,
   UnlockedFarmProfile,
 } from '../types';
 import {
@@ -61,6 +62,7 @@ import {
   sanitizeText,
 } from '../firebase';
 import { ELSO_CLIMATE_2021_2025 } from '../data/elsoDataset';
+import { getExchangeCropMeta } from '../data/marketCrops';
 import { fetchGovernorateForecast, getFrostPreventiveGuidance } from '../services/climateService';
 import { PublicPartnerJoinCard } from './PublicPartnerJoinCard';
 import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
@@ -219,6 +221,7 @@ interface EcosystemSectionProps {
   onStaffLoginDataEntry?: () => void;
   preferredEntityType?: EntityType | null;
   preselectSeq?: number;
+  seasonalMissions?: SeasonalMissionRecord[];
 }
 
 export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
@@ -247,6 +250,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   onStaffLoginDataEntry,
   preferredEntityType = null,
   preselectSeq = 0,
+  seasonalMissions = [],
 }) => {
   const isAr = lang === 'ar';
   const [activeTab, setActiveTab] = useState<'farmer' | 'pharmacy'>('farmer');
@@ -274,6 +278,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
   const [latInput, setLatInput] = useState('');
   const [lngInput, setLngInput] = useState('');
   const [coverageScope, setCoverageScope] = useState<CoverageScope>('local');
+  const [missionId, setMissionId] = useState('');
+  const [estimatedTons, setEstimatedTons] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'ok' | 'err';
@@ -580,8 +586,14 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
     }
 
     const path = 'registrations';
+    const isPreviewDataEntry =
+      isSuperAdmin && isDataEntryStaff && approvedRole?.role !== 'data_entry';
     const enteredByName = sanitizeText(
-      approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName),
+      isPreviewDataEntry
+        ? isAr
+          ? 'حساب معاينة تجريبي - بدون موظف معين'
+          : 'Preview Account — No Assigned Staff'
+        : approvedRole?.displayName?.trim() || user.email || '',
       120
     );
     try {
@@ -604,6 +616,15 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
             lat: coords.lat,
             lng: coords.lng,
             coverageScope,
+            ...(canEnterDetailedRegistration && entityType === 'farmer' && missionId
+              ? {
+                  missionId,
+                  estimatedTons: Math.max(
+                    0,
+                    Math.min(100000, Number(estimatedTons) || 0)
+                  ),
+                }
+              : {}),
             updatedAt: serverTimestamp(),
           });
           await setDoc(
@@ -670,6 +691,15 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         status: 'registered',
         enteredByUid: user.uid,
         enteredByName,
+        ...(canEnterDetailedRegistration && entityType === 'farmer' && missionId
+          ? {
+              missionId,
+              estimatedTons: Math.max(
+                0,
+                Math.min(100000, Number(estimatedTons) || 0)
+              ),
+            }
+          : {}),
         enteredAt: serverTimestamp(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -698,6 +728,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         setPhone('');
         setLocalityAddress('');
         setAreaDunams('');
+        setMissionId('');
+        setEstimatedTons('');
         setFeedback({
           type: 'ok',
           msg: isAr
@@ -743,7 +775,8 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
       await addDoc(collection(db, path), {
         authorUid: user.uid,
         authorName: sanitizeText(
-          approvedRole?.displayName || resolveAccountDisplayName(user.email, user.displayName),
+          approvedRole?.displayName?.trim() ||
+            resolveAccountDisplayName(user.email, user.displayName),
           120
         ),
         governorateId: sanitizeText(governorateId, 40),
@@ -1098,7 +1131,11 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                       <>
                         <span className="text-emerald-700/70">·</span>
                         <span>
-                          {approvedRole?.displayName || resolveAccountDisplayName(user?.email, user?.displayName)}
+                          {isSuperAdmin && approvedRole?.role !== 'data_entry'
+                            ? isAr
+                              ? 'حساب معاينة تجريبي - بدون موظف معين'
+                              : 'Preview Account — No Assigned Staff'
+                            : approvedRole?.displayName?.trim() || user?.email || ''}
                         </span>
                       </>
                     )}
@@ -1580,6 +1617,83 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                         className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular focus:outline-none focus:border-emerald-600"
                       />
                     </div>
+
+                    {canEnterDetailedRegistration && (() => {
+                      const activeMissions = seasonalMissions.filter(
+                        (m) => m.status === 'active'
+                      );
+                      const selectedMission = activeMissions.find((m) => m.id === missionId);
+                      return (
+                        <div className="sm:col-span-2 rounded-xl bg-amber-50/90 border border-amber-300/80 p-3.5 space-y-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs font-extrabold text-amber-950 mb-1.5">
+                                {isAr
+                                  ? 'تابع لمهمة موسمية (خاص بفريق العمل)'
+                                  : 'Linked Seasonal Mission (Staff Only)'}
+                              </label>
+                              <select
+                                value={missionId}
+                                onChange={(e) => {
+                                  const nextId = e.target.value;
+                                  setMissionId(nextId);
+                                  if (!nextId) setEstimatedTons('');
+                                }}
+                                className="w-full h-10 px-3 rounded-lg border border-amber-400/70 bg-white text-xs sm:text-sm font-bold text-[#052E1C] focus:outline-none focus:border-amber-600"
+                              >
+                                <option value="">
+                                  {isAr
+                                    ? '— بدون ربط بمهمة موسمية —'
+                                    : '— Not linked to a mission —'}
+                                </option>
+                                {activeMissions.map((m) => {
+                                  const cm = getExchangeCropMeta(m.targetCrop);
+                                  return (
+                                    <option key={m.id} value={m.id}>
+                                      {m.title} ({isAr ? cm.ar : cm.en} · {m.targetTons}{' '}
+                                      {isAr ? 'طن' : 't'})
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            </div>
+
+                            {missionId && (
+                              <div>
+                                <label className="block text-xs font-extrabold text-amber-950 mb-1.5">
+                                  {isAr
+                                    ? 'الكمية التقديرية المتاحة (بالطن)'
+                                    : 'Estimated Available Qty (tons)'}
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={100000}
+                                  step="any"
+                                  value={estimatedTons}
+                                  onChange={(e) => setEstimatedTons(e.target.value)}
+                                  placeholder={isAr ? 'مثال: 12' : 'e.g. 12'}
+                                  className="w-full h-10 px-3 rounded-lg border border-amber-400/70 bg-white text-sm font-mono-tabular text-[#052E1C] focus:outline-none focus:border-amber-600"
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          {selectedMission?.qualityTerms ? (
+                            <p className="text-[11px] font-bold text-amber-900 bg-white/80 rounded-lg px-2.5 py-1.5 border border-amber-200 leading-relaxed">
+                              {isAr ? 'شروط الجودة المطلوبة: ' : 'Quality Terms: '}
+                              {selectedMission.qualityTerms}
+                            </p>
+                          ) : activeMissions.length === 0 ? (
+                            <p className="text-[11px] font-semibold text-amber-900/80">
+                              {isAr
+                                ? 'لا توجد مهام موسمية نشطة حالياً — يمكن للمشرفة العليا إضافتها من أعلى لوحة الإدارة.'
+                                : 'No active seasonal missions yet — Super Admin can create one at the top of the admin console.'}
+                            </p>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
                   </>
                 )}
               </div>
@@ -1932,8 +2046,16 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
                 <span className="text-xs text-[#052E1C]/65 flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span>
                     {isAr
-                      ? `يتم تسجيل ملف الشريك باسم المُدخل: ${approvedRole?.displayName || resolveAccountDisplayName(user?.email, user?.displayName)}`
-                      : `Logging entry under: ${approvedRole?.displayName || resolveAccountDisplayName(user?.email, user?.displayName)}`}
+                      ? `يتم تسجيل ملف الشريك باسم المُدخل: ${
+                          isSuperAdmin && isDataEntryStaff && approvedRole?.role !== 'data_entry'
+                            ? 'حساب معاينة تجريبي - بدون موظف معين'
+                            : approvedRole?.displayName?.trim() || user?.email || ''
+                        }`
+                      : `Logging entry under: ${
+                          isSuperAdmin && isDataEntryStaff && approvedRole?.role !== 'data_entry'
+                            ? 'Preview Account — No Assigned Staff'
+                            : approvedRole?.displayName?.trim() || user?.email || ''
+                        }`}
                   </span>
                   {onOpenPrivacyPolicy && (
                     <button

@@ -28,7 +28,10 @@ import { GovernorateInfo, Language, MainTabId, NotificationRecord, PlatformRole 
 import { getGovernorateById } from '../data/syriaData';
 import { ARCHIVE_GOVERNORATES } from '../services/climateService';
 import { playClockTick, playHourlyChime } from '../utils/audioAlert';
-import { resolveAccountDisplayName } from '../firebase';
+import {
+  SUPER_ADMIN_TITLE_AR,
+  SUPER_ADMIN_TITLE_EN,
+} from '../firebase';
 
 interface TopHeaderProps {
   lang: Language;
@@ -880,22 +883,28 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               </button>
             </div>
 
-            <div className="text-[11px] font-semibold text-[#052E1C]/70">
-              {resolveAccountDisplayName(user.email, user.displayName)} ·{' '}
-              {isAr ? 'مشرفة معتمدة' : 'Verified Admin'}
+            <div className="text-[11px] font-semibold text-[#052E1C]/75">
+              {isAr ? SUPER_ADMIN_TITLE_AR : SUPER_ADMIN_TITLE_EN}
             </div>
           </div>
         </div>
       )}
 
       {roleNotice && (
-        <div className="bg-amber-50 border-t border-amber-200 px-4 py-2 text-xs text-amber-900">
+        <div
+          role="alert"
+          className={`border-t px-4 py-2.5 text-xs ${
+            roleNotice.startsWith('تم رفض الدخول') || roleNotice.startsWith('Access denied')
+              ? 'bg-red-50 border-red-200 text-red-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
           <div className="max-w-[1400px] mx-auto flex items-center justify-between gap-3">
-            <span className="font-semibold">{roleNotice}</span>
+            <span className="font-bold">{roleNotice}</span>
             <button
               type="button"
               onClick={onDismissRoleNotice}
-              className="text-amber-900 font-bold hover:underline cursor-pointer shrink-0"
+              className="font-bold hover:underline cursor-pointer shrink-0"
             >
               {isAr ? 'إغلاق' : 'Dismiss'}
             </button>
