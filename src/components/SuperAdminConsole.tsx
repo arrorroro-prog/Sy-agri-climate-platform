@@ -109,6 +109,7 @@ import { AdminFinanceTab } from './AdminFinanceTab';
 import { AdminMarketTab } from './AdminMarketTab';
 import { AdminQuickMarketingKit } from './AdminQuickMarketingKit';
 import { AdminQuickMerchantTool } from './AdminQuickMerchantTool';
+import { AdminVerifiedMerchantsPanel } from './AdminVerifiedMerchantsPanel';
 import { AdminSponsoredBannersSection } from './AdminSponsoredBannersSection';
 import { PartnerGpsCoverageFields } from './PartnerGpsCoverageFields';
 import { AdminEditRegistrationModal } from './AdminEditRegistrationModal';
@@ -3772,6 +3773,19 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 
         {/* Quick Merchant Registration & Publish On Behalf (Super Admin Only) */}
         <AdminQuickMerchantTool lang={lang} onStatusMessage={setStatusMsg} />
+
+        {/* Active Verified Merchants Mini-List: Secret Rating, In-App/WhatsApp Alert & Freeze Verification */}
+        <AdminVerifiedMerchantsPanel
+          lang={lang}
+          registrations={registrations}
+          marketListings={marketListings}
+          commissionByRegId={commissionByRegId}
+          partnerAlerts={partnerAlerts}
+          savingRatingRegId={savingRatingRegId}
+          onUpdateEfficiencyRating={handleUpdateEfficiencyRating}
+          onOpenAlertModal={(reg) => setAlertTargetReg(reg)}
+          onStatusMessage={setStatusMsg}
+        />
 
         {/* Sponsored Partner Banners Manager (Super Admin Only) */}
         <AdminSponsoredBannersSection
