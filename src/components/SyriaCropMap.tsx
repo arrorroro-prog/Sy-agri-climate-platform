@@ -31,8 +31,8 @@ import {
   SEASON_LABELS,
   SYRIA_GOVERNORATES,
   getGovernorateById,
-  latLngToSvg,
 } from '../data/syriaData';
+import { SyriaLeafletCanvas } from './SyriaLeafletCanvas';
 import {
   PartnerCategoryMeta,
   UNIFIED_PARTNER_CATEGORIES,
@@ -70,76 +70,6 @@ function renderCategoryLucideIcon(
       return <Truck className={className} />;
     case 'package_check':
       return <PackageCheck className={className} />;
-  }
-}
-
-function renderSvgPinGlyph(glyph: PartnerCategoryMeta['glyph']) {
-  switch (glyph) {
-    case 'sprout':
-      return (
-        <g fill="none" stroke="#FFFFFF" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M0 4V-1.5" />
-          <path d="M0 0.5C0 -2.2 -3.6 -3.1 -4 -0.4C-4.3 1.4 -1.8 2 0 0.5Z" fill="#FFFFFF" stroke="none" />
-          <path d="M0 -0.5C0 -3.2 3.6 -4.1 4 -1.4C4.3 0.4 1.8 1 0 -0.5Z" fill="#FFFFFF" stroke="none" />
-        </g>
-      );
-    case 'cross':
-      return (
-        <g fill="#FFFFFF">
-          <rect x="-1.4" y="-4" width="2.8" height="8" rx="0.7" />
-          <rect x="-4" y="-1.4" width="8" height="2.8" rx="0.7" />
-        </g>
-      );
-    case 'compass':
-      return (
-        <g fill="none" stroke="#FFFFFF" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="0" cy="-2" r="2" fill="#FFFFFF" stroke="none" />
-          <path d="M-3.5 4C-3.5 1.8 -2 0.8 0 0.8C2 0.8 3.5 1.8 3.5 4" />
-        </g>
-      );
-    case 'sun':
-      return (
-        <g stroke="#FFFFFF" strokeWidth="1.2" strokeLinecap="round">
-          <circle cx="0" cy="0" r="2.2" fill="#FFFFFF" stroke="none" />
-          <line x1="0" y1="-4.4" x2="0" y2="-3.1" />
-          <line x1="0" y1="3.1" x2="0" y2="4.4" />
-          <line x1="-4.4" y1="0" x2="-3.1" y2="0" />
-          <line x1="3.1" y1="0" x2="4.4" y2="0" />
-          <line x1="-3.1" y1="-3.1" x2="-2.2" y2="-2.2" />
-          <line x1="2.2" y1="2.2" x2="3.1" y2="3.1" />
-          <line x1="3.1" y1="-3.1" x2="2.2" y2="-2.2" />
-          <line x1="-2.2" y1="2.2" x2="-3.1" y2="3.1" />
-        </g>
-      );
-    case 'store':
-      return (
-        <g fill="#FFFFFF">
-          <path d="M-4.2 -1.2L-3.2 -4H3.2L4.2 -1.2C4.2 -0.3 3.4 0.3 2.5 0.3C1.8 0.3 1.2 -0.1 0.9 -0.6C0.6 -0.1 0 0.3 -0.7 0.3C-1.4 0.3 -2 -0.1 -2.3 -0.6C-2.6 -0.1 -3.1 0.3 -3.5 0.3C-4 0.3 -4.2 -0.3 -4.2 -1.2Z" />
-          <rect x="-3.4" y="0.9" width="6.8" height="3.1" rx="0.5" />
-        </g>
-      );
-    case 'factory':
-      return (
-        <g fill="#FFFFFF">
-          <path d="M-4 4V-0.5L-1.2 1.2V-0.5L1.6 1.2V-4H3.8V4Z" />
-        </g>
-      );
-    case 'truck':
-      return (
-        <g fill="#FFFFFF">
-          <rect x="-4.4" y="-2.5" width="5.2" height="4.4" rx="0.6" />
-          <path d="M1.1 -1H3.2L4.4 0.7V1.9H1.1Z" />
-          <circle cx="-2.4" cy="2.9" r="1.2" fill="#042316" stroke="#FFFFFF" strokeWidth="0.9" />
-          <circle cx="2.7" cy="2.9" r="1.2" fill="#042316" stroke="#FFFFFF" strokeWidth="0.9" />
-        </g>
-      );
-    case 'package_check':
-      return (
-        <g fill="none" stroke="#FFFFFF" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="-3.9" y="-3.3" width="7.8" height="6.8" rx="0.9" fill="#FFFFFF" stroke="none" />
-          <path d="M-2 0.2L-0.5 1.7L2.2 -1.3" stroke="#4338CA" strokeWidth="1.45" />
-        </g>
-      );
   }
 }
 
@@ -439,45 +369,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
     [filteredScenicSpots, selectedGov.id]
   );
 
-  // Compute SVG ViewBox: Overview (800x580) vs Zoomed into Governorate in Scenic Mode
-  const viewBoxState = useMemo(() => {
-    if (mapMode !== 'scenic' || !zoomedGovId) {
-      return { x: 0, y: 0, w: 800, h: 580, str: '0 0 800 580', scale: 1 };
-    }
-    const gov = getGovernorateById(zoomedGovId);
-    const spots = allScenicSpots.filter((s) => s.governorateId === gov.id);
-    const pts = [
-      { x: gov.labelX, y: gov.labelY },
-      latLngToSvg(gov.lat, gov.lng),
-      ...spots.map((sp) => latLngToSvg(sp.lat, sp.lng)),
-    ];
-    const minX = Math.min(...pts.map((p) => p.x));
-    const maxX = Math.max(...pts.map((p) => p.x));
-    const minY = Math.min(...pts.map((p) => p.y));
-    const maxY = Math.max(...pts.map((p) => p.y));
 
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
-    const spanW = Math.max(210, (maxX - minX) + 120);
-    const spanH = Math.max(152.25, (maxY - minY) + 95);
-
-    // Keep exact 800:580 aspect ratio
-    let w = Math.max(spanW, spanH * (800 / 580));
-    w = Math.min(800, w);
-    const h = w * (580 / 800);
-
-    const x = Math.max(0, Math.min(800 - w, cx - w / 2));
-    const y = Math.max(0, Math.min(580 - h, cy - h / 2));
-
-    return {
-      x,
-      y,
-      w,
-      h,
-      str: `${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}`,
-      scale: w / 800,
-    };
-  }, [mapMode, zoomedGovId, allScenicSpots]);
 
   const handleSelectScenicGov = (govId: string) => {
     onSelectGov(govId);
@@ -557,8 +449,6 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
       setSelectedScenicSpot(null);
     }
   };
-
-  const pinScale = Math.max(0.38, viewBoxState.scale);
 
   return (
     <section
@@ -783,11 +673,11 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
               : 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch'
           }
         >
-          {/* Interactive Single Syria SVG Map */}
+          {/* Interactive Syria Leaflet Map Container */}
           <div
             className={`${
-              compactSidebar ? 'p-3.5 sm:p-4' : 'lg:col-span-8 p-4 sm:p-6'
-            } deep-forest-surface rounded-2xl border border-emerald-500/25 relative overflow-hidden flex flex-col justify-between`}
+              compactSidebar ? 'p-3.5 sm:p-4' : 'lg:col-span-8 p-4 sm:p-5'
+            } deep-forest-surface rounded-xl border border-emerald-500/35 shadow-sm relative overflow-hidden flex flex-col justify-between`}
           >
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-100/85 mb-3">
               {mapMode === 'crops' ? (
@@ -886,346 +776,25 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
               )}
             </div>
 
-            <div className="relative w-full aspect-[4/3] bg-[#042316] rounded-xl border border-emerald-500/20 overflow-hidden">
-              <svg
-                viewBox={viewBoxState.str}
-                className="w-full h-full select-none"
-                role="img"
-                aria-label={
-                  mapMode === 'crops'
-                    ? isAr
-                      ? 'خريطة محافظات سوريا الزراعية'
-                      : 'Syria Governorates Agricultural Map'
-                    : isAr
-                      ? 'خريطة المواقع الخلابة والسياحية في سوريا'
-                      : 'Syria Scenic and Tourism Map'
-                }
-              >
-                <defs>
-                  <linearGradient id="emeraldActive" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor="#10B981" />
-                    <stop offset="100%" stopColor="#059669" />
-                  </linearGradient>
-                  <linearGradient id="emeraldSelected" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor="#34D399" />
-                    <stop offset="100%" stopColor="#10B981" />
-                  </linearGradient>
-                  <linearGradient id="scenicActive" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor="#14B8A6" />
-                    <stop offset="100%" stopColor="#0F766E" />
-                  </linearGradient>
-                  <linearGradient id="scenicSelected" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor="#2DD4BF" />
-                    <stop offset="100%" stopColor="#0D9488" />
-                  </linearGradient>
-                  <pattern id="geoGrid" width="40" height="40" patternUnits="userSpaceOnUse">
-                    <path
-                      d="M 40 0 L 0 0 0 40"
-                      fill="none"
-                      stroke="rgba(16, 185, 129, 0.10)"
-                      strokeWidth="1"
-                    />
-                  </pattern>
-                </defs>
-
-                {/* Cartographic Coordinate Grid */}
-                <rect x="0" y="0" width="800" height="580" fill="url(#geoGrid)" />
-
-                {/* Mediterranean Coastline Hint */}
-                <path
-                  d="M0,180 Q45,230 58,335 L0,360 Z"
-                  fill="rgba(14, 116, 144, 0.16)"
-                />
-                <text
-                  x="24"
-                  y="278"
-                  fill="rgba(167, 243, 208, 0.45)"
-                  fontSize="11"
-                  transform="rotate(-90 24 278)"
-                  textAnchor="middle"
-                >
-                  {isAr ? 'البحر المتوسط' : 'Mediterranean'}
-                </text>
-
-                {/* Euphrates River Path */}
-                <path
-                  d="M295,112 Q385,158 440,192 T545,255 T630,320"
-                  fill="none"
-                  stroke="rgba(56, 189, 248, 0.35)"
-                  strokeWidth={3 * pinScale}
-                  strokeDasharray={`${6 * pinScale} ${4 * pinScale}`}
-                />
-
-                {/* All 14 Governorates Polygons */}
-                {SYRIA_GOVERNORATES.map((gov) => {
-                  const isSelected = gov.id === selectedGov.id;
-                  const isMatch = matchingGovIds.has(gov.id);
-                  const fill =
-                    mapMode === 'crops'
-                      ? isSelected
-                        ? 'url(#emeraldSelected)'
-                        : isMatch
-                          ? 'url(#emeraldActive)'
-                          : '#0B3B24'
-                      : isSelected && zoomedGovId === gov.id
-                        ? 'url(#scenicSelected)'
-                        : 'url(#scenicActive)';
-                  const fillOpacity =
-                    mapMode === 'crops'
-                      ? isSelected
-                        ? 0.95
-                        : isMatch
-                          ? 0.68
-                          : 0.45
-                      : zoomedGovId && zoomedGovId !== gov.id
-                        ? 0.28
-                        : isSelected
-                          ? 0.85
-                          : 0.52;
-
-                  return (
-                    <g
-                      key={gov.id}
-                      onClick={() => {
-                        if (mapMode === 'crops') {
-                          onSelectGov(gov.id);
-                          setSelectedMarker(null);
-                        } else {
-                          handleSelectScenicGov(gov.id);
-                        }
-                      }}
-                      className="cursor-pointer transition-opacity"
-                    >
-                      <path
-                        d={gov.svgPath}
-                        fill={fill}
-                        fillOpacity={fillOpacity}
-                        stroke={
-                          isSelected
-                            ? '#FBF9F5'
-                            : mapMode === 'scenic'
-                              ? '#5EEAD4'
-                              : '#6EE7B7'
-                        }
-                        strokeWidth={(isSelected ? 2.5 : 1.1) * pinScale}
-                        strokeOpacity={isSelected ? 1 : 0.65}
-                      />
-                      <text
-                        x={gov.labelX}
-                        y={
-                          mapMode === 'scenic' && !zoomedGovId
-                            ? gov.labelY + 14
-                            : gov.labelY
-                        }
-                        textAnchor="middle"
-                        fill={
-                          isSelected && mapMode === 'crops'
-                            ? '#052E1C'
-                            : '#FBF9F5'
-                        }
-                        fontSize={
-                          (gov.id === 'damascus' ? 10 : 12) *
-                          Math.max(0.45, viewBoxState.scale)
-                        }
-                        fontWeight={isSelected ? '800' : '600'}
-                        className="pointer-events-none"
-                      >
-                        {isAr ? gov.nameAr : gov.nameEn}
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {/* CROPS MODE MARKERS (8 Unified Partner Categories: Distinct Color + SVG Icon) */}
-                {mapMode === 'crops' &&
-                  filteredMarkers.map((marker) => {
-                    const pos = latLngToSvg(marker.lat, marker.lng);
-                    const isFocused = selectedMarker?.id === marker.id;
-                    const catMeta = getPartnerCategoryMeta(marker.entityType);
-                    return (
-                      <g
-                        key={marker.id}
-                        transform={`translate(${pos.x}, ${pos.y})`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectGov(marker.governorateId);
-                          setSelectedMarker(marker);
-                        }}
-                        className="cursor-pointer"
-                      >
-                        <title>
-                          {`${marker.displayName} — ${isAr ? catMeta.labelAr : catMeta.labelEn}${
-                            marker.coverageScope
-                              ? ` (${getCoverageScopeLabel(marker.coverageScope, isAr, true)})`
-                              : ''
-                          }`}
-                        </title>
-                        <circle
-                          r={isFocused ? 17 : 13}
-                          fill={catMeta.ringColor}
-                          fillOpacity={isFocused ? 0.42 : 0.24}
-                        />
-                        <circle
-                          r={isFocused ? 11.5 : 9.5}
-                          fill={catMeta.color}
-                          stroke="#FBF9F5"
-                          strokeWidth={isFocused ? 2.4 : 1.7}
-                        />
-                        <g transform={`scale(${isFocused ? 1.15 : 0.96})`}>
-                          {renderSvgPinGlyph(catMeta.glyph)}
-                        </g>
-                      </g>
-                    );
-                  })}
-
-                {/* SCENIC MODE LEVEL 1: 14 Governorate Pins or Filtered Category Pins Across All Syria */}
-                {mapMode === 'scenic' && !zoomedGovId && (
-                  <>
-                    {scenicCategoryFilter === 'all' ? (
-                      <>
-                        {SYRIA_GOVERNORATES.map((gov) => {
-                          const isSelected = gov.id === selectedGov.id;
-                          return (
-                            <g
-                              key={`scenic-gov-pin-${gov.id}`}
-                              transform={`translate(${gov.labelX}, ${gov.labelY - 2})`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleSelectScenicGov(gov.id);
-                              }}
-                              className="cursor-pointer"
-                            >
-                              <circle
-                                r={isSelected ? 12 : 9}
-                                fill="#14B8A6"
-                                fillOpacity={0.35}
-                              />
-                              <circle
-                                r={isSelected ? 7.5 : 6}
-                                fill="#0D9488"
-                                stroke="#FDE68A"
-                                strokeWidth="2"
-                              />
-                              <circle r={2.3} fill="#F59E0B" />
-                            </g>
-                          );
-                        })}
-
-                        {/* User-shared pins visible on overview map too */}
-                        {userScenicSpots.map((spot) => {
-                          const pos = latLngToSvg(spot.lat, spot.lng);
-                          return (
-                            <g
-                              key={`overview-user-${spot.id}`}
-                              transform={`translate(${pos.x}, ${pos.y})`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onSelectGov(spot.governorateId);
-                                setZoomedGovId(spot.governorateId);
-                                setSelectedScenicSpot(spot);
-                              }}
-                              className="cursor-pointer"
-                            >
-                              <circle r={9} fill="#F59E0B" fillOpacity={0.35} />
-                              <circle
-                                r={5.5}
-                                fill="#F59E0B"
-                                stroke="#2DD4BF"
-                                strokeWidth="2"
-                              />
-                            </g>
-                          );
-                        })}
-                      </>
-                    ) : (
-                      /* Category-Filtered Nationwide View: Plot every matching river/valley/waterfall/spot directly */
-                      filteredScenicSpots.map((spot) => {
-                        const pos = latLngToSvg(spot.lat, spot.lng);
-                        const isActiveSpot = selectedScenicSpot?.id === spot.id;
-                        const catDot = SCENIC_CATEGORY_LABELS[spot.category].dotColor;
-                        return (
-                          <g
-                            key={`cat-overview-${spot.id}`}
-                            transform={`translate(${pos.x}, ${pos.y})`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSelectGov(spot.governorateId);
-                              setZoomedGovId(spot.governorateId);
-                              setSelectedScenicSpot(spot);
-                            }}
-                            className="cursor-pointer"
-                          >
-                            <circle
-                              r={isActiveSpot ? 11 : 8}
-                              fill={catDot}
-                              fillOpacity={0.32}
-                            />
-                            <circle
-                              r={isActiveSpot ? 6.5 : 5}
-                              fill={spot.isUserShared ? '#F59E0B' : catDot}
-                              stroke="#FBF9F5"
-                              strokeWidth="1.8"
-                            />
-                          </g>
-                        );
-                      })
-                    )}
-                  </>
-                )}
-
-                {/* SCENIC MODE LEVEL 2: Sub-Points (Rivers, Valleys, Waterfalls & Springs, Scenic Spots) */}
-                {mapMode === 'scenic' &&
-                  zoomedGovId &&
-                  govScenicSpots.map((spot, idx) => {
-                    const pos = latLngToSvg(spot.lat, spot.lng);
-                    const isActiveSpot = selectedScenicSpot?.id === spot.id;
-                    const labelDy = idx % 2 === 0 ? -12 * pinScale : 16 * pinScale;
-                    const catDot = SCENIC_CATEGORY_LABELS[spot.category].dotColor;
-
-                    return (
-                      <g
-                        key={spot.id}
-                        transform={`translate(${pos.x}, ${pos.y})`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedScenicSpot(spot);
-                        }}
-                        className="cursor-pointer"
-                      >
-                        <circle
-                          r={(isActiveSpot ? 13 : 9) * pinScale}
-                          fill={spot.isUserShared ? '#F59E0B' : catDot}
-                          fillOpacity={isActiveSpot ? 0.42 : 0.28}
-                        />
-                        <circle
-                          r={(isActiveSpot ? 7.5 : 5.5) * pinScale}
-                          fill={
-                            isActiveSpot || spot.isUserShared
-                              ? '#F59E0B'
-                              : catDot
-                          }
-                          stroke={spot.isUserShared ? '#2DD4BF' : '#FBF9F5'}
-                          strokeWidth={1.8 * pinScale}
-                        />
-                        <text
-                          y={labelDy}
-                          textAnchor="middle"
-                          fontSize={11 * Math.max(0.45, viewBoxState.scale)}
-                          fontWeight="700"
-                          fill={isActiveSpot ? '#FDE68A' : '#FFFFFF'}
-                          style={{
-                            paintOrder: 'stroke',
-                            stroke: '#042316',
-                            strokeWidth: `${3.2 * Math.max(0.45, viewBoxState.scale)}px`,
-                          }}
-                        >
-                          {isAr ? spot.nameAr : spot.nameEn}
-                        </text>
-                      </g>
-                    );
-                  })}
-              </svg>
-            </div>
+            <SyriaLeafletCanvas
+              lang={lang}
+              mapMode={mapMode}
+              selectedGov={selectedGov}
+              matchingGovIds={matchingGovIds}
+              filteredMarkers={filteredMarkers}
+              selectedMarker={selectedMarker}
+              onSelectGov={onSelectGov}
+              onSelectMarker={setSelectedMarker}
+              zoomedGovId={zoomedGovId}
+              scenicCategoryFilter={scenicCategoryFilter}
+              filteredScenicSpots={filteredScenicSpots}
+              govScenicSpots={govScenicSpots}
+              userScenicSpots={userScenicSpots}
+              selectedScenicSpot={selectedScenicSpot}
+              onSelectScenicGov={handleSelectScenicGov}
+              onSelectScenicSpot={setSelectedScenicSpot}
+              compactSidebar={compactSidebar}
+            />
 
             {/* Quick 14-Governorate Selector Strip */}
             <div className="mt-3 flex flex-wrap gap-1.5">

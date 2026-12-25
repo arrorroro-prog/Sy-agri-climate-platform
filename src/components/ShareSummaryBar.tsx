@@ -165,7 +165,7 @@ export const ShareSummaryBar: React.FC<ShareSummaryBarProps> = ({
             ) : (
               <>
                 <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{isAr ? 'نسخ الرابط' : 'Copy Link'}</span>
+                <span>{isAr ? 'نسخ ملخص التوصية' : 'Copy Summary'}</span>
               </>
             )}
           </button>
