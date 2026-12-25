@@ -1,17 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Layers, Loader2, MapPin, Search, X } from 'lucide-react';
+import { Layers, Loader2, MapPin, Search, ShoppingBag, X } from 'lucide-react';
 import syriaGeoJsonRaw from '../data/syriaGovernoratesGeo.json';
+import type { PeakSeasonOrderInitialContext } from './PeakSeasonOrderModal';
 import {
+  CropType,
   GovernorateInfo,
   Language,
   MapMarkerRecord,
+  SeasonType,
 } from '../types';
 import {
   SYRIA_GOVERNORATES,
   getGovernorateById,
 } from '../data/syriaData';
+import {
+  SYRIA_AGRICULTURAL_VILLAGES,
+  doesVillageMatchFilters,
+} from '../data/syriaVillagesData';
 import {
   PartnerCategoryMeta,
   getCoverageScopeLabel,
@@ -23,7 +30,7 @@ import {
   ScenicSpot,
 } from '../data/syriaScenicData';
 
-type BasemapId = 'dark' | 'osm' | 'topo';
+type BasemapId = 'dark' | 'osm' | 'topo' | 'satellite';
 
 interface BasemapConfig {
   id: BasemapId;
@@ -66,6 +73,16 @@ const BASEMAPS: Record<BasemapId, BasemapConfig> = {
     labelAr: 'تضاريس',
     labelEn: 'Terrain',
     isDark: false,
+  },
+  satellite: {
+    id: 'satellite',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution:
+      'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noopener noreferrer">Esri</a> &mdash; Maxar, Earthstar Geographics',
+    maxZoom: 18,
+    labelAr: 'أقمار صناعية',
+    labelEn: 'Satellite',
+    isDark: true,
   },
 };
 
@@ -114,7 +131,9 @@ interface SearchResultItem {
   lat: number;
   lng: number;
   zoom: number;
-  source: 'gov' | 'nominatim';
+  source: 'gov' | 'village' | 'nominatim';
+  governorateId?: string;
+  primaryCrop?: string;
 }
 
 function getPlaceMeta(addresstype?: string, type?: string): {
@@ -133,10 +152,10 @@ function getPlaceMeta(addresstype?: string, type?: string): {
     return { labelAr: 'بلدة', labelEn: 'Town', zoom: 13 };
   }
   if (key === 'village') {
-    return { labelAr: 'قرية', labelEn: 'Village', zoom: 14 };
+    return { labelAr: 'قرية', labelEn: 'Village', zoom: 15 };
   }
   if (key === 'hamlet' || key === 'isolated_dwelling' || key === 'farm') {
-    return { labelAr: 'قرية / مزرعة', labelEn: 'Hamlet', zoom: 14 };
+    return { labelAr: 'قرية / مزرعة', labelEn: 'Hamlet', zoom: 15 };
   }
   if (key === 'suburb' || key === 'neighbourhood' || key === 'quarter') {
     return { labelAr: 'حي', labelEn: 'Neighborhood', zoom: 14 };
@@ -191,6 +210,8 @@ interface SyriaLeafletCanvasProps {
   matchingGovIds: Set<string>;
   filteredMarkers: MapMarkerRecord[];
   selectedMarker: MapMarkerRecord | null;
+  cropFilter?: CropType | 'all';
+  seasonFilter?: SeasonType;
   onSelectGov: (govId: string) => void;
   onSelectMarker: (marker: MapMarkerRecord | null) => void;
   zoomedGovId: string | null;
@@ -201,6 +222,7 @@ interface SyriaLeafletCanvasProps {
   selectedScenicSpot: ScenicSpot | null;
   onSelectScenicGov: (govId: string) => void;
   onSelectScenicSpot: (spot: ScenicSpot) => void;
+  onRequestOrder?: (context: PeakSeasonOrderInitialContext) => void;
   compactSidebar?: boolean;
 }
 
@@ -211,6 +233,8 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
   matchingGovIds,
   filteredMarkers,
   selectedMarker,
+  cropFilter = 'all',
+  seasonFilter = 'all',
   onSelectGov,
   onSelectMarker,
   zoomedGovId,
@@ -221,6 +245,7 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
   selectedScenicSpot,
   onSelectScenicGov,
   onSelectScenicSpot,
+  onRequestOrder,
   compactSidebar = false,
 }) => {
   const isAr = lang === 'ar';
@@ -281,7 +306,7 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
       center: [34.85, 38.75],
       zoom: compactSidebar ? 6 : 7,
       minZoom: 5,
-      maxZoom: 16,
+      maxZoom: 18,
       zoomControl: false,
       dragging: false,
       scrollWheelZoom: false,
@@ -379,6 +404,7 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
     labelGroup.clearLayers();
 
     const isDarkTiles = BASEMAPS[basemap].isDark;
+    const isSatellite = basemap === 'satellite';
 
     const layer = L.geoJSON(geoData, {
       style: (feature) => {
@@ -399,17 +425,21 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
             : isMatch
               ? '#10B981'
               : '#065F46';
-          const fillOpacity = isDarkTiles
+          const fillOpacity = isSatellite
             ? isSelected
-              ? 0.34
-              : isMatch
-                ? 0.2
-                : 0.1
-            : isSelected
-              ? 0.24
-              : isMatch
-                ? 0.14
-                : 0.06;
+              ? 0.1
+              : 0.03
+            : isDarkTiles
+              ? isSelected
+                ? 0.34
+                : isMatch
+                  ? 0.2
+                  : 0.1
+              : isSelected
+                ? 0.24
+                : isMatch
+                  ? 0.14
+                  : 0.06;
 
           return {
             color: strokeColor,
@@ -596,6 +626,81 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
 
         lm.addTo(group);
       });
+
+      // Curated Syrian agricultural villages & hubs from syria_crops_full.json (separate from registered partner counts)
+      const isFiltered = cropFilter !== 'all' || seasonFilter !== 'all';
+      SYRIA_AGRICULTURAL_VILLAGES.forEach((v) => {
+        if (!doesVillageMatchFilters(v, cropFilter, seasonFilter)) return;
+
+        const isFocusedVillage = searchedPin?.id === `village-${v.id}`;
+        const sz = isFocusedVillage ? 14 : isFiltered ? 12 : 10;
+        const icon = L.divIcon({
+          className: 'elso-partner-pin',
+          iconSize: [sz + 8, sz + 8],
+          iconAnchor: [(sz + 8) / 2, (sz + 8) / 2],
+          html: `<div style="width:${sz + 8}px;height:${sz + 8}px;display:flex;align-items:center;justify-content:center;position:relative;">
+            <span style="position:absolute;inset:0;border-radius:9999px;background:#34D399;opacity:${
+              isFocusedVillage ? '0.5' : isFiltered ? '0.34' : '0.24'
+            };"></span>
+            <span style="position:relative;width:${sz}px;height:${sz}px;border-radius:9999px;background:#10B981;border:1.8px solid #FBF9F5;box-shadow:0 1px 4px rgba(0,0,0,0.45);"></span>
+          </div>`,
+        });
+
+        const cropsText = v.crops.join('، ');
+        const seasonsText = v.peak_seasons.join('، ');
+        const placeText =
+          v.district_ar && v.district_ar !== v.governorate_ar
+            ? `${v.district_ar} · ${v.governorate_ar}`
+            : v.governorate_ar;
+        const tipHtml = `<strong>${escapeHtml(isAr ? v.name_ar : v.name_en)}</strong>
+          <div style="font-size:10px;opacity:0.88;font-weight:600;">${escapeHtml(placeText)}</div>
+          <div style="font-size:10px;color:#6EE7B7;font-weight:700;">${escapeHtml(
+            `${cropsText} (${seasonsText})`
+          )}</div>${
+            v.specialty
+              ? `<div style="font-size:9.5px;color:#FEF08A;margin-top:2px;font-weight:600;">${escapeHtml(
+                  v.specialty
+                )}</div>`
+              : ''
+          }`;
+
+        const vm = L.marker([v.lat, v.lng], {
+          icon,
+          zIndexOffset: isFocusedVillage ? 950 : isFiltered ? 320 : 150,
+        }).bindTooltip(tipHtml, {
+          direction: 'top',
+          offset: [0, -8],
+          className: 'elso-map-tooltip',
+        });
+
+        vm.on('click', () => {
+          const item: SearchResultItem = {
+            id: `village-${v.id}`,
+            name: isAr ? v.name_ar : v.name_en,
+            subtitle: v.specialty
+              ? `${placeText} — ${v.specialty}`
+              : `${placeText} — ${cropsText} (${seasonsText})`,
+            typeLabelAr: v.category,
+            typeLabelEn: 'Farm / Village',
+            lat: v.lat,
+            lng: v.lng,
+            zoom: 15,
+            source: 'village',
+            governorateId: v.governorateId,
+            primaryCrop: v.cropTypes[0] || v.crops[0],
+          };
+          callbacksRef.current.onSelectGov(v.governorateId);
+          setSearchQuery(item.name);
+          setSearchedPin(item);
+          setIsDropdownOpen(false);
+          pendingFlyToRef.current = item;
+          if (basemapRef.current !== 'satellite') {
+            setBasemap('satellite');
+          }
+        });
+
+        vm.addTo(group);
+      });
       return;
     }
 
@@ -726,6 +831,9 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
     filteredScenicSpots,
     govScenicSpots,
     selectedScenicSpot,
+    cropFilter,
+    seasonFilter,
+    searchedPin?.id,
     isAr,
   ]);
 
@@ -763,8 +871,41 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
       return;
     }
 
-    // Instant local matches from Syria's 14 governorates
+    // Instant local matches from Syria's 14 governorates + curated agricultural villages across Syria
     const lower = trimmed.toLowerCase();
+    const localVillageMatches: SearchResultItem[] = SYRIA_AGRICULTURAL_VILLAGES.filter(
+      (v) =>
+        v.name_ar.includes(trimmed) ||
+        v.name_en.toLowerCase().includes(lower) ||
+        v.governorate_ar.includes(trimmed) ||
+        v.district_ar.includes(trimmed) ||
+        v.crops.some((c) => c.includes(trimmed)) ||
+        (v.specialty ? v.specialty.includes(trimmed) : false)
+    )
+      .slice(0, 6)
+      .map((v) => {
+        const placeText =
+          v.district_ar && v.district_ar !== v.governorate_ar
+            ? `${v.district_ar} · ${v.governorate_ar}`
+            : v.governorate_ar;
+        const seasonsText = v.peak_seasons.join('، ');
+        return {
+          id: `village-${v.id}`,
+          name: isAr ? v.name_ar : v.name_en,
+          subtitle: v.specialty
+            ? `${placeText} — ${v.specialty}`
+            : `${placeText} — ${v.crops.join('، ')} (${seasonsText})`,
+          typeLabelAr: v.category,
+          typeLabelEn: 'Farm / Village',
+          lat: v.lat,
+          lng: v.lng,
+          zoom: 15,
+          source: 'village',
+          governorateId: v.governorateId,
+          primaryCrop: v.cropTypes[0] || v.crops[0],
+        };
+      });
+
     const localGovMatches: SearchResultItem[] = SYRIA_GOVERNORATES.filter(
       (g) => g.nameAr.includes(trimmed) || g.nameEn.toLowerCase().includes(lower)
     )
@@ -779,9 +920,11 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
         lng: g.lng,
         zoom: 9,
         source: 'gov',
+        governorateId: g.id,
       }));
 
-    setSearchResults(localGovMatches);
+    const instantMatches = [...localVillageMatches, ...localGovMatches];
+    setSearchResults(instantMatches);
     setIsSearching(true);
     setSearchError(null);
     setIsDropdownOpen(true);
@@ -827,21 +970,36 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
         });
       }
 
-      // Deduplicate governorates that already appeared from local list
+      // Deduplicate governorates and curated coastal villages that are already listed
       const seenKeys = new Set(
-        localGovMatches.map((m) => `${m.name.toLowerCase()}-${m.typeLabelEn}`)
+        instantMatches.map((m) =>
+          m.source === 'village'
+            ? `v-${m.name.toLowerCase()}`
+            : `g-${m.name.toLowerCase()}-${m.typeLabelEn}`
+        )
       );
       const merged = [
-        ...localGovMatches,
-        ...remoteMatches.filter(
-          (m) => !seenKeys.has(`${m.name.toLowerCase()}-${m.typeLabelEn}`)
-        ),
+        ...instantMatches,
+        ...remoteMatches.filter((m) => {
+          const isGovDup = seenKeys.has(`g-${m.name.toLowerCase()}-${m.typeLabelEn}`);
+          if (isGovDup) return false;
+          // Keep OSM village hits only if not within ~6 km of an already-listed curated village with the same name
+          if (seenKeys.has(`v-${m.name.toLowerCase()}`)) {
+            const nearCurated = localVillageMatches.some(
+              (v) =>
+                v.name.toLowerCase() === m.name.toLowerCase() &&
+                Math.hypot(v.lat - m.lat, v.lng - m.lng) < 0.06
+            );
+            if (nearCurated) return false;
+          }
+          return true;
+        }),
       ].slice(0, 8);
 
       setSearchResults(merged);
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') return;
-      if (localGovMatches.length === 0) {
+      if (instantMatches.length === 0) {
         setSearchError(
           isAr
             ? 'تعذّر الاتصال بخدمة البحث الجغرافي مؤقتاً.'
@@ -883,13 +1041,28 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
   };
 
   const handleSelectSearchResult = (item: SearchResultItem) => {
-    setSearchQuery(item.name);
-    setSearchedPin(item);
+    const isVillageSearch =
+      item.source === 'village' ||
+      item.typeLabelEn === 'Village' ||
+      item.typeLabelEn === 'Hamlet' ||
+      item.typeLabelEn === 'Place' ||
+      item.typeLabelEn === 'Town';
+    const nextItem: SearchResultItem = isVillageSearch
+      ? { ...item, zoom: Math.max(item.zoom, 15) }
+      : item;
+
+    setSearchQuery(nextItem.name);
+    setSearchedPin(nextItem);
     setIsDropdownOpen(false);
     setSearchError(null);
-    pendingFlyToRef.current = item;
-    if (basemap === 'dark') {
-      // Automatically switch from locked dark mode to OSM streets so village roads are clear
+    if (nextItem.governorateId) {
+      callbacksRef.current.onSelectGov(nextItem.governorateId);
+    }
+    pendingFlyToRef.current = nextItem;
+    if (isVillageSearch && basemap !== 'satellite') {
+      // Automatically switch to Esri satellite imagery at zoom 15 for orchards & farmland clarity
+      setBasemap('satellite');
+    } else if (!isVillageSearch && basemap === 'dark') {
       setBasemap('osm');
     }
   };
@@ -1084,12 +1257,40 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
         )}
       </div>
 
+      {/* Selected Village Quick Card with "اطلب كمية" Action */}
+      {searchedPin && searchedPin.source === 'village' && onRequestOrder && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#042316] border border-emerald-400/35 text-xs text-white shadow-xs">
+          <div className="min-w-0">
+            <div className="font-extrabold text-amber-300 truncate">{searchedPin.name}</div>
+            {searchedPin.subtitle && (
+              <div className="text-[11px] text-emerald-100/80 truncate">{searchedPin.subtitle}</div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onRequestOrder({
+                governorateId: searchedPin.governorateId || selectedGov.id,
+                crop: searchedPin.primaryCrop || (cropFilter !== 'all' ? cropFilter : undefined),
+                regionName: searchedPin.name,
+              })
+            }
+            className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+          >
+            <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+            <span>{isAr ? 'اطلب كمية' : 'Order Quantity'}</span>
+          </button>
+        </div>
+      )}
+
       {/* Bordered Interactive Map Container */}
       <div
         className={`relative z-10 w-full isolate rounded-xl border shadow-md overflow-hidden ${
-          basemapMeta.isDark
+          basemap === 'dark'
             ? 'elso-map-dark bg-[#051E14] border-emerald-400/35'
-            : 'bg-[#E6EEF2] border-[#052E1C]/20'
+            : basemap === 'satellite'
+              ? 'bg-[#09181A] border-emerald-400/35'
+              : 'bg-[#E6EEF2] border-[#052E1C]/20'
         } ${compactSidebar ? 'aspect-[4/3] min-h-[300px]' : 'aspect-[4/3] min-h-[380px]'}`}
       >
         <div
@@ -1107,14 +1308,14 @@ export const SyriaLeafletCanvas: React.FC<SyriaLeafletCanvasProps> = ({
           }
         />
 
-        {/* Basemap Layer Switcher (Dark / OpenStreetMap / Terrain) */}
+        {/* Basemap Layer Switcher (Dark / OpenStreetMap / Terrain / Satellite) */}
         <div
-          className="absolute top-2.5 start-2.5 z-[450] flex items-center gap-1 p-1 rounded-lg bg-[#052E1C]/90 border border-white/20 shadow-md backdrop-blur-xs"
+          className="absolute top-2.5 start-2.5 z-[450] flex items-center gap-1 p-1 rounded-lg bg-[#052E1C]/90 border border-white/20 shadow-md backdrop-blur-xs max-w-[calc(100%-1.25rem)] overflow-x-auto"
           role="group"
           aria-label={isAr ? 'اختر طبقة الخريطة الأساسية' : 'Select basemap layer'}
         >
           <Layers className="w-3.5 h-3.5 text-emerald-300 ms-1 me-0.5 shrink-0" aria-hidden="true" />
-          {(['dark', 'osm', 'topo'] as const).map((id) => {
+          {(['dark', 'osm', 'topo', 'satellite'] as const).map((id) => {
             const cfg = BASEMAPS[id];
             const active = basemap === id;
             return (

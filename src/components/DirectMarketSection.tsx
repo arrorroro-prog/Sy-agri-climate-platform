@@ -38,6 +38,7 @@ import {
   PublicDealActivityRecord,
   ReferencePriceRecord,
   SponsoredBannerRecord,
+  TransportPartnerOption,
 } from '../types';
 import {
   LiveDealActivityTicker,
@@ -55,8 +56,10 @@ import {
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl, compressMarketImage } from '../utils/imageCompress';
 import { useArabicTts } from '../utils/arabicTts';
-import { MarketDealTicketModal } from './MarketDealTicketModal';
-import { ReserveQuantityModal } from './ReserveQuantityModal';
+import {
+  PeakSeasonOrderInitialContext,
+  PeakSeasonOrderModal,
+} from './PeakSeasonOrderModal';
 import {
   SheetMarketPriceRow,
   cropsRoughlyMatch,
@@ -79,6 +82,7 @@ interface DirectMarketSectionProps {
   marketPricesCsvUrl?: string;
   shippingRatesCsvUrl?: string;
   exchangeRateSyp?: number;
+  transportPartners?: TransportPartnerOption[];
   adminWhatsappPhone?: string;
   onRequireSignIn: () => void;
   onStartMarketChat: (listing: MarketListingRecord) => void;
@@ -118,6 +122,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   marketPricesCsvUrl = '',
   shippingRatesCsvUrl = '',
   exchangeRateSyp = 145,
+  transportPartners = [],
   adminWhatsappPhone = '',
   onRequireSignIn,
   onStartMarketChat,
@@ -145,8 +150,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const [cropFilter, setCropFilter] = useState<string>('all');
   const [sheetCropFilter, setSheetCropFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
-  const [reserveTarget, setReserveTarget] = useState<MarketListingRecord | null>(null);
-  const [ticketTarget, setTicketTarget] = useState<MarketListingRecord | null>(null);
+  const [orderModalCtx, setOrderModalCtx] = useState<PeakSeasonOrderInitialContext | null>(null);
 
   // Live Google Sheets CSV sync state
   const normalizedCsvUrl = useMemo(
@@ -1001,7 +1005,15 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
               <button
                 type="button"
                 disabled={isDealClosed}
-                onClick={() => setReserveTarget(item)}
+                onClick={() =>
+                  setOrderModalCtx({
+                    crop: item.crop,
+                    governorateId: item.governorateId,
+                    regionName: item.regionName || '',
+                    listingId: item.id,
+                    sellerName: item.sellerName,
+                  })
+                }
                 className={`w-full px-3.5 py-2.5 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition-colors ${
                   isDealClosed
                     ? 'bg-neutral-200 text-neutral-500 cursor-not-allowed border border-neutral-300'
@@ -1037,7 +1049,15 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                 <>
                   <button
                     type="button"
-                    onClick={() => setTicketTarget(item)}
+                    onClick={() =>
+                      setOrderModalCtx({
+                        crop: item.crop,
+                        governorateId: item.governorateId,
+                        regionName: item.regionName || '',
+                        listingId: item.id,
+                        sellerName: item.sellerName,
+                      })
+                    }
                     className="flex-1 px-3.5 py-2.5 rounded-lg gloss-emerald text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-opacity hover:opacity-95 whitespace-nowrap"
                   >
                     <BadgeCheck className="w-4 h-4 shrink-0" />
@@ -2255,27 +2275,17 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         <PublicMarketActivityChart lang={lang} activity={dealActivity} />
       </div>
 
-      {reserveTarget && (
-        <ReserveQuantityModal
-          lang={lang}
-          listing={reserveTarget}
-          defaultBuyerName=""
-          shippingRatesCsvUrl={shippingRatesCsvUrl}
-          exchangeRateSyp={exchangeRateSyp}
-          adminWhatsappPhone={adminWhatsappPhone}
-          onClose={() => setReserveTarget(null)}
-        />
-      )}
-
-      {ticketTarget && (
-        <MarketDealTicketModal
-          lang={lang}
-          listing={ticketTarget}
-          defaultName=""
-          adminWhatsappPhone={adminWhatsappPhone}
-          onClose={() => setTicketTarget(null)}
-        />
-      )}
+      <PeakSeasonOrderModal
+        lang={lang}
+        isOpen={Boolean(orderModalCtx)}
+        initialContext={orderModalCtx}
+        referencePrices={referencePrices}
+        shippingRatesCsvUrl={shippingRatesCsvUrl || undefined}
+        exchangeRateSyp={exchangeRateSyp}
+        transportPartners={transportPartners}
+        canAccessDetailedOrder={canPostMerchantDemand}
+        onClose={() => setOrderModalCtx(null)}
+      />
     </section>
   );
 };

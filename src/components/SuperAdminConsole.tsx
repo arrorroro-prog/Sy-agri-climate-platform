@@ -76,6 +76,7 @@ import {
   SeasonalMissionRecord,
   SponsoredBannerRecord,
   StaffTeamRole,
+  TransportPartnerOption,
   UserProfileRecord,
   VisitorFeedbackRecord,
   VisitorSessionRecord,
@@ -156,6 +157,7 @@ interface SuperAdminConsoleProps {
   onOpenChatDrawer: () => void;
   embedded?: boolean;
   seasonalMissions?: SeasonalMissionRecord[];
+  transportPartners?: TransportPartnerOption[];
 }
 
 function getDamascusDayKey(date = new Date()): string {
@@ -224,6 +226,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   onOpenChatDrawer,
   embedded = false,
   seasonalMissions = [],
+  transportPartners = [],
 }) => {
   const isAr = lang === 'ar';
   const [tab, setTab] = useState<
@@ -3596,6 +3599,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             referencePrices={referencePrices}
             marketOrders={marketOrders}
             marketPricesCsvUrl={marketPricesCsvUrl}
+            shippingRatesCsvUrl={dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL}
+            exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
+            transportPartners={transportPartners}
             onSaveMarketPricesCsvUrl={handleSaveMarketPricesCsvUrl}
             onStatusMessage={(msg) => setStatusMsg(msg)}
           />

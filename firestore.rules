@@ -234,8 +234,16 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'listingId', 'sellerName', 'sellerPhone', 'crop', 'governorateId',
-          'regionName', 'buyerName', 'buyerPhone', 'quantityValue', 'quantityUnit',
-          'quantityKg', 'unitPriceSypKg', 'estimatedTotalSyp', 'notes', 'status', 'createdAt'
+          'destinationGovId', 'shippingRouteId', 'regionName', 'buyerName', 'buyerPhone',
+          'quantityValue', 'quantityUnit', 'quantityKg', 'unitPriceSypKg', 'estimatedTotalSyp',
+          'goodsSubtotalUsd', 'goodsSubtotalSyp', 'shippingCostUsd', 'shippingCostSyp',
+          'commission2PercentUsd', 'commission2PercentSyp', 'grandTotalUsd', 'grandTotalSyp',
+          'orderTrack', 'cropVariety', 'pricingMode', 'priceCurrency',
+          'targetPriceMinUsd', 'targetPriceMaxUsd', 'targetPriceMinSyp', 'targetPriceMaxSyp',
+          'priceValidity', 'exchangeRateAtOrder', 'qualityGrade', 'packagingType',
+          'pickupDateTime', 'transportChoice', 'transportPartnerId', 'transportPartnerName',
+          'recurringContract',
+          'notes', 'status', 'createdAt'
         ])
         && data.listingId is string && data.listingId.size() >= 1 && data.listingId.size() <= 128
         && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 120
@@ -246,14 +254,44 @@ service cloud.firestore {
           'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
           'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
         ]
+        && (!('destinationGovId' in data) || data.destinationGovId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ])
+        && (!('shippingRouteId' in data) || (data.shippingRouteId is string && data.shippingRouteId.size() <= 40))
         && data.regionName is string && data.regionName.size() <= 80
         && data.buyerName is string && data.buyerName.size() >= 2 && data.buyerName.size() <= 120
         && data.buyerPhone is string && data.buyerPhone.size() <= 32
         && (data.quantityValue is int || data.quantityValue is float) && data.quantityValue > 0 && data.quantityValue <= 1000000
-        && data.quantityUnit in ['kg', 'ton']
+        && data.quantityUnit in ['kg', 'ton', 'box']
         && (data.quantityKg is int || data.quantityKg is float) && data.quantityKg > 0 && data.quantityKg <= 100000000
         && (data.unitPriceSypKg is int || data.unitPriceSypKg is float) && data.unitPriceSypKg >= 0 && data.unitPriceSypKg <= 100000000
         && (data.estimatedTotalSyp is int || data.estimatedTotalSyp is float) && data.estimatedTotalSyp >= 0 && data.estimatedTotalSyp <= 100000000000
+        && (!('goodsSubtotalUsd' in data) || ((data.goodsSubtotalUsd is int || data.goodsSubtotalUsd is float) && data.goodsSubtotalUsd >= 0 && data.goodsSubtotalUsd <= 1000000000))
+        && (!('goodsSubtotalSyp' in data) || ((data.goodsSubtotalSyp is int || data.goodsSubtotalSyp is float) && data.goodsSubtotalSyp >= 0 && data.goodsSubtotalSyp <= 100000000000))
+        && (!('shippingCostUsd' in data) || ((data.shippingCostUsd is int || data.shippingCostUsd is float) && data.shippingCostUsd >= 0 && data.shippingCostUsd <= 100000000))
+        && (!('shippingCostSyp' in data) || ((data.shippingCostSyp is int || data.shippingCostSyp is float) && data.shippingCostSyp >= 0 && data.shippingCostSyp <= 100000000000))
+        && (!('commission2PercentUsd' in data) || ((data.commission2PercentUsd is int || data.commission2PercentUsd is float) && data.commission2PercentUsd >= 0 && data.commission2PercentUsd <= 100000000))
+        && (!('commission2PercentSyp' in data) || ((data.commission2PercentSyp is int || data.commission2PercentSyp is float) && data.commission2PercentSyp >= 0 && data.commission2PercentSyp <= 100000000000))
+        && (!('grandTotalUsd' in data) || ((data.grandTotalUsd is int || data.grandTotalUsd is float) && data.grandTotalUsd >= 0 && data.grandTotalUsd <= 1000000000))
+        && (!('grandTotalSyp' in data) || ((data.grandTotalSyp is int || data.grandTotalSyp is float) && data.grandTotalSyp >= 0 && data.grandTotalSyp <= 100000000000))
+        && (!('orderTrack' in data) || data.orderTrack in ['self_service', 'quick_direct', 'admin_quick'])
+        && (!('cropVariety' in data) || (data.cropVariety is string && data.cropVariety.size() <= 80))
+        && (!('pricingMode' in data) || data.pricingMode in ['fixed', 'range', 'market_day'])
+        && (!('priceCurrency' in data) || data.priceCurrency in ['USD', 'SYP'])
+        && (!('targetPriceMinUsd' in data) || ((data.targetPriceMinUsd is int || data.targetPriceMinUsd is float) && data.targetPriceMinUsd >= 0 && data.targetPriceMinUsd <= 1000000))
+        && (!('targetPriceMaxUsd' in data) || ((data.targetPriceMaxUsd is int || data.targetPriceMaxUsd is float) && data.targetPriceMaxUsd >= 0 && data.targetPriceMaxUsd <= 1000000))
+        && (!('targetPriceMinSyp' in data) || ((data.targetPriceMinSyp is int || data.targetPriceMinSyp is float) && data.targetPriceMinSyp >= 0 && data.targetPriceMinSyp <= 100000000))
+        && (!('targetPriceMaxSyp' in data) || ((data.targetPriceMaxSyp is int || data.targetPriceMaxSyp is float) && data.targetPriceMaxSyp >= 0 && data.targetPriceMaxSyp <= 100000000))
+        && (!('priceValidity' in data) || data.priceValidity in ['24h', '48h', '7d'])
+        && (!('exchangeRateAtOrder' in data) || ((data.exchangeRateAtOrder is int || data.exchangeRateAtOrder is float) && data.exchangeRateAtOrder >= 1 && data.exchangeRateAtOrder <= 1000000))
+        && (!('qualityGrade' in data) || data.qualityGrade in ['grade_1', 'grade_2', 'processing'])
+        && (!('packagingType' in data) || (data.packagingType is string && data.packagingType.size() <= 80))
+        && (!('pickupDateTime' in data) || (data.pickupDateTime is string && data.pickupDateTime.size() <= 40))
+        && (!('transportChoice' in data) || data.transportChoice in ['partner', 'self_pickup', 'elso_assigned'])
+        && (!('transportPartnerId' in data) || (data.transportPartnerId is string && data.transportPartnerId.size() <= 128))
+        && (!('transportPartnerName' in data) || (data.transportPartnerName is string && data.transportPartnerName.size() <= 120))
+        && (!('recurringContract' in data) || data.recurringContract in ['none', 'weekly', 'monthly'])
         && data.notes is string && data.notes.size() <= 300
         && data.status in ['new', 'contacted', 'completed']
         && data.createdAt is timestamp;

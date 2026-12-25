@@ -247,6 +247,20 @@ export interface ReferencePriceRecord {
 }
 
 export type MarketOrderStatus = 'new' | 'contacted' | 'completed';
+export type MarketOrderTrack = 'self_service' | 'quick_direct' | 'admin_quick';
+export type MarketPricingMode = 'fixed' | 'range' | 'market_day';
+export type MarketPriceCurrency = 'USD' | 'SYP';
+export type MarketPriceValidity = '24h' | '48h' | '7d';
+export type MarketQualityGrade = 'grade_1' | 'grade_2' | 'processing';
+export type MarketTransportChoice = 'partner' | 'self_pickup' | 'elso_assigned';
+export type MarketRecurringContract = 'none' | 'weekly' | 'monthly';
+
+export interface TransportPartnerOption {
+  id: string;
+  displayName: string;
+  governorateId: string;
+  coverageScope?: CoverageScope;
+}
 
 export interface MarketOrderRecord {
   id: string;
@@ -255,14 +269,41 @@ export interface MarketOrderRecord {
   sellerPhone: string;
   crop: string;
   governorateId: string;
+  destinationGovId?: string;
+  shippingRouteId?: string;
   regionName: string;
   buyerName: string;
   buyerPhone: string;
   quantityValue: number;
-  quantityUnit: 'kg' | 'ton';
+  quantityUnit: 'kg' | 'ton' | 'box';
   quantityKg: number;
   unitPriceSypKg: number;
   estimatedTotalSyp: number;
+  goodsSubtotalUsd?: number;
+  goodsSubtotalSyp?: number;
+  shippingCostUsd?: number;
+  shippingCostSyp?: number;
+  commission2PercentUsd?: number;
+  commission2PercentSyp?: number;
+  grandTotalUsd?: number;
+  grandTotalSyp?: number;
+  orderTrack?: MarketOrderTrack;
+  cropVariety?: string;
+  pricingMode?: MarketPricingMode;
+  priceCurrency?: MarketPriceCurrency;
+  targetPriceMinUsd?: number;
+  targetPriceMaxUsd?: number;
+  targetPriceMinSyp?: number;
+  targetPriceMaxSyp?: number;
+  priceValidity?: MarketPriceValidity;
+  exchangeRateAtOrder?: number;
+  qualityGrade?: MarketQualityGrade;
+  packagingType?: string;
+  pickupDateTime?: string;
+  transportChoice?: MarketTransportChoice;
+  transportPartnerId?: string;
+  transportPartnerName?: string;
+  recurringContract?: MarketRecurringContract;
   notes: string;
   status: MarketOrderStatus;
   createdAt?: unknown;

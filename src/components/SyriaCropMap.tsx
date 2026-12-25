@@ -18,13 +18,16 @@ import {
   Factory,
   Truck,
   PackageCheck,
+  ShoppingBag,
 } from 'lucide-react';
 import {
   CropType,
   GovernorateInfo,
   Language,
   MapMarkerRecord,
+  ReferencePriceRecord,
   SeasonType,
+  TransportPartnerOption,
 } from '../types';
 import {
   CROP_LABELS,
@@ -32,7 +35,15 @@ import {
   SYRIA_GOVERNORATES,
   getGovernorateById,
 } from '../data/syriaData';
+import {
+  SYRIA_AGRICULTURAL_VILLAGES,
+  doesVillageMatchFilters,
+} from '../data/syriaVillagesData';
 import { SyriaLeafletCanvas } from './SyriaLeafletCanvas';
+import {
+  PeakSeasonOrderInitialContext,
+  PeakSeasonOrderModal,
+} from './PeakSeasonOrderModal';
 import {
   PartnerCategoryMeta,
   UNIFIED_PARTNER_CATEGORIES,
@@ -210,6 +221,10 @@ interface SyriaCropMapProps {
   markers: MapMarkerRecord[];
   onStartChatWithMarker: (marker: MapMarkerRecord) => void;
   onOpenFarmerPortal: (govId: string) => void;
+  referencePrices?: ReferencePriceRecord[];
+  shippingRatesCsvUrl?: string;
+  exchangeRateSyp?: number;
+  canAccessDetailedOrder?: boolean;
   compactSidebar?: boolean;
 }
 
@@ -220,6 +235,10 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
   markers,
   onStartChatWithMarker,
   onOpenFarmerPortal,
+  referencePrices = [],
+  shippingRatesCsvUrl,
+  exchangeRateSyp = 145,
+  canAccessDetailedOrder = false,
   compactSidebar = false,
 }) => {
   const isAr = lang === 'ar';
@@ -228,6 +247,32 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
   const [seasonFilter, setSeasonFilter] = useState<SeasonType>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | UnifiedPartnerCategoryId>('all');
   const [selectedMarker, setSelectedMarker] = useState<MapMarkerRecord | null>(null);
+  const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const [orderModalContext, setOrderModalContext] =
+    useState<PeakSeasonOrderInitialContext | null>(null);
+
+  const transportPartners = useMemo<TransportPartnerOption[]>(
+    () =>
+      markers
+        .filter((m) => m.entityType === 'transport' && m.isActive)
+        .map((m) => ({
+          id: m.id,
+          displayName: m.displayName,
+          governorateId: m.governorateId,
+          coverageScope: m.coverageScope,
+        })),
+    [markers]
+  );
+
+  const openOrderModal = (context?: PeakSeasonOrderInitialContext) => {
+    setOrderModalContext(
+      context || {
+        governorateId: selectedGov.id,
+        crop: cropFilter !== 'all' ? cropFilter : selectedGov.crops[0],
+      }
+    );
+    setOrderModalOpen(true);
+  };
 
   // Scenic Mode State (2-Level Exploration + 4 Categories + User-Shared Spots)
   const [scenicCategoryFilter, setScenicCategoryFilter] = useState<'all' | ScenicCategory>('all');
@@ -310,13 +355,22 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
 
   const matchingGovIds = useMemo(() => {
     const ids = new Set<string>();
-    SYRIA_GOVERNORATES.forEach((gov) => {
-      const seasonCrops = gov.seasonalPeak[seasonFilter] || gov.crops;
-      const matches = cropFilter === 'all' ? seasonCrops.length > 0 : seasonCrops.includes(cropFilter);
-      if (matches) ids.add(gov.id);
+    SYRIA_AGRICULTURAL_VILLAGES.forEach((village) => {
+      if (doesVillageMatchFilters(village, cropFilter, seasonFilter)) {
+        ids.add(village.governorateId);
+      }
     });
     return ids;
   }, [cropFilter, seasonFilter]);
+
+  useEffect(() => {
+    if (mapMode !== 'crops') return;
+    if (matchingGovIds.size === 0 || matchingGovIds.has(selectedGov.id)) return;
+    const firstMatch = SYRIA_GOVERNORATES.find((g) => matchingGovIds.has(g.id));
+    if (firstMatch) {
+      onSelectGov(firstMatch.id);
+    }
+  }, [mapMode, matchingGovIds, selectedGov.id, onSelectGov]);
 
   const baseFilteredMarkers = useMemo(() => {
     return markers.filter((m) => {
@@ -544,6 +598,20 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
               >
                 <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-teal-400 to-amber-300 border border-white/80 inline-block" />
                 <span>{isAr ? 'مواقع خلابة وسياحية' : 'Scenic & Tourism'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  openOrderModal({
+                    governorateId: selectedGov.id,
+                    crop: cropFilter !== 'all' ? cropFilter : selectedGov.crops[0],
+                  })
+                }
+                className="px-3 py-1.5 rounded-lg bg-[#052E1C] hover:bg-[#0B3B24] text-amber-300 border border-emerald-400/35 text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+              >
+                <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? 'مواسم الذروة وطلب الكميات' : 'Peak Seasons & Orders'}</span>
               </button>
             </div>
 
@@ -783,6 +851,8 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
               matchingGovIds={matchingGovIds}
               filteredMarkers={filteredMarkers}
               selectedMarker={selectedMarker}
+              cropFilter={cropFilter}
+              seasonFilter={seasonFilter}
               onSelectGov={onSelectGov}
               onSelectMarker={setSelectedMarker}
               zoomedGovId={zoomedGovId}
@@ -793,6 +863,7 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
               selectedScenicSpot={selectedScenicSpot}
               onSelectScenicGov={handleSelectScenicGov}
               onSelectScenicSpot={setSelectedScenicSpot}
+              onRequestOrder={openOrderModal}
               compactSidebar={compactSidebar}
             />
 
@@ -1002,15 +1073,38 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onOpenFarmerPortal(selectedGov.id)}
-                  className="mt-5 w-full py-2.5 px-4 rounded-lg border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-xs font-bold cursor-pointer transition-colors"
-                >
-                  {isAr
-                    ? `تسجيل شريك جديد في ${selectedGov.nameAr}`
-                    : `Register a Partner in ${selectedGov.nameEn}`}
-                </button>
+                <div className="mt-5 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openOrderModal({
+                        governorateId: selectedGov.id,
+                        crop:
+                          cropFilter !== 'all'
+                            ? cropFilter
+                            : (selectedGov.seasonalPeak[seasonFilter] || selectedGov.crops)[0],
+                      })
+                    }
+                    className="w-full py-2.5 px-4 rounded-lg bg-[#052E1C] hover:bg-[#0B3B24] text-amber-300 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {isAr
+                        ? `اطلب كمية من ${selectedGov.nameAr}`
+                        : `Order Quantity from ${selectedGov.nameEn}`}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onOpenFarmerPortal(selectedGov.id)}
+                    className="w-full py-2.5 px-4 rounded-lg border border-emerald-700 text-emerald-800 hover:bg-emerald-50 text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {isAr
+                      ? `تسجيل شريك جديد في ${selectedGov.nameAr}`
+                      : `Register a Partner in ${selectedGov.nameEn}`}
+                  </button>
+                </div>
               </>
             ) : (
               /* SCENIC & TOURISM INSPECTOR PANEL */
@@ -1455,6 +1549,18 @@ export const SyriaCropMap: React.FC<SyriaCropMapProps> = ({
           </form>
         )}
       </div>
+
+      <PeakSeasonOrderModal
+        lang={lang}
+        isOpen={orderModalOpen}
+        initialContext={orderModalContext}
+        referencePrices={referencePrices}
+        shippingRatesCsvUrl={shippingRatesCsvUrl}
+        exchangeRateSyp={exchangeRateSyp}
+        transportPartners={transportPartners}
+        canAccessDetailedOrder={canAccessDetailedOrder}
+        onClose={() => setOrderModalOpen(false)}
+      />
     </section>
   );
 };

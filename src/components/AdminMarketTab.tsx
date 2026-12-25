@@ -1,30 +1,45 @@
-import React, { useMemo, useState } from 'react';
-import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import React, { useEffect, useMemo, useState } from 'react';
+import { addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import {
   Award,
   BadgeCheck,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   ExternalLink,
   FileSpreadsheet,
   MapPin,
   MessageCircle,
   Package,
+  PhoneCall,
+  Plus,
+  Repeat,
   Scale,
   Sprout,
   Star,
   Store,
+  Target,
   Trash2,
+  Truck,
   X,
 } from 'lucide-react';
 import {
+  CropType,
   Language,
   MarketListingRecord,
   MarketOrderRecord,
   MarketOrderStatus,
+  MarketPriceCurrency,
+  MarketPriceValidity,
+  MarketPricingMode,
+  MarketQualityGrade,
+  MarketRecurringContract,
+  MarketTransportChoice,
   ReferencePriceRecord,
+  TransportPartnerOption,
 } from '../types';
-import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
+import { CROP_LABELS, SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import {
   EXCHANGE_CROPS,
   buildReferencePriceDocId,
@@ -34,6 +49,27 @@ import {
 } from '../data/marketCrops';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl } from '../utils/imageCompress';
+import {
+  DEFAULT_SHIPPING_RATES_CSV_URL,
+  FALLBACK_SHIPPING_RATES,
+  ShippingRateRow,
+  fetchShippingRatesCsv,
+  matchDefaultShippingRouteId,
+} from '../utils/shippingRatesCsv';
+import {
+  ANNUAL_MARKETING_TARGET_TONS,
+  CROP_OPTIONS,
+  CROP_VARIETY_PRESETS,
+  PACKAGING_OPTIONS,
+  PRICE_VALIDITY_META,
+  PRICING_MODE_META,
+  QUALITY_GRADE_META,
+  RECURRING_META,
+  buildOrderWhatsAppSummary,
+  computeFlexibleOrderFinancials,
+  formatUsd,
+  resolveReferenceUnitPrice,
+} from '../utils/orderPricing';
 
 interface AdminMarketTabProps {
   lang: Language;
@@ -41,6 +77,9 @@ interface AdminMarketTabProps {
   referencePrices: ReferencePriceRecord[];
   marketOrders?: MarketOrderRecord[];
   marketPricesCsvUrl?: string;
+  shippingRatesCsvUrl?: string;
+  exchangeRateSyp?: number;
+  transportPartners?: TransportPartnerOption[];
   onSaveMarketPricesCsvUrl?: (url: string) => Promise<void>;
   onStatusMessage: (msg: string) => void;
 }
@@ -59,11 +98,277 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   referencePrices,
   marketOrders = [],
   marketPricesCsvUrl = '',
+  shippingRatesCsvUrl = DEFAULT_SHIPPING_RATES_CSV_URL,
+  exchangeRateSyp = 145,
+  transportPartners = [],
   onSaveMarketPricesCsvUrl,
   onStatusMessage,
 }) => {
   const isAr = lang === 'ar';
+  const safeExchangeRate =
+    Number.isFinite(exchangeRateSyp) && exchangeRateSyp >= 1 ? exchangeRateSyp : 145;
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [copiedOrderId, setCopiedOrderId] = useState<string | null>(null);
+
+  // Quick Consumer Phone-Order Entry State
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [shippingRates, setShippingRates] = useState<ShippingRateRow[]>(FALLBACK_SHIPPING_RATES);
+  const [qBuyerName, setQBuyerName] = useState('');
+  const [qBuyerPhone, setQBuyerPhone] = useState('');
+  const [qCrop, setQCrop] = useState<CropType>('citrus');
+  const [qVariety, setQVariety] = useState('');
+  const [qQtyVal, setQQtyVal] = useState('10');
+  const [qQtyUnit, setQQtyUnit] = useState<'ton' | 'kg'>('ton');
+  const [qOriginGov, setQOriginGov] = useState('latakia');
+  const [qDestGov, setQDestGov] = useState('damascus');
+  const [qPricingMode, setQPricingMode] = useState<MarketPricingMode>('market_day');
+  const [qCurrency, setQCurrency] = useState<MarketPriceCurrency>('USD');
+  const [qPriceMin, setQPriceMin] = useState('');
+  const [qPriceMax, setQPriceMax] = useState('');
+  const [qValidity, setQValidity] = useState<MarketPriceValidity>('48h');
+  const [qGrade, setQGrade] = useState<MarketQualityGrade>('grade_1');
+  const [qPackaging, setQPackaging] = useState(PACKAGING_OPTIONS[0].value);
+  const [qPickupDateTime, setQPickupDateTime] = useState('');
+  const [qTransportChoice, setQTransportChoice] = useState<MarketTransportChoice>('elso_assigned');
+  const [qTransportId, setQTransportId] = useState('');
+  const [qRecurring, setQRecurring] = useState<MarketRecurringContract>('none');
+  const [qNotes, setQNotes] = useState('');
+  const [qSaving, setQSaving] = useState(false);
+  const [qError, setQError] = useState('');
+  const [lastQuickSummary, setLastQuickSummary] = useState<{
+    orderId: string;
+    buyerPhone: string;
+    buyerName: string;
+    text: string;
+  } | null>(null);
+  const [lastSummaryCopied, setLastSummaryCopied] = useState(false);
+
+  useEffect(() => {
+    if (!quickOpen) return;
+    let cancelled = false;
+    void fetchShippingRatesCsv(shippingRatesCsvUrl).then((res) => {
+      if (!cancelled) setShippingRates(res.rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [quickOpen, shippingRatesCsvUrl]);
+
+  const approvedTransportOptions = useMemo(
+    () => transportPartners.slice(0, 3),
+    [transportPartners]
+  );
+
+  const qResolvedRef = useMemo(
+    () => resolveReferenceUnitPrice(qCrop, qOriginGov, referencePrices, safeExchangeRate),
+    [qCrop, qOriginGov, referencePrices, safeExchangeRate]
+  );
+
+  const qMatchedRoute = useMemo(() => {
+    const routeId = matchDefaultShippingRouteId(shippingRates, qDestGov);
+    return shippingRates.find((r) => r.routeId === routeId) || shippingRates[0] || null;
+  }, [shippingRates, qDestGov]);
+
+  const qEstimate = useMemo(
+    () =>
+      computeFlexibleOrderFinancials({
+        quantityValue: Number(qQtyVal),
+        quantityUnit: qQtyUnit,
+        pricingMode: qPricingMode,
+        priceCurrency: qCurrency,
+        priceInputMin: qPriceMin,
+        priceInputMax: qPriceMax,
+        refSypPerKg: qResolvedRef.sypPerKg,
+        refUsdPerKg: qResolvedRef.usdPerKg,
+        exchangeRateSyp: safeExchangeRate,
+        costPerTonUsd: qMatchedRoute?.costPerTonAvgUsd || 0,
+        isSelfPickup: qTransportChoice === 'self_pickup',
+      }),
+    [
+      qQtyVal,
+      qQtyUnit,
+      qPricingMode,
+      qCurrency,
+      qPriceMin,
+      qPriceMax,
+      qResolvedRef.sypPerKg,
+      qResolvedRef.usdPerKg,
+      safeExchangeRate,
+      qMatchedRoute,
+      qTransportChoice,
+    ]
+  );
+
+  const handleQuickCurrencyToggle = (nextCurrency: MarketPriceCurrency) => {
+    if (nextCurrency === qCurrency) return;
+    const convertStr = (val: string) => {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n <= 0) return '';
+      return nextCurrency === 'SYP'
+        ? String(Math.round(n * safeExchangeRate))
+        : (n / safeExchangeRate).toFixed(2);
+    };
+    setQPriceMin((prev) => convertStr(prev));
+    setQPriceMax((prev) => convertStr(prev));
+    setQCurrency(nextCurrency);
+  };
+
+  const handleQuickPricingMode = (mode: MarketPricingMode) => {
+    setQPricingMode(mode);
+    if (mode !== 'market_day' && !qPriceMin) {
+      if (qCurrency === 'USD') {
+        setQPriceMin(qResolvedRef.usdPerKg.toFixed(2));
+        setQPriceMax((qResolvedRef.usdPerKg * 1.1).toFixed(2));
+      } else {
+        setQPriceMin(String(qResolvedRef.sypPerKg));
+        setQPriceMax(String(Math.round(qResolvedRef.sypPerKg * 1.1)));
+      }
+    }
+  };
+
+  const handleCopyText = async (text: string, markerId?: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (markerId) {
+        setCopiedOrderId(markerId);
+        window.setTimeout(() => setCopiedOrderId((prev) => (prev === markerId ? null : prev)), 2200);
+      } else {
+        setLastSummaryCopied(true);
+        window.setTimeout(() => setLastSummaryCopied(false), 2200);
+      }
+      onStatusMessage(isAr ? 'تم نسخ ملخص الطلب الجاهز لواتساب.' : 'WhatsApp summary copied.');
+    } catch {
+      onStatusMessage(
+        isAr ? 'تعذّر النسخ التلقائي — يرجى نسخ النص يدوياً.' : 'Clipboard copy unavailable.'
+      );
+    }
+  };
+
+  const handleSubmitQuickOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setQError('');
+    const cleanBuyer = sanitizeText(qBuyerName, 120);
+    const cleanPhone = sanitizeText(qBuyerPhone, 32);
+    const qtyNum = Number(qQtyVal);
+
+    if (cleanBuyer.length < 2) {
+      setQError(isAr ? 'يرجى إدخال اسم المشتري أو الشركة.' : 'Enter buyer name.');
+      return;
+    }
+    if (cleanPhone.length < 6) {
+      setQError(isAr ? 'يرجى إدخال رقم هاتف المشتري.' : 'Enter a valid buyer phone.');
+      return;
+    }
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0 || qtyNum > 1000000) {
+      setQError(isAr ? 'يرجى إدخال كمية صالحة.' : 'Enter a valid quantity.');
+      return;
+    }
+    if (qPricingMode === 'fixed' && !(Number(qPriceMin) > 0)) {
+      setQError(isAr ? 'أدخل السعر المستهدف المحدد.' : 'Enter target price.');
+      return;
+    }
+    if (qPricingMode === 'range' && (!(Number(qPriceMin) > 0) || !(Number(qPriceMax) > 0))) {
+      setQError(isAr ? 'أدخل الحدين الأدنى والأعلى للنطاق السعري.' : 'Enter min and max prices.');
+      return;
+    }
+
+    const chosenPartner =
+      qTransportChoice === 'partner'
+        ? approvedTransportOptions.find((p) => p.id === qTransportId) || null
+        : null;
+    const effectiveTransportChoice: MarketTransportChoice =
+      qTransportChoice === 'partner' && !chosenPartner ? 'elso_assigned' : qTransportChoice;
+    const transportPartnerName =
+      effectiveTransportChoice === 'self_pickup'
+        ? 'استلام ذاتي'
+        : chosenPartner
+          ? sanitizeText(chosenPartner.displayName, 120)
+          : 'تنسيق نقل معتمد (ELSO)';
+    const cleanVariety = sanitizeText(qVariety, 80);
+    const cleanNotes = sanitizeText(qNotes, 300);
+
+    const payload = {
+      listingId: 'admin_quick_phone_order',
+      sellerName: 'مكتب التوريد المباشر',
+      sellerPhone: '',
+      crop: qCrop,
+      cropVariety: cleanVariety,
+      governorateId: qOriginGov,
+      destinationGovId: qDestGov,
+      shippingRouteId: sanitizeText(qMatchedRoute?.routeId || '', 40),
+      regionName: '',
+      buyerName: cleanBuyer,
+      buyerPhone: cleanPhone,
+      quantityValue: qtyNum,
+      quantityUnit: qQtyUnit,
+      quantityKg: Math.min(100000000, Math.round(qEstimate.totalKg)),
+      unitPriceSypKg: Math.min(100000000, Math.round(qEstimate.effectiveSypPerKg)),
+      estimatedTotalSyp: Math.min(100000000000, Math.round(qEstimate.grandTotalSyp)),
+      goodsSubtotalUsd: Math.min(1000000000, qEstimate.goodsSubtotalUsd),
+      goodsSubtotalSyp: Math.min(100000000000, qEstimate.goodsSubtotalSyp),
+      shippingCostUsd: Math.min(100000000, qEstimate.shippingCostUsd),
+      shippingCostSyp: Math.min(100000000000, qEstimate.shippingCostSyp),
+      commission2PercentUsd: Math.min(100000000, qEstimate.commission2PercentUsd),
+      commission2PercentSyp: Math.min(100000000000, qEstimate.commission2PercentSyp),
+      grandTotalUsd: Math.min(1000000000, qEstimate.grandTotalUsd),
+      grandTotalSyp: Math.min(100000000000, qEstimate.grandTotalSyp),
+      orderTrack: 'admin_quick' as const,
+      pricingMode: qPricingMode,
+      priceCurrency: qCurrency,
+      targetPriceMinUsd: Math.min(1000000, qEstimate.minUsdPerKg),
+      targetPriceMaxUsd: Math.min(1000000, qEstimate.maxUsdPerKg),
+      targetPriceMinSyp: Math.min(100000000, qEstimate.minSypPerKg),
+      targetPriceMaxSyp: Math.min(100000000, qEstimate.maxSypPerKg),
+      priceValidity: qValidity,
+      exchangeRateAtOrder: safeExchangeRate,
+      qualityGrade: qGrade,
+      packagingType: sanitizeText(qPackaging, 80),
+      pickupDateTime: sanitizeText(qPickupDateTime, 40),
+      transportChoice: effectiveTransportChoice,
+      transportPartnerId: chosenPartner ? sanitizeText(chosenPartner.id, 128) : '',
+      transportPartnerName,
+      recurringContract: qRecurring,
+      notes: cleanNotes,
+      status: 'new' as const,
+      createdAt: serverTimestamp(),
+    };
+
+    setQSaving(true);
+    try {
+      const ref = await addDoc(collection(db, 'marketOrders'), payload);
+      const summaryText = buildOrderWhatsAppSummary({
+        ...payload,
+        id: ref.id,
+      });
+      setLastQuickSummary({
+        orderId: ref.id,
+        buyerPhone: cleanPhone,
+        buyerName: cleanBuyer,
+        text: summaryText,
+      });
+      setQBuyerName('');
+      setQBuyerPhone('');
+      setQVariety('');
+      setQNotes('');
+      setQPriceMin('');
+      setQPriceMax('');
+      setQPickupDateTime('');
+      onStatusMessage(
+        isAr
+          ? `تم تسجيل الطلب الهاتفي للمشتري "${cleanBuyer}" وتحديث مؤشر هدف الـ 2,000 طن.`
+          : `Saved quick phone order for "${cleanBuyer}".`
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, 'marketOrders');
+      setQError(
+        isAr
+          ? 'تعذّر حفظ الطلب حالياً. تحقق من الصلاحيات وحاول مجدداً.'
+          : 'Could not save order. Check permissions and try again.'
+      );
+    } finally {
+      setQSaving(false);
+    }
+  };
 
   const sortedOrders = useMemo(() => {
     const toMs = (val: unknown): number => {
@@ -78,6 +383,30 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   const newOrdersCount = useMemo(
     () => marketOrders.filter((o) => o.status === 'new').length,
     [marketOrders]
+  );
+
+  const completedOrdersCount = useMemo(
+    () => marketOrders.filter((o) => o.status === 'completed').length,
+    [marketOrders]
+  );
+
+  const totalOrderedTons = useMemo(
+    () =>
+      Number(
+        marketOrders
+          .reduce((sum, o) => sum + (Number(o.quantityKg) || 0) / 1000, 0)
+          .toFixed(2)
+      ),
+    [marketOrders]
+  );
+
+  const targetProgressPct = Math.min(
+    100,
+    Math.round((totalOrderedTons / ANNUAL_MARKETING_TARGET_TONS) * 1000) / 10
+  );
+  const remainingTons = Math.max(
+    0,
+    Number((ANNUAL_MARKETING_TARGET_TONS - totalOrderedTons).toFixed(2))
   );
 
   const totalEstimatedDealsSyp = useMemo(
@@ -323,6 +652,445 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* 2,000-Ton Marketing Target Tracker + Quick Consumer Phone-Order Entry */}
+      <div className="bg-emerald-950/80 border border-emerald-400/35 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-extrabold text-white flex items-center gap-2">
+              <Target className="w-4 h-4 text-emerald-300 shrink-0" />
+              <span>
+                {isAr
+                  ? 'مؤشر إنجاز هدف التصريف التسويقي (2,000 طن)'
+                  : 'Marketing Dispatch Target Tracker (2,000 Tons)'}
+              </span>
+            </h3>
+            <p className="text-xs text-emerald-100/75 mt-0.5">
+              {isAr
+                ? `يُحدّث تلقائياً من جميع الطلبات المسجلة (ذاتية، سريعة، وهاتفية) · سعر الصرف المعتمد: 1$ = ${safeExchangeRate} ل.س`
+                : `Live sum of all recorded orders · Active FX: 1 USD = ${safeExchangeRate} SYP`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setQuickOpen((v) => !v)}
+            className="h-9 px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+          >
+            {quickOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+            <span>
+              {isAr ? 'الإدخال السريع لطلبات المستهلكين' : 'Quick Consumer Order Entry'}
+            </span>
+          </button>
+        </div>
+
+        {/* Progress Bar */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs font-mono-tabular">
+            <span className="text-white font-extrabold text-sm">
+              {totalOrderedTons.toLocaleString('en-US')}{' '}
+              <span className="text-emerald-200 font-semibold">
+                / {ANNUAL_MARKETING_TARGET_TONS.toLocaleString('en-US')} {isAr ? 'طن' : 'T'}
+              </span>
+            </span>
+            <span className="text-amber-200 font-extrabold">
+              {targetProgressPct}% {isAr ? 'من الهدف' : 'achieved'} ·{' '}
+              {isAr
+                ? `المتبقي ${remainingTons.toLocaleString('en-US')} طن`
+                : `${remainingTons.toLocaleString('en-US')}T remaining`}
+            </span>
+          </div>
+          <div className="h-3 w-full rounded-full bg-white/10 overflow-hidden border border-white/15">
+            <div
+              className="h-full bg-emerald-400 transition-all duration-500"
+              style={{ width: `${Math.max(targetProgressPct > 0 ? 2 : 0, targetProgressPct)}%` }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-emerald-100/80 font-mono-tabular">
+            <span>
+              {isAr ? `إجمالي الطلبات: ${sortedOrders.length}` : `Total Orders: ${sortedOrders.length}`}
+            </span>
+            <span className="text-amber-200">
+              {isAr ? `جديدة: ${newOrdersCount}` : `New: ${newOrdersCount}`}
+            </span>
+            <span className="text-emerald-300">
+              {isAr ? `مكتملة: ${completedOrdersCount}` : `Completed: ${completedOrdersCount}`}
+            </span>
+          </div>
+        </div>
+
+        {/* Collapsible Quick Phone-Order Form */}
+        {quickOpen && (
+          <form
+            onSubmit={(e) => void handleSubmitQuickOrder(e)}
+            className="pt-4 border-t border-white/15 space-y-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-amber-200 flex items-center gap-1.5">
+                <PhoneCall className="w-3.5 h-3.5" />
+                <span>
+                  {isAr
+                    ? 'تسجيل طلب هاتفي جديد (مع تثبيت سعر الصرف وتوليد ملخص واتساب)'
+                    : 'Log Phone Order (Snapshots FX & Generates WhatsApp Summary)'}
+                </span>
+              </div>
+              <span className="text-[11px] font-mono-tabular text-emerald-200/90">
+                {isAr
+                  ? `السعر الاسترشادي: ${formatUsd(Number(qResolvedRef.usdPerKg.toFixed(2)))}/كغ (${formatSypPrice(qResolvedRef.sypPerKg, true)})`
+                  : `Ref: ${formatUsd(Number(qResolvedRef.usdPerKg.toFixed(2)))}/kg`}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <input
+                required
+                type="text"
+                maxLength={120}
+                value={qBuyerName}
+                onChange={(e) => setQBuyerName(e.target.value)}
+                placeholder={isAr ? 'اسم المشتري / الشركة *' : 'Buyer / Company *'}
+                className="h-9 px-3 rounded-lg bg-[#042316] border border-white/20 text-xs text-white placeholder:text-white/45"
+              />
+              <input
+                required
+                type="tel"
+                dir="ltr"
+                maxLength={32}
+                value={qBuyerPhone}
+                onChange={(e) => setQBuyerPhone(e.target.value)}
+                placeholder="09xxxxxxxx"
+                className="h-9 px-3 rounded-lg bg-[#042316] border border-white/20 text-xs text-white font-mono-tabular placeholder:text-white/45"
+              />
+              <select
+                value={qCrop}
+                onChange={(e) => {
+                  setQCrop(e.target.value as CropType);
+                  setQVariety('');
+                }}
+                aria-label={isAr ? 'المحصول' : 'Crop'}
+                className="h-9 px-2.5 rounded-lg bg-[#042316] border border-white/20 text-xs text-white font-semibold"
+              >
+                {CROP_OPTIONS.map((c) => (
+                  <option key={c} value={c}>
+                    {isAr ? CROP_LABELS[c].ar : CROP_LABELS[c].en}
+                  </option>
+                ))}
+              </select>
+              <div>
+                <input
+                  type="text"
+                  list="admin-quick-variety-list"
+                  maxLength={80}
+                  value={qVariety}
+                  onChange={(e) => setQVariety(e.target.value)}
+                  placeholder={isAr ? 'الصنف (اختياري)' : 'Variety (optional)'}
+                  className="w-full h-9 px-3 rounded-lg bg-[#042316] border border-white/20 text-xs text-white placeholder:text-white/45"
+                />
+                <datalist id="admin-quick-variety-list">
+                  {(CROP_VARIETY_PRESETS[qCrop] || []).map((v) => (
+                    <option key={v} value={v} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
+              <input
+                required
+                type="number"
+                min={0.1}
+                step="any"
+                max={1000000}
+                value={qQtyVal}
+                onChange={(e) => setQQtyVal(e.target.value)}
+                placeholder={isAr ? 'الكمية *' : 'Qty *'}
+                className="h-9 px-3 rounded-lg bg-[#042316] border border-white/20 text-xs text-white font-mono-tabular"
+              />
+              <select
+                value={qQtyUnit}
+                onChange={(e) => setQQtyUnit(e.target.value as 'ton' | 'kg')}
+                aria-label={isAr ? 'وحدة الكمية' : 'Quantity unit'}
+                className="h-9 px-2.5 rounded-lg bg-[#042316] border border-white/20 text-xs text-white font-semibold"
+              >
+                <option value="ton">{isAr ? 'طن' : 'Ton'}</option>
+                <option value="kg">{isAr ? 'كغ' : 'kg'}</option>
+              </select>
+              <select
+                value={qOriginGov}
+                onChange={(e) => setQOriginGov(e.target.value)}
+                aria-label={isAr ? 'المحافظة المصدرة' : 'Origin governorate'}
+                className="h-9 px-2.5 rounded-lg bg-[#042316] border border-white/20 text-xs text-white"
+              >
+                {SYRIA_GOVERNORATES.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {isAr ? `من: ${g.nameAr}` : `From: ${g.nameEn}`}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={qDestGov}
+                onChange={(e) => setQDestGov(e.target.value)}
+                aria-label={isAr ? 'المحافظة الوجهة' : 'Destination governorate'}
+                className="h-9 px-2.5 rounded-lg bg-[#042316] border border-white/20 text-xs text-white"
+              >
+                {SYRIA_GOVERNORATES.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {isAr ? `إلى: ${g.nameAr}` : `To: ${g.nameEn}`}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={qGrade}
+                onChange={(e) => setQGrade(e.target.value as MarketQualityGrade)}
+                aria-label={isAr ? 'درجة الفرز' : 'Quality grade'}
+                className="h-9 px-2.5 rounded-lg bg-[#042316] border border-white/20 text-xs text-white"
+              >
+                {(Object.keys(QUALITY_GRADE_META) as MarketQualityGrade[]).map((g) => (
+                  <option key={g} value={g}>
+                    {isAr ? QUALITY_GRADE_META[g].ar : QUALITY_GRADE_META[g].en}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={qPackaging}
+                onChange={(e) => setQPackaging(e.target.value)}
+                aria-label={isAr ? 'نوع التعبئة' : 'Packaging type'}
+                className="h-9 px-2.5 rounded-lg bg-[#042316] border border-white/20 text-xs text-white"
+              >
+                {PACKAGING_OPTIONS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {isAr ? p.ar : p.en}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Pricing Mode & Currency Cell */}
+            <div className="p-3 rounded-xl bg-black/20 border border-white/10 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['market_day', 'fixed', 'range'] as MarketPricingMode[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => handleQuickPricingMode(mode)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                        qPricingMode === mode
+                          ? 'bg-emerald-400 text-[#052E1C]'
+                          : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      }`}
+                    >
+                      {isAr ? PRICING_MODE_META[mode].ar : PRICING_MODE_META[mode].en}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1 bg-[#042316] border border-white/15 rounded-lg p-0.5">
+                  {(['USD', 'SYP'] as MarketPriceCurrency[]).map((cur) => (
+                    <button
+                      key={cur}
+                      type="button"
+                      onClick={() => handleQuickCurrencyToggle(cur)}
+                      className={`px-2.5 py-1 rounded text-[11px] font-extrabold font-mono-tabular cursor-pointer ${
+                        qCurrency === cur
+                          ? 'bg-amber-400 text-[#052E1C]'
+                          : 'text-white/75 hover:text-white'
+                      }`}
+                    >
+                      {cur}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                {qPricingMode !== 'market_day' && (
+                  <input
+                    required
+                    type="number"
+                    min={0.01}
+                    step="any"
+                    value={qPriceMin}
+                    onChange={(e) => setQPriceMin(e.target.value)}
+                    placeholder={
+                      qPricingMode === 'range'
+                        ? isAr ? `من (${qCurrency}/كغ)` : `Min (${qCurrency}/kg)`
+                        : isAr ? `السعر (${qCurrency}/كغ)` : `Price (${qCurrency}/kg)`
+                    }
+                    className="h-9 px-3 rounded-lg bg-[#042316] border border-amber-400/40 text-xs text-white font-mono-tabular"
+                  />
+                )}
+                {qPricingMode === 'range' && (
+                  <input
+                    required
+                    type="number"
+                    min={0.01}
+                    step="any"
+                    value={qPriceMax}
+                    onChange={(e) => setQPriceMax(e.target.value)}
+                    placeholder={isAr ? `إلى (${qCurrency}/كغ)` : `Max (${qCurrency}/kg)`}
+                    className="h-9 px-3 rounded-lg bg-[#042316] border border-amber-400/40 text-xs text-white font-mono-tabular"
+                  />
+                )}
+                <select
+                  value={qValidity}
+                  onChange={(e) => setQValidity(e.target.value as MarketPriceValidity)}
+                  aria-label={isAr ? 'صلاحية السعر' : 'Price validity'}
+                  className="h-9 px-2.5 rounded-lg bg-[#042316] border border-white/20 text-xs text-white"
+                >
+                  {(Object.keys(PRICE_VALIDITY_META) as MarketPriceValidity[]).map((v) => (
+                    <option key={v} value={v}>
+                      {isAr ? `صلاحية: ${PRICE_VALIDITY_META[v].ar}` : PRICE_VALIDITY_META[v].en}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="datetime-local"
+                  value={qPickupDateTime}
+                  onChange={(e) => setQPickupDateTime(e.target.value)}
+                  aria-label={isAr ? 'موعد الاستلام' : 'Pickup date/time'}
+                  className="h-9 px-2.5 rounded-lg bg-[#042316] border border-white/20 text-xs text-white font-mono-tabular"
+                />
+                <select
+                  value={qRecurring}
+                  onChange={(e) => setQRecurring(e.target.value as MarketRecurringContract)}
+                  aria-label={isAr ? 'التعاقد الدوري' : 'Recurring contract'}
+                  className="h-9 px-2.5 rounded-lg bg-[#042316] border border-white/20 text-xs text-white"
+                >
+                  {(Object.keys(RECURRING_META) as MarketRecurringContract[]).map((r) => (
+                    <option key={r} value={r}>
+                      {isAr ? RECURRING_META[r].ar : RECURRING_META[r].en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <select
+                value={qTransportChoice === 'partner' ? `partner:${qTransportId}` : qTransportChoice}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v.startsWith('partner:')) {
+                    setQTransportChoice('partner');
+                    setQTransportId(v.slice('partner:'.length));
+                  } else {
+                    setQTransportChoice(v as MarketTransportChoice);
+                    setQTransportId('');
+                  }
+                }}
+                aria-label={isAr ? 'خيار النقل' : 'Transport option'}
+                className="h-9 px-2.5 rounded-lg bg-[#042316] border border-white/20 text-xs text-white"
+              >
+                <option value="elso_assigned">
+                  {isAr ? 'تنسيق نقل معتمد عبر ELSO' : 'ELSO Assigned Transport'}
+                </option>
+                {approvedTransportOptions.map((tp) => (
+                  <option key={tp.id} value={`partner:${tp.id}`}>
+                    {tp.displayName} ({isAr ? getGovernorateById(tp.governorateId).nameAr : getGovernorateById(tp.governorateId).nameEn})
+                  </option>
+                ))}
+                <option value="self_pickup">
+                  {isAr ? 'استلام ذاتي ($0 شحن)' : 'Self Pickup ($0 shipping)'}
+                </option>
+              </select>
+
+              <input
+                type="text"
+                maxLength={300}
+                value={qNotes}
+                onChange={(e) => setQNotes(e.target.value)}
+                placeholder={isAr ? 'ملاحظات الطلب الهاتفي (اختياري)' : 'Phone order notes (optional)'}
+                className="h-9 px-3 rounded-lg bg-[#042316] border border-white/20 text-xs text-white placeholder:text-white/45 sm:col-span-2"
+              />
+            </div>
+
+            {/* Live Invoice Strip & Submit */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono-tabular text-emerald-100">
+                <span>
+                  {isAr ? 'البضاعة:' : 'Goods:'} <strong>{formatUsd(qEstimate.goodsSubtotalUsd)}</strong>
+                </span>
+                <span>
+                  {isAr ? 'النقل:' : 'Ship:'} <strong>{formatUsd(qEstimate.shippingCostUsd)}</strong>
+                </span>
+                <span className="text-amber-200">
+                  {isAr ? 'تشغيل 2%:' : 'Fee 2%:'} <strong>{formatUsd(qEstimate.commission2PercentUsd)}</strong>
+                </span>
+                <span className="text-emerald-300 font-extrabold text-xs">
+                  {isAr ? 'الإجمالي:' : 'Total:'} {formatUsd(qEstimate.grandTotalUsd)} ({formatSypPrice(qEstimate.grandTotalSyp, isAr)})
+                </span>
+              </div>
+              <button
+                type="submit"
+                disabled={qSaving}
+                className="h-9 px-5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#052E1C] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+              >
+                {qSaving
+                  ? isAr ? 'جاري الحفظ والتوليد...' : 'Saving...'
+                  : isAr ? 'حفظ الطلب وتوليد رسالة واتساب' : 'Save & Generate WhatsApp'}
+              </button>
+            </div>
+
+            {qError && <p className="text-xs font-bold text-red-300">{qError}</p>}
+          </form>
+        )}
+
+        {/* Generated WhatsApp Summary Box */}
+        {lastQuickSummary && (
+          <div className="p-4 rounded-xl bg-[#042316] border border-emerald-400/50 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-emerald-300 flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>
+                  {isAr
+                    ? `رسالة ملخص جاهزة للمشتري "${lastQuickSummary.buyerName}"`
+                    : `Ready WhatsApp summary for "${lastQuickSummary.buyerName}"`}
+                </span>
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyText(lastQuickSummary.text)}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-[#052E1C] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {lastSummaryCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{lastSummaryCopied ? (isAr ? 'تم النسخ' : 'Copied') : (isAr ? 'نسخ الرسالة' : 'Copy Message')}</span>
+                </button>
+                {(() => {
+                  const quickWaUrl = lastQuickSummary.buyerPhone
+                    ? buildWhatsAppUrl(lastQuickSummary.buyerPhone, lastQuickSummary.text)
+                    : null;
+                  if (!quickWaUrl) return null;
+                  return (
+                    <a
+                      href={quickWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>{isAr ? 'إرسال عبر واتساب' : 'Send WhatsApp'}</span>
+                    </a>
+                  );
+                })()}
+                <button
+                  type="button"
+                  onClick={() => setLastQuickSummary(null)}
+                  className="p-1.5 rounded-lg hover:bg-white/10 text-white/60 cursor-pointer"
+                  aria-label={isAr ? 'إغلاق الملخص' : 'Close summary'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            <pre
+              dir="rtl"
+              className="text-[11px] leading-relaxed text-white/90 whitespace-pre-wrap font-sans bg-black/25 rounded-lg p-3 border border-white/10 max-h-52 overflow-y-auto"
+            >
+              {lastQuickSummary.text}
+            </pre>
+          </div>
+        )}
+      </div>
+
       {/* Live Quantity Reservation Notifications (Deal Flow Proof) */}
       <div className="bg-amber-500/10 border border-amber-400/35 rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -331,8 +1099,8 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
               <Package className="w-4 h-4 text-amber-300 shrink-0" />
               <span>
                 {isAr
-                  ? 'إشعارات حجوزات الكميات والصفقات'
-                  : 'Quantity Reservation Notifications & Deals'}
+                  ? 'إشعارات طلبات التوريد وحجوزات الكميات'
+                  : 'Supply Orders & Quantity Reservations'}
               </span>
               {newOrdersCount > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-amber-400 text-[#052E1C] text-[11px] font-extrabold font-mono-tabular">
@@ -342,13 +1110,13 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
             </h3>
             <p className="text-xs text-white/70 mt-0.5">
               {isAr
-                ? 'سجل فوري محمي للمشرفة العليا يوثّق طلبات الحجز المرسلة عبر زر «احجز كمية 📦» لإثبات حركة الصفقات على المنصة.'
-                : 'Super Admin-only ledger tracking quantity reservations sent through the exchange.'}
+                ? 'سجل فوري محمي للمشرفة العليا يوثّق اللقطة المالية وسعر الصرف لحظة إنشاء كل طلب (مع إخفاء أرقام المزارعين والنقل عن الزوار).'
+                : 'Super Admin-only ledger with historical FX snapshot and privacy-protected phone numbers.'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs font-mono-tabular font-bold">
             <span className="text-white/85">
-              {isAr ? `${sortedOrders.length} طلب حجز` : `${sortedOrders.length} orders`}
+              {isAr ? `${sortedOrders.length} طلب` : `${sortedOrders.length} orders`}
             </span>
             {totalEstimatedDealsSyp > 0 && (
               <span className="text-amber-200">
@@ -363,19 +1131,22 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
         {sortedOrders.length === 0 ? (
           <div className="p-6 text-center rounded-xl bg-white/5 border border-white/10 text-xs text-white/65">
             {isAr
-              ? 'لا توجد طلبات حجز كميات مسجلة بعد. ستظهر هنا فوراً عند تأكيد أي مشترٍ لحجز كمية.'
-              : 'No quantity reservations recorded yet.'}
+              ? 'لا توجد طلبات مسجلة بعد. ستظهر هنا فوراً من الواجهة أو من أداة الإدخال الهاتفي السريع أعلاه.'
+              : 'No orders recorded yet.'}
           </div>
         ) : (
-          <div className="space-y-2.5 max-h-[380px] overflow-y-auto pe-1">
+          <div className="space-y-2.5 max-h-[520px] overflow-y-auto pe-1">
             {sortedOrders.map((order) => {
               const cropMeta = getExchangeCropMeta(order.crop);
               const gov = getGovernorateById(order.governorateId);
               const qtyText =
                 order.quantityUnit === 'ton'
                   ? `${order.quantityValue} ${isAr ? 'طن' : 'T'}`
-                  : `${order.quantityValue.toLocaleString('en-US')} ${isAr ? 'كغ' : 'kg'}`;
+                  : order.quantityUnit === 'box'
+                    ? `${order.quantityValue.toLocaleString('en-US')} ${isAr ? 'صندوق' : 'boxes'}`
+                    : `${order.quantityValue.toLocaleString('en-US')} ${isAr ? 'كغ' : 'kg'}`;
               const isBusyOrder = busyOrderId === order.id;
+              const orderSummaryText = buildOrderWhatsAppSummary(order);
               const sellerWa = order.sellerPhone
                 ? buildWhatsAppUrl(
                     order.sellerPhone,
@@ -383,11 +1154,17 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                   )
                 : null;
               const buyerWa = order.buyerPhone
-                ? buildWhatsAppUrl(
-                    order.buyerPhone,
-                    `مرحباً ${order.buyerName}، متابعة من إدارة المنصة بخصوص حجزكم (${qtyText} ${cropMeta.ar}) من ${order.sellerName}.`
-                  )
+                ? buildWhatsAppUrl(order.buyerPhone, orderSummaryText)
                 : null;
+
+              const trackLabel =
+                order.orderTrack === 'quick_direct'
+                  ? isAr ? 'تواصل سريع' : 'Quick Direct'
+                  : order.orderTrack === 'admin_quick'
+                    ? isAr ? 'إدخال هاتفي' : 'Admin Phone'
+                    : order.orderTrack === 'self_service'
+                      ? isAr ? 'طلب ذاتي' : 'Self Service'
+                      : null;
 
               return (
                 <div
@@ -398,7 +1175,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                       : 'bg-white/5 border-white/12'
                   }`}
                 >
-                  <div className="space-y-1 min-w-0">
+                  <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="font-extrabold text-white text-sm">
                         {order.buyerName}
@@ -420,11 +1197,31 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                             ? isAr ? 'تم التواصل' : 'Contacted'
                             : isAr ? 'مكتمل' : 'Completed'}
                       </span>
+                      {trackLabel && (
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            order.orderTrack === 'quick_direct'
+                              ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35'
+                              : order.orderTrack === 'admin_quick'
+                                ? 'bg-purple-500/20 text-purple-200 border border-purple-400/35'
+                                : 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/35'
+                          }`}
+                        >
+                          {trackLabel}
+                        </span>
+                      )}
+                      {order.recurringContract && order.recurringContract !== 'none' && (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/35 inline-flex items-center gap-1">
+                          <Repeat className="w-2.5 h-2.5" />
+                          <span>{isAr ? RECURRING_META[order.recurringContract].ar : RECURRING_META[order.recurringContract].en}</span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/80">
                       <span className="font-bold text-amber-200">
-                        {isAr ? cropMeta.ar : cropMeta.en} ({qtyText})
+                        {isAr ? cropMeta.ar : cropMeta.en}
+                        {order.cropVariety ? ` (${order.cropVariety})` : ''} — {qtyText}
                       </span>
                       <span className="font-mono-tabular font-bold text-emerald-300">
                         {order.estimatedTotalSyp > 0
@@ -434,9 +1231,89 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                       <span className="inline-flex items-center gap-1 text-white/65">
                         <MapPin className="w-3 h-3" />
                         {isAr ? gov.nameAr : gov.nameEn}
+                        {order.destinationGovId
+                          ? ` ← ${isAr ? getGovernorateById(order.destinationGovId).nameAr : getGovernorateById(order.destinationGovId).nameEn}`
+                          : ''}
                         {order.regionName ? ` — ${order.regionName}` : ''}
                       </span>
                     </div>
+
+                    {/* Specs, Pricing Mode, Transport & FX Historical Snapshot */}
+                    {(order.qualityGrade ||
+                      order.packagingType ||
+                      order.pickupDateTime ||
+                      order.pricingMode ||
+                      order.transportPartnerName ||
+                      typeof order.exchangeRateAtOrder === 'number') && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-white/75">
+                        {order.qualityGrade && (
+                          <span>
+                            {isAr ? QUALITY_GRADE_META[order.qualityGrade].ar : QUALITY_GRADE_META[order.qualityGrade].en}
+                          </span>
+                        )}
+                        {order.packagingType && <span>{order.packagingType}</span>}
+                        {order.pickupDateTime && (
+                          <span className="font-mono-tabular text-sky-200">
+                            {isAr ? 'استلام:' : 'Pickup:'} {order.pickupDateTime.replace('T', ' ')}
+                          </span>
+                        )}
+                        {order.pricingMode && (
+                          <span className="text-amber-100/90">
+                            {isAr ? PRICING_MODE_META[order.pricingMode].ar : PRICING_MODE_META[order.pricingMode].en}
+                            {order.pricingMode === 'range' &&
+                            typeof order.targetPriceMinUsd === 'number' &&
+                            typeof order.targetPriceMaxUsd === 'number'
+                              ? ` ($${order.targetPriceMinUsd.toFixed(2)}–$${order.targetPriceMaxUsd.toFixed(2)})`
+                              : typeof order.targetPriceMinUsd === 'number' && order.pricingMode === 'fixed'
+                                ? ` ($${order.targetPriceMinUsd.toFixed(2)}/كغ)`
+                                : ''}
+                            {order.priceValidity
+                              ? ` · ${isAr ? PRICE_VALIDITY_META[order.priceValidity].ar : PRICE_VALIDITY_META[order.priceValidity].en}`
+                              : ''}
+                          </span>
+                        )}
+                        {order.transportPartnerName && (
+                          <span className="inline-flex items-center gap-1 text-emerald-200/90">
+                            <Truck className="w-3 h-3" />
+                            <span>{order.transportPartnerName}</span>
+                          </span>
+                        )}
+                        {typeof order.exchangeRateAtOrder === 'number' && (
+                          <span className="font-mono-tabular text-white/60">
+                            {isAr
+                              ? `صرف اللقطة: 1$=${order.exchangeRateAtOrder}`
+                              : `FX: 1$=${order.exchangeRateAtOrder}`}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {(typeof order.goodsSubtotalUsd === 'number' ||
+                      typeof order.shippingCostUsd === 'number' ||
+                      typeof order.commission2PercentUsd === 'number') && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono-tabular text-emerald-100/80">
+                        {typeof order.goodsSubtotalUsd === 'number' && (
+                          <span>
+                            {isAr ? 'البضاعة:' : 'Goods:'} {formatUsd(order.goodsSubtotalUsd)}
+                          </span>
+                        )}
+                        {typeof order.shippingCostUsd === 'number' && (
+                          <span>
+                            {isAr ? 'الشحن:' : 'Ship:'} {formatUsd(order.shippingCostUsd)}
+                          </span>
+                        )}
+                        {typeof order.commission2PercentUsd === 'number' && (
+                          <span className="text-amber-200 font-bold">
+                            {isAr ? 'عمولة 2%:' : '2% Fee:'} {formatUsd(order.commission2PercentUsd)}
+                          </span>
+                        )}
+                        {typeof order.grandTotalUsd === 'number' && (
+                          <span className="text-emerald-300 font-extrabold">
+                            {isAr ? 'الإجمالي:' : 'Total:'} {formatUsd(order.grandTotalUsd)}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     {(order.buyerPhone || order.notes) && (
                       <div className="flex flex-wrap items-center gap-3 text-[11px] text-white/65">
@@ -447,6 +1324,19 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText(orderSummaryText, order.id)}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      title={isAr ? 'نسخ ملخص واتساب' : 'Copy WhatsApp summary'}
+                    >
+                      {copiedOrderId === order.id ? (
+                        <Check className="w-3 h-3 text-emerald-300" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      <span>{copiedOrderId === order.id ? (isAr ? 'تم' : 'Copied') : (isAr ? 'ملخص' : 'Summary')}</span>
+                    </button>
                     {buyerWa && (
                       <a
                         href={buyerWa}

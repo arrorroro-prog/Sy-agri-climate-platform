@@ -51,6 +51,7 @@ import {
   RegistrationRecord,
   SeasonalMissionRecord,
   SolarProviderRecord,
+  TransportPartnerOption,
   UnlockedFarmProfile,
   UserProfileRecord,
   VisitorActionType,
@@ -109,7 +110,6 @@ import { DirectMarketSection } from './components/DirectMarketSection';
 import { LiveDealActivityTicker } from './components/PublicDealActivityWidgets';
 import { FeaturedPartnerBanner } from './components/FeaturedPartnerBanner';
 import { B2BSupplyCard } from './components/B2BSupplyCard';
-import { BuyerPortalSection } from './components/BuyerPortalSection';
 import { StudiesMethodologySection } from './components/StudiesMethodologySection';
 import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
@@ -213,6 +213,18 @@ function MainPlatform() {
 
   // Firestore synced collections
   const [mapMarkers, setMapMarkers] = useState<MapMarkerRecord[]>([]);
+  const transportPartners = useMemo<TransportPartnerOption[]>(
+    () =>
+      mapMarkers
+        .filter((m) => m.entityType === 'transport' && m.isActive)
+        .map((m) => ({
+          id: m.id,
+          displayName: m.displayName,
+          governorateId: m.governorateId,
+          coverageScope: m.coverageScope,
+        })),
+    [mapMarkers]
+  );
   const [advisories, setAdvisories] = useState<AdvisoryRecord[]>([]);
   const [marketListings, setMarketListings] = useState<MarketListingRecord[]>([]);
   const [publicDealActivity, setPublicDealActivity] = useState<PublicDealActivityRecord[]>([]);
@@ -2531,6 +2543,12 @@ function MainPlatform() {
                     setPortalGovId(govId);
                     navigateToTab('market', 'ecosystem-section');
                   }}
+                  referencePrices={referencePrices}
+                  shippingRatesCsvUrl={
+                    dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL
+                  }
+                  exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
+                  canAccessDetailedOrder={isSuperAdmin || approvedRole?.role === 'merchant'}
                   compactSidebar={true}
                 />
               </aside>
@@ -2808,6 +2826,7 @@ function MainPlatform() {
                       dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL
                     }
                     exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
+                    transportPartners={transportPartners}
                     adminWhatsappPhone={dataHubConfig.adminWhatsappPhone || ''}
                     onRequireSignIn={handleSignIn}
                     onStartMarketChat={(listing) =>
@@ -2935,6 +2954,7 @@ function MainPlatform() {
                       onOpenChatDrawer={() => setChatOpen(true)}
                       embedded={true}
                       seasonalMissions={seasonalMissions}
+                      transportPartners={transportPartners}
                     />
                   )}
 
@@ -3004,16 +3024,6 @@ function MainPlatform() {
               <B2BSupplyCard
                 lang={lang}
                 onRegisterFactory={handleOpenFactoryRegistration}
-              />
-              <BuyerPortalSection
-                lang={lang}
-                selectedGovId={selectedGovId}
-                referencePrices={referencePrices}
-                shippingRatesCsvUrl={
-                  dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL
-                }
-                exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
-                adminWhatsappPhone={dataHubConfig.adminWhatsappPhone || ''}
               />
             </div>
           )}
