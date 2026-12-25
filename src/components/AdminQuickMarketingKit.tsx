@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
 import {
+  Building2,
   Check,
   Copy,
+  Factory,
   Megaphone,
   RotateCcw,
   Share2,
+  ShoppingBag,
   Sprout,
   Store,
   Truck,
@@ -17,7 +20,13 @@ interface AdminQuickMarketingKitProps {
 }
 
 interface MarketingTemplate {
-  id: 'farmers' | 'merchants' | 'partners';
+  id:
+    | 'farmers'
+    | 'merchants'
+    | 'partners'
+    | 'wholesale_markets'
+    | 'factories_b2b'
+    | 'supermarkets';
   badgeAr: string;
   badgeEn: string;
   titleAr: string;
@@ -113,6 +122,42 @@ ${PLATFORM_URL}
 
 #صيدلية_زراعية #مشاتل_سوريا #مستلزمات_زراعية #شريك_موثق #الزراعة_الحديثة`,
   },
+  {
+    id: 'wholesale_markets',
+    badgeAr: 'القالب 4',
+    badgeEn: 'Template 4',
+    titleAr: 'لتجار الجملة في أسواق الهال (حلب، دمشق، حمص، حماة)',
+    titleEn: 'For Wholesale Markets (Aleppo, Damascus, Homs, Hama)',
+    audienceAr: 'أسواق الهال وتجار الجملة',
+    audienceEn: 'Wholesale markets & traders',
+    accentClass: 'text-amber-300 bg-amber-500/15 border-amber-400/30',
+    borderClass: 'border-amber-400/25',
+    textAr: `تحية طيبة أستاذ [اسم التاجر / الشركة]، معكم مكتب التنسيق التجاري في منظومة ELSO للتوريد الزراعي المباشر من الساحل السوري. نضع بين أيديكم حصص توريد مباشرة من بساتين ريف اللاذقية (السامية، جبلة، القرداحة) لأجود أصناف الحمضيات الشتوية (برتقال أبو صرة، ليمون حامض، يوسفي) بسعر أرض المزرعة مباشرة وبدون أي حلقات وساطة. نضمن لكم: فرز وتوضيب دقيق (نخب أول / تجاري)، توثيق بصري قبل التحميل، وتنسيق النقل عبر شركات شحن معتمدة إلى باب مستودعكم في الموعد المحدد. للطلب أو الاطلاع على تسعيرة اليوم: ${PLATFORM_URL}`,
+  },
+  {
+    id: 'factories_b2b',
+    badgeAr: 'القالب 5',
+    badgeEn: 'Template 5',
+    titleAr: 'لمعامل العصائر والمربيات والمصانع الغذائية (B2B)',
+    titleEn: 'For Juice, Jam & Food Factories (B2B)',
+    audienceAr: 'المصانع والمعامل الغذائية',
+    audienceEn: 'Industrial B2B procurement',
+    accentClass: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/30',
+    borderClass: 'border-emerald-400/25',
+    textAr: `تحية طيبة لإدارة المشتريات في شركة / معمل [اسم المعمل] المحترمين، معكم إدارة منظومة ELSO لسلاسل الإمداد الزراعية. يسرنا إتاحة عقود توريد دورية (أسبوعية / شهرية) من حمضيات الساحل السوري المخصصة للتصنيع والعصر، بكميات مرنة تبدأ من 10 أطنان وتصل إلى 100 طن، مع تثبيت الأسعار والاستلام المنتظم من بساتيننا المعتمدة في اللاذقية وطرطوس. يسعدنا تزويدكم بعرض السعر الاسترشادي اليومي واصل إلى مقر معملكم عبر: ${PLATFORM_URL}`,
+  },
+  {
+    id: 'supermarkets',
+    badgeAr: 'القالب 6',
+    badgeEn: 'Template 6',
+    titleAr: 'للسوبرماركت الكبرى والمطاعم وشركات التوزيع',
+    titleEn: 'For Supermarkets, Restaurants & Distributors',
+    audienceAr: 'السوبرماركت والمطاعم والتوزيع',
+    audienceEn: 'Retail chains & HoReCa',
+    accentClass: 'text-sky-300 bg-sky-500/15 border-sky-400/30',
+    borderClass: 'border-sky-400/25',
+    textAr: `تحية طيبة لإدارة [اسم السوبرماركت / الشركة]، نقدم لكم عبر منظومة ELSO خدمة التوريد المباشر للفواكه والخضروات الطازجة (نخب أول مفروز ومُعبأ بعناية) من مزارع الساحل السوري إلى فروعكم مباشرة. نضمن لكم جودة عالية، مواعيد تسليم دقيقة، وفواتير توريد واضحة وشفافة توفر عليكم تكاليف الوسطاء. لطلب عينة توريد أولى أو مراجعة تسعيرة اليوم: ${PLATFORM_URL}`,
+  },
 ];
 
 async function copyToClipboard(text: string): Promise<boolean> {
@@ -146,6 +191,9 @@ async function copyToClipboard(text: string): Promise<boolean> {
 function getTemplateIcon(id: MarketingTemplate['id']) {
   if (id === 'farmers') return Sprout;
   if (id === 'merchants') return Truck;
+  if (id === 'wholesale_markets') return Building2;
+  if (id === 'factories_b2b') return Factory;
+  if (id === 'supermarkets') return ShoppingBag;
   return Store;
 }
 
@@ -158,6 +206,9 @@ export const AdminQuickMarketingKit: React.FC<AdminQuickMarketingKitProps> = ({
     farmers: MARKETING_TEMPLATES[0].textAr,
     merchants: MARKETING_TEMPLATES[1].textAr,
     partners: MARKETING_TEMPLATES[2].textAr,
+    wholesale_markets: MARKETING_TEMPLATES[3].textAr,
+    factories_b2b: MARKETING_TEMPLATES[4].textAr,
+    supermarkets: MARKETING_TEMPLATES[5].textAr,
   }));
   const [copiedId, setCopiedId] = useState<MarketingTemplate['id'] | null>(null);
   const [copyBanner, setCopyBanner] = useState<string>('');
@@ -222,7 +273,7 @@ export const AdminQuickMarketingKit: React.FC<AdminQuickMarketingKitProps> = ({
 
         <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-[11px] font-bold text-emerald-200 self-start sm:self-center">
           <Share2 className="w-3.5 h-3.5 shrink-0" />
-          <span>{isAr ? '3 قوالب جاهزة' : '3 Ready Templates'}</span>
+          <span>{isAr ? `${MARKETING_TEMPLATES.length} قوالب جاهزة` : `${MARKETING_TEMPLATES.length} Ready Templates`}</span>
         </div>
       </div>
 
