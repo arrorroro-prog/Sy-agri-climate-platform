@@ -60,6 +60,8 @@ import {
   PeakSeasonOrderInitialContext,
   PeakSeasonOrderModal,
 } from './PeakSeasonOrderModal';
+import { MarketHeroCarousel } from './MarketHeroCarousel';
+import { PredictiveReportModal } from './PredictiveReportModal';
 import {
   SheetMarketPriceRow,
   cropsRoughlyMatch,
@@ -151,6 +153,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const [sheetCropFilter, setSheetCropFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
   const [orderModalCtx, setOrderModalCtx] = useState<PeakSeasonOrderInitialContext | null>(null);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   // Live Google Sheets CSV sync state
   const normalizedCsvUrl = useMemo(
@@ -1131,6 +1134,28 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       }
     >
       <div className={embedded ? 'space-y-6' : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 space-y-6'}>
+        {/* Interactive Hero Carousel / Slider (Touch-swipe, 5s auto-advance) */}
+        <MarketHeroCarousel
+          lang={lang}
+          onOpenReportModal={() => setReportModalOpen(true)}
+          onOrderDirectDeal={() =>
+            setOrderModalCtx({
+              crop: 'citrus',
+              governorateId: 'latakia',
+              destinationGovId: selectedGovId && selectedGovId !== 'latakia' ? selectedGovId : 'damascus',
+              regionName: isAr ? 'البصة / البهلولية' : 'Al-Bassa / Al-Bahluliyah',
+            })
+          }
+          onExplorePeakIndex={() =>
+            setOrderModalCtx({
+              crop: 'citrus',
+              governorateId: 'latakia',
+              destinationGovId: selectedGovId && selectedGovId !== 'latakia' ? selectedGovId : 'damascus',
+              regionName: isAr ? 'برتقال أبو صرة أكسترا' : 'Abu Surra Extra',
+            })
+          }
+        />
+
         {/* Exchange Header */}
         <div className="bg-[#052E1C] text-white rounded-2xl p-6 sm:p-7 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
           <div className="max-w-2xl">
@@ -2285,6 +2310,14 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         transportPartners={transportPartners}
         canAccessDetailedOrder={canPostMerchantDemand}
         onClose={() => setOrderModalCtx(null)}
+      />
+
+      <PredictiveReportModal
+        isOpen={reportModalOpen}
+        lang={lang}
+        defaultGovernorateId={selectedGovId}
+        adminWhatsappPhone={adminWhatsappPhone}
+        onClose={() => setReportModalOpen(false)}
       />
     </section>
   );

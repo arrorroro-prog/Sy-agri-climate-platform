@@ -1652,5 +1652,47 @@ service cloud.firestore {
 
       allow delete: if isSuperAdmin();
     }
+
+    function isValidReportOrder(data) {
+      return data.keys().hasAll([
+          'reportCode', 'reportTitle', 'edition', 'buyerName', 'companyName',
+          'buyerPhone', 'buyerEmail', 'governorateId', 'notes', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'reportCode', 'reportTitle', 'edition', 'buyerName', 'companyName',
+          'buyerPhone', 'buyerEmail', 'governorateId', 'notes', 'status', 'createdAt'
+        ])
+        && data.reportCode in ['CITRUS_FORECAST_2027_Q1']
+        && data.reportTitle is string && data.reportTitle.size() >= 4 && data.reportTitle.size() <= 160
+        && data.edition in ['executive_pdf', 'full_b2b_data', 'enterprise_briefing']
+        && data.buyerName is string && data.buyerName.size() >= 2 && data.buyerName.size() <= 120
+        && data.companyName is string && data.companyName.size() <= 120
+        && data.buyerPhone is string && data.buyerPhone.size() >= 6 && data.buyerPhone.size() <= 32
+        && data.buyerEmail is string && data.buyerEmail.size() <= 160
+        && data.governorateId in [
+          'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
+          'idlib', 'deir_ez_zor', 'hasakah', 'raqqa', 'daraa', 'suwayda', 'quneitra'
+        ]
+        && data.notes is string && data.notes.size() <= 400
+        && data.status in ['new', 'contacted', 'delivered']
+        && data.createdAt is timestamp;
+    }
+
+    // 27. B2B Predictive Report Orders (Public create; Super Admin read/manage only — PII protected)
+    match /reportOrders/{orderId} {
+      allow get, list: if isSuperAdmin();
+
+      allow create: if isValidId(orderId)
+        && isValidReportOrder(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(orderId)
+        && isValidReportOrder(incoming())
+        && incoming().createdAt == existing().createdAt;
+
+      allow delete: if isSuperAdmin();
+    }
   }
 }

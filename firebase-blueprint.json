@@ -689,6 +689,37 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ReportOrder": {
+      "title": "ReportOrder",
+      "description": "B2B predictive citrus report purchase order submitted from the Market Hero Carousel modal (public create; Super Admin read/manage only — PII protected).",
+      "type": "object",
+      "properties": {
+        "reportCode": { "type": "string", "enum": ["CITRUS_FORECAST_2027_Q1"] },
+        "reportTitle": { "type": "string", "minLength": 4, "maxLength": 160 },
+        "edition": { "type": "string", "enum": ["executive_pdf", "full_b2b_data", "enterprise_briefing"] },
+        "buyerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "buyerPhone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "buyerEmail": { "type": "string", "maxLength": 160 },
+        "governorateId": { "type": "string", "enum": ["damascus", "rif_dimashq", "aleppo", "homs", "hama", "latakia", "tartus", "idlib", "deir_ez_zor", "hasakah", "raqqa", "daraa", "suwayda", "quneitra"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["new", "contacted", "delivered"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reportCode",
+        "reportTitle",
+        "edition",
+        "buyerName",
+        "companyName",
+        "buyerPhone",
+        "buyerEmail",
+        "governorateId",
+        "notes",
+        "status",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -973,6 +1004,10 @@
     "/brokerageContracts/{contractId}": {
       "schema": { "$ref": "#/entities/BrokerageContract" },
       "description": "Signed ELSO 2% brokerage contracts containing party national ID and touch signature data URL (strictly Super Admin read/write/delete ONLY)."
+    },
+    "/reportOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/ReportOrder" },
+      "description": "B2B predictive seasonal report purchase orders submitted by merchants and enterprises (public create; Super Admin read/manage only — PII protected)."
     }
   }
 }

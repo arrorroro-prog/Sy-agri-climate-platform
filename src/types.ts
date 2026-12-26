@@ -694,3 +694,22 @@ export interface BrokerageContractRecord {
   updatedAt?: unknown;
 }
 
+export type ReportOrderEdition = 'executive_pdf' | 'full_b2b_data' | 'enterprise_briefing';
+export type ReportOrderStatus = 'new' | 'contacted' | 'delivered';
+
+export interface ReportOrderRecord {
+  id: string;
+  reportCode: 'CITRUS_FORECAST_2027_Q1';
+  reportTitle: string;
+  edition: ReportOrderEdition;
+  buyerName: string;
+  companyName: string;
+  buyerPhone: string;
+  buyerEmail: string;
+  governorateId: string;
+  notes: string;
+  status: ReportOrderStatus;
+  createdAt?: unknown;
+}
+
+
