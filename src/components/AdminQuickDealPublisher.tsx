@@ -13,6 +13,7 @@ import {
   ClipboardCopy,
   DollarSign,
   Download,
+  FileSignature,
   Lock,
   MapPin,
   MessageCircle,
@@ -26,6 +27,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  BrokerageContractTarget,
   DealCommissionStatus,
   DealTicketRecord,
   DealTicketStatus,
@@ -37,6 +39,8 @@ import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import { OperationType, auth, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl } from '../utils/imageCompress';
 import { downloadCsvUtf8Bom, getDamascusDateStamp } from '../utils/csvExport';
+import { getTieredCommissionPct } from '../utils/orderPricing';
+import { BrokerageContractModal } from './BrokerageContractModal';
 
 interface AdminQuickDealPublisherProps {
   lang: Language;
@@ -207,6 +211,8 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
   const [contractDrafts, setContractDrafts] = useState<Record<string, string>>({});
   const [pctDrafts, setPctDrafts] = useState<Record<string, string>>({});
   const [commStatusDrafts, setCommStatusDrafts] = useState<Record<string, DealCommissionStatus>>({});
+  const [contractTarget, setContractTarget] = useState<BrokerageContractTarget | null>(null);
+  const [signedSourceIds, setSignedSourceIds] = useState<Record<string, string>>({});
 
   const handleDealTypeChange = (nextType: DealTicketType) => {
     setDealType(nextType);
@@ -599,9 +605,22 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
       : '';
   };
 
+  const getAutoTicketCommissionPct = (ticket: DealTicketRecord): number => {
+    if (ticket.quantityUnit === 'ton') {
+      return getTieredCommissionPct(Number(ticket.quantityValue) || 0);
+    }
+    if (ticket.quantityUnit === 'kg') {
+      return getTieredCommissionPct((Number(ticket.quantityValue) || 0) / 1000);
+    }
+    return 3; // solar_request (kW)
+  };
+
   const getDraftPct = (ticket: DealTicketRecord): string => {
     if (ticket.id in pctDrafts) return pctDrafts[ticket.id];
-    return typeof ticket.commissionPct === 'number' ? String(ticket.commissionPct) : '3';
+    if (typeof ticket.commissionPct === 'number' && ticket.commissionPct > 0) {
+      return String(ticket.commissionPct);
+    }
+    return String(getAutoTicketCommissionPct(ticket));
   };
 
   const getDraftCommStatus = (ticket: DealTicketRecord): DealCommissionStatus => {
@@ -615,7 +634,7 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
     const rawContract = getDraftContract(ticket).trim();
     const rawPct = getDraftPct(ticket).trim();
     const contractUsd = rawContract === '' ? 0 : Number(rawContract);
-    const pct = rawPct === '' ? 3 : Number(rawPct);
+    const pct = rawPct === '' ? getAutoTicketCommissionPct(ticket) : Number(rawPct);
     const commStatus = getDraftCommStatus(ticket);
 
     if (!Number.isFinite(contractUsd) || contractUsd < 0 || contractUsd > 100_000_000) {
@@ -1154,6 +1173,34 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
               <MessageCircle className="w-4 h-4 shrink-0" />
               <span>{isAr ? 'فتح واتساب' : 'Open WhatsApp'}</span>
             </a>
+
+            <button
+              type="button"
+              onClick={() =>
+                setContractTarget({
+                  sourceType: 'deal_ticket',
+                  sourceId: lastCreatedTicket.id,
+                  referenceLabel: lastCreatedTicket.dealCode,
+                  partyName: lastCreatedTicket.ownerName,
+                  partyPhone: lastCreatedTicket.ownerPhone,
+                  cropOrItem: lastCreatedTicket.itemSpecs,
+                  quantityText: `${lastCreatedTicket.quantityValue} ${formatUnitLabel(lastCreatedTicket.quantityUnit, isAr)}`,
+                  priceText: lastCreatedTicket.guidePrice,
+                  commissionPct: getAutoTicketCommissionPct(lastCreatedTicket),
+                  commissionAmountText: lastCreatedTicket.commissionUsd
+                    ? formatUsd(lastCreatedTicket.commissionUsd)
+                    : '',
+                })
+              }
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#052E1C] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <FileSignature className="w-4 h-4 shrink-0" />
+              <span>
+                {signedSourceIds[lastCreatedTicket.id]
+                  ? isAr ? 'عرض العقد الموقّع' : 'View Signed Contract'
+                  : isAr ? 'عقد وساطة وتوقيع' : 'Sign Contract'}
+              </span>
+            </button>
           </div>
         </div>
       )}
@@ -1369,7 +1416,38 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
                       </div>
                     </div>
 
-                    <div className="lg:col-span-3 flex justify-end">
+                    <div className="lg:col-span-3 flex flex-wrap justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setContractTarget({
+                            sourceType: 'deal_ticket',
+                            sourceId: ticket.id,
+                            referenceLabel: ticket.dealCode,
+                            partyName: ticket.ownerName,
+                            partyPhone: ticket.ownerPhone,
+                            cropOrItem: ticket.itemSpecs,
+                            quantityText: `${ticket.quantityValue} ${formatUnitLabel(ticket.quantityUnit, isAr)}`,
+                            priceText: ticket.guidePrice,
+                            commissionPct: Number(getDraftPct(ticket)) || getAutoTicketCommissionPct(ticket),
+                            commissionAmountText: ticket.commissionUsd
+                              ? formatUsd(ticket.commissionUsd)
+                              : '',
+                          })
+                        }
+                        className={`px-2.5 py-2 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer border transition-colors ${
+                          signedSourceIds[ticket.id]
+                            ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/35'
+                            : 'bg-emerald-400/15 border-emerald-400/40 text-emerald-200 hover:bg-emerald-400/25'
+                        }`}
+                      >
+                        <FileSignature className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {signedSourceIds[ticket.id]
+                            ? isAr ? 'موقّع' : 'Signed'
+                            : isAr ? 'عقد وتوقيع' : 'Contract'}
+                        </span>
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -1471,9 +1549,27 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
                           </div>
 
                           <div className="lg:col-span-2">
-                            <label className="block text-[10px] font-bold text-emerald-200 mb-1">
-                              {isAr ? 'نسبة العمولة (%)' : 'Commission (%)'}
-                            </label>
+                            <div className="flex items-center justify-between gap-1 mb-1">
+                              <label className="text-[10px] font-bold text-emerald-200">
+                                {isAr ? 'نسبة العمولة (%)' : 'Commission (%)'}
+                              </label>
+                              {!ticket.postedToFinance && ticket.quantityUnit !== 'kw' && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    setPctDrafts((prev) => ({
+                                      ...prev,
+                                      [ticket.id]: String(getAutoTicketCommissionPct(ticket)),
+                                    }))
+                                  }
+                                  className="text-[9px] font-bold text-amber-300 hover:underline cursor-pointer"
+                                  title={isAr ? 'تطبيق الشريحة التلقائية حسب الكمية' : 'Apply auto volume tier'}
+                                >
+                                  {isAr ? `تلقائي: ${getAutoTicketCommissionPct(ticket)}%` : `Auto: ${getAutoTicketCommissionPct(ticket)}%`}
+                                </button>
+                              )}
+                            </div>
                             <input
                               type="number"
                               min="0"
@@ -1566,6 +1662,20 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
           </div>
         </div>
       )}
+
+      <BrokerageContractModal
+        isOpen={Boolean(contractTarget)}
+        lang={lang}
+        target={contractTarget}
+        onClose={() => setContractTarget(null)}
+        onSaved={(contract) =>
+          setSignedSourceIds((prev) => ({
+            ...prev,
+            [contract.sourceId]: contract.contractRef,
+          }))
+        }
+        onStatusMessage={onStatusMessage}
+      />
     </div>
   );
 };

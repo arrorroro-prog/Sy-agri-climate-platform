@@ -8,6 +8,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  FileSignature,
   FileSpreadsheet,
   MapPin,
   MessageCircle,
@@ -25,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BrokerageContractTarget,
   CropType,
   Language,
   MarketListingRecord,
@@ -60,6 +62,7 @@ import {
   ANNUAL_MARKETING_TARGET_TONS,
   CROP_OPTIONS,
   CROP_VARIETY_PRESETS,
+  DEFAULT_SORTING_WAXING_SYP_PER_KG,
   PACKAGING_OPTIONS,
   PRICE_VALIDITY_META,
   PRICING_MODE_META,
@@ -68,8 +71,10 @@ import {
   buildOrderWhatsAppSummary,
   computeFlexibleOrderFinancials,
   formatUsd,
+  inferCommissionPctFromOrder,
   resolveReferenceUnitPrice,
 } from '../utils/orderPricing';
+import { BrokerageContractModal } from './BrokerageContractModal';
 
 interface AdminMarketTabProps {
   lang: Language;
@@ -128,10 +133,12 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   const [qValidity, setQValidity] = useState<MarketPriceValidity>('48h');
   const [qGrade, setQGrade] = useState<MarketQualityGrade>('grade_1');
   const [qPackaging, setQPackaging] = useState(PACKAGING_OPTIONS[0].value);
+  const [qIncludeSortingWaxing, setQIncludeSortingWaxing] = useState(true);
   const [qPickupDateTime, setQPickupDateTime] = useState('');
   const [qTransportChoice, setQTransportChoice] = useState<MarketTransportChoice>('elso_assigned');
   const [qTransportId, setQTransportId] = useState('');
   const [qRecurring, setQRecurring] = useState<MarketRecurringContract>('none');
+  const [qManualCommissionPct, setQManualCommissionPct] = useState<string>('');
   const [qNotes, setQNotes] = useState('');
   const [qSaving, setQSaving] = useState(false);
   const [qError, setQError] = useState('');
@@ -139,9 +146,16 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
     orderId: string;
     buyerPhone: string;
     buyerName: string;
+    cropLabel: string;
+    quantityText: string;
+    priceText: string;
+    commissionPct: number;
+    commissionText: string;
     text: string;
   } | null>(null);
   const [lastSummaryCopied, setLastSummaryCopied] = useState(false);
+  const [contractTarget, setContractTarget] = useState<BrokerageContractTarget | null>(null);
+  const [signedSourceIds, setSignedSourceIds] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!quickOpen) return;
@@ -160,14 +174,28 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   );
 
   const qResolvedRef = useMemo(
-    () => resolveReferenceUnitPrice(qCrop, qOriginGov, referencePrices, safeExchangeRate),
-    [qCrop, qOriginGov, referencePrices, safeExchangeRate]
+    () =>
+      resolveReferenceUnitPrice(
+        qCrop,
+        qOriginGov,
+        referencePrices,
+        safeExchangeRate,
+        qVariety
+      ),
+    [qCrop, qOriginGov, referencePrices, safeExchangeRate, qVariety]
   );
 
   const qMatchedRoute = useMemo(() => {
     const routeId = matchDefaultShippingRouteId(shippingRates, qDestGov);
     return shippingRates.find((r) => r.routeId === routeId) || shippingRates[0] || null;
   }, [shippingRates, qDestGov]);
+
+  const parsedManualPct = useMemo(() => {
+    const trimmed = qManualCommissionPct.trim();
+    if (trimmed === '') return undefined;
+    const n = Number(trimmed);
+    return Number.isFinite(n) && n >= 0 && n <= 100 ? n : undefined;
+  }, [qManualCommissionPct]);
 
   const qEstimate = useMemo(
     () =>
@@ -183,6 +211,9 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
         exchangeRateSyp: safeExchangeRate,
         costPerTonUsd: qMatchedRoute?.costPerTonAvgUsd || 0,
         isSelfPickup: qTransportChoice === 'self_pickup',
+        sortingWaxingSypPerKg: qIncludeSortingWaxing ? DEFAULT_SORTING_WAXING_SYP_PER_KG : 0,
+        packagingType: qPackaging,
+        manualCommissionPct: parsedManualPct,
       }),
     [
       qQtyVal,
@@ -196,6 +227,9 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
       safeExchangeRate,
       qMatchedRoute,
       qTransportChoice,
+      qIncludeSortingWaxing,
+      qPackaging,
+      parsedManualPct,
     ]
   );
 
@@ -285,7 +319,19 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
           ? sanitizeText(chosenPartner.displayName, 120)
           : 'تنسيق نقل معتمد (ELSO)';
     const cleanVariety = sanitizeText(qVariety, 80);
-    const cleanNotes = sanitizeText(qNotes, 300);
+    const sortingNote =
+      qEstimate.sortingWaxingCostSyp > 0
+        ? `فرز وتشميع: ${DEFAULT_SORTING_WAXING_SYP_PER_KG} ل.س/كغ (${formatSypPrice(qEstimate.sortingWaxingCostSyp, true)})`
+        : '';
+    const tareNote =
+      qEstimate.estimatedCrates > 0
+        ? `${qEstimate.estimatedCrates} عبوة · فارغ ${qEstimate.tareWeightKg} كغ`
+        : '';
+    const commNote = `عمولة المنصة: ${qEstimate.commissionPct}%${qEstimate.isManualCommission ? ' (تعديل يدوي)' : ''}`;
+    const cleanNotes = sanitizeText(
+      [qNotes, sortingNote, tareNote, commNote].filter(Boolean).join(' · '),
+      300
+    );
 
     const payload = {
       listingId: 'admin_quick_phone_order',
@@ -340,10 +386,21 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
         ...payload,
         id: ref.id,
       });
+      const cropLabel = isAr
+        ? `${getExchangeCropMeta(qCrop).ar}${cleanVariety ? ` (${cleanVariety})` : ''}`
+        : `${getExchangeCropMeta(qCrop).en}${cleanVariety ? ` (${cleanVariety})` : ''}`;
+      const qtyLabel = `${qtyNum} ${qQtyUnit === 'ton' ? (isAr ? 'طن' : 'Ton') : (isAr ? 'كغ' : 'kg')}`;
+      const priceLabel = `${formatUsd(qEstimate.grandTotalUsd)} (${formatSypPrice(qEstimate.grandTotalSyp, isAr)})`;
+      const commLabel = `${formatUsd(qEstimate.commission2PercentUsd)} (${formatSypPrice(qEstimate.commission2PercentSyp, isAr)})`;
       setLastQuickSummary({
         orderId: ref.id,
         buyerPhone: cleanPhone,
         buyerName: cleanBuyer,
+        cropLabel,
+        quantityText: qtyLabel,
+        priceText: priceLabel,
+        commissionPct: qEstimate.commissionPct,
+        commissionText: commLabel,
         text: summaryText,
       });
       setQBuyerName('');
@@ -353,6 +410,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
       setQPriceMin('');
       setQPriceMax('');
       setQPickupDateTime('');
+      setQManualCommissionPct('');
       onStatusMessage(
         isAr
           ? `تم تسجيل الطلب الهاتفي للمشتري "${cleanBuyer}" وتحديث مؤشر هدف الـ 2,000 طن.`
@@ -1002,17 +1060,89 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
               />
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-100">
+              <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={qIncludeSortingWaxing}
+                  onChange={(e) => setQIncludeSortingWaxing(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-emerald-400 rounded"
+                />
+                <span>
+                  {isAr
+                    ? `فرز وتوضيب وتشميع (${DEFAULT_SORTING_WAXING_SYP_PER_KG} ل.س/كغ · 4,000 ل.س/طن)`
+                    : `Sorting & waxing (${DEFAULT_SORTING_WAXING_SYP_PER_KG} SYP/kg)`}
+                </span>
+              </label>
+              {qEstimate.estimatedCrates > 0 && (
+                <span className="font-mono-tabular text-amber-200 font-bold">
+                  {isAr
+                    ? `~${qEstimate.estimatedCrates} عبوة · فارغ ${qEstimate.tareWeightKg} كغ · قائم ${qEstimate.grossWeightKg} كغ`
+                    : `~${qEstimate.estimatedCrates} crates · Tare ${qEstimate.tareWeightKg} kg`}
+                </span>
+              )}
+            </div>
+
+            {/* Manual Commission Override Control (Optional for Admin) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/20 border border-amber-400/25 px-3 py-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2 text-amber-100">
+                <span className="font-bold">
+                  {isAr
+                    ? `نسبة عمولة منصة ELSO (تلقائي حسب الكمية: ${qEstimate.autoCommissionPct}%)`
+                    : `ELSO Commission % (auto by volume: ${qEstimate.autoCommissionPct}%)`}
+                </span>
+                <span className="text-[10px] text-white/60">
+                  {isAr ? '<20 طن: 5% · 20–100 طن: 3% · >100 طن: 2%' : '<20t: 5% · 20–100t: 3% · >100t: 2%'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="admin-quick-comm-pct" className="text-[10px] text-white/75 font-semibold">
+                  {isAr ? 'تعديل يدوي (%):' : 'Override (%):'}
+                </label>
+                <input
+                  id="admin-quick-comm-pct"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.25"
+                  dir="ltr"
+                  value={qManualCommissionPct}
+                  onChange={(e) => setQManualCommissionPct(e.target.value)}
+                  placeholder={String(qEstimate.autoCommissionPct)}
+                  className="w-20 h-7 px-2 rounded-lg bg-[#042316] border border-amber-400/40 text-xs font-mono-tabular font-bold text-amber-200 placeholder:text-amber-200/50"
+                />
+                {qManualCommissionPct.trim() !== '' && (
+                  <button
+                    type="button"
+                    onClick={() => setQManualCommissionPct('')}
+                    className="h-7 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white cursor-pointer"
+                  >
+                    {isAr ? 'تلقائي' : 'Auto'}
+                  </button>
+                )}
+              </div>
+            </div>
+
             {/* Live Invoice Strip & Submit */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono-tabular text-emerald-100">
                 <span>
                   {isAr ? 'البضاعة:' : 'Goods:'} <strong>{formatUsd(qEstimate.goodsSubtotalUsd)}</strong>
                 </span>
+                {qEstimate.sortingWaxingCostSyp > 0 && (
+                  <span>
+                    {isAr ? 'فرز وتشميع:' : 'Sort/Wax:'}{' '}
+                    <strong>{formatSypPrice(qEstimate.sortingWaxingCostSyp, isAr)}</strong>
+                  </span>
+                )}
                 <span>
                   {isAr ? 'النقل:' : 'Ship:'} <strong>{formatUsd(qEstimate.shippingCostUsd)}</strong>
                 </span>
                 <span className="text-amber-200">
-                  {isAr ? 'تشغيل 2%:' : 'Fee 2%:'} <strong>{formatUsd(qEstimate.commission2PercentUsd)}</strong>
+                  {isAr
+                    ? `عمولة ${qEstimate.commissionPct}%${qEstimate.isManualCommission ? ' (يدوي)' : ''}:`
+                    : `Fee ${qEstimate.commissionPct}%:`}{' '}
+                  <strong>{formatUsd(qEstimate.commission2PercentUsd)}</strong>
                 </span>
                 <span className="text-emerald-300 font-extrabold text-xs">
                   {isAr ? 'الإجمالي:' : 'Total:'} {formatUsd(qEstimate.grandTotalUsd)} ({formatSypPrice(qEstimate.grandTotalSyp, isAr)})
@@ -1071,6 +1201,31 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                     </a>
                   );
                 })()}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setContractTarget({
+                      sourceType: 'market_order',
+                      sourceId: lastQuickSummary.orderId,
+                      referenceLabel: lastQuickSummary.orderId.slice(0, 10),
+                      partyName: lastQuickSummary.buyerName,
+                      partyPhone: lastQuickSummary.buyerPhone,
+                      cropOrItem: lastQuickSummary.cropLabel,
+                      quantityText: lastQuickSummary.quantityText,
+                      priceText: lastQuickSummary.priceText,
+                      commissionPct: lastQuickSummary.commissionPct,
+                      commissionAmountText: lastQuickSummary.commissionText,
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <FileSignature className="w-3.5 h-3.5" />
+                  <span>
+                    {signedSourceIds[lastQuickSummary.orderId]
+                      ? isAr ? 'عرض العقد الموقّع' : 'View Contract'
+                      : isAr ? 'عقد وتوقيع باللمس' : 'Sign Contract'}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setLastQuickSummary(null)}
@@ -1302,11 +1457,14 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                             {isAr ? 'الشحن:' : 'Ship:'} {formatUsd(order.shippingCostUsd)}
                           </span>
                         )}
-                        {typeof order.commission2PercentUsd === 'number' && (
-                          <span className="text-amber-200 font-bold">
-                            {isAr ? 'عمولة 2%:' : '2% Fee:'} {formatUsd(order.commission2PercentUsd)}
-                          </span>
-                        )}
+                        {typeof order.commission2PercentUsd === 'number' && (() => {
+                          const ordPct = inferCommissionPctFromOrder(order);
+                          return (
+                            <span className="text-amber-200 font-bold">
+                              {isAr ? `عمولة ${ordPct}%:` : `${ordPct}% Fee:`} {formatUsd(order.commission2PercentUsd)}
+                            </span>
+                          );
+                        })()}
                         {typeof order.grandTotalUsd === 'number' && (
                           <span className="text-emerald-300 font-extrabold">
                             {isAr ? 'الإجمالي:' : 'Total:'} {formatUsd(order.grandTotalUsd)}
@@ -1324,6 +1482,45 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ordPct = inferCommissionPctFromOrder(order);
+                        setContractTarget({
+                          sourceType: 'market_order',
+                          sourceId: order.id,
+                          referenceLabel: order.id.slice(0, 10),
+                          partyName: order.buyerName,
+                          partyPhone: order.buyerPhone,
+                          cropOrItem: `${isAr ? cropMeta.ar : cropMeta.en}${order.cropVariety ? ` (${order.cropVariety})` : ''}`,
+                          quantityText: qtyText,
+                          priceText:
+                            typeof order.grandTotalUsd === 'number' && order.grandTotalUsd > 0
+                              ? `${formatUsd(order.grandTotalUsd)} (${formatSypPrice(order.grandTotalSyp || order.estimatedTotalSyp, isAr)})`
+                              : order.estimatedTotalSyp > 0
+                                ? formatSypPrice(order.estimatedTotalSyp, isAr)
+                                : isAr ? 'حسب الاتفاق' : 'Negotiable',
+                          commissionPct: ordPct,
+                          commissionAmountText:
+                            typeof order.commission2PercentUsd === 'number' && order.commission2PercentUsd > 0
+                              ? `${formatUsd(order.commission2PercentUsd)}`
+                              : '',
+                        });
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer border transition-colors ${
+                        signedSourceIds[order.id]
+                          ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/35'
+                          : 'bg-amber-400/20 border-amber-400/50 text-amber-200 hover:bg-amber-400/35'
+                      }`}
+                      title={isAr ? 'عقد وساطة وتوقيع باللمس' : 'Brokerage Contract & Signature'}
+                    >
+                      <FileSignature className="w-3 h-3" />
+                      <span>
+                        {signedSourceIds[order.id]
+                          ? isAr ? 'موقّع' : 'Signed'
+                          : isAr ? 'عقد وتوقيع' : 'Contract'}
+                      </span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => void handleCopyText(orderSummaryText, order.id)}
@@ -1910,6 +2107,20 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
           </div>
         </div>
       )}
+
+      <BrokerageContractModal
+        isOpen={Boolean(contractTarget)}
+        lang={lang}
+        target={contractTarget}
+        onClose={() => setContractTarget(null)}
+        onSaved={(contract) =>
+          setSignedSourceIds((prev) => ({
+            ...prev,
+            [contract.sourceId]: contract.contractRef,
+          }))
+        }
+        onStatusMessage={onStatusMessage}
+      />
     </div>
   );
 };

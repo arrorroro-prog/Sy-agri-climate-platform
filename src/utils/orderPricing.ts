@@ -12,8 +12,50 @@ import { BUYER_SEASON_CROPS } from '../data/buyerSeasonsData';
 import { CROP_LABELS, getGovernorateById } from '../data/syriaData';
 import { formatSypPrice } from '../data/marketCrops';
 
+/** Fallback base rate (>100 tons tier). Use getTieredCommissionRate(totalTons) for order calculations. */
 export const PLATFORM_COMMISSION_RATE = 0.02;
+
+/**
+ * Automatic tiered ELSO platform commission by order weight in metric tons:
+ * - Less than 20 tons: 5%
+ * - 20 to 100 tons (inclusive): 3%
+ * - More than 100 tons: 2%
+ */
+export function getTieredCommissionPct(totalTons: number): number {
+  const tons = Number.isFinite(totalTons) && totalTons > 0 ? totalTons : 0;
+  if (tons > 100) return 2;
+  if (tons >= 20) return 3;
+  return 5;
+}
+
+export function getTieredCommissionRate(totalTons: number): number {
+  return getTieredCommissionPct(totalTons) / 100;
+}
+
+export function inferCommissionPctFromOrder(order: {
+  quantityKg?: number;
+  goodsSubtotalUsd?: number;
+  commission2PercentUsd?: number;
+}): number {
+  const goods = Number(order.goodsSubtotalUsd) || 0;
+  const comm = Number(order.commission2PercentUsd) || 0;
+  if (goods > 0 && comm > 0) {
+    const rawPct = (comm / goods) * 100;
+    const rounded = Math.round(rawPct * 100) / 100;
+    if (Number.isFinite(rounded) && rounded > 0 && rounded <= 100) {
+      return Number.isInteger(rounded) ? rounded : Number(rounded.toFixed(1));
+    }
+  }
+  const tons = (Number(order.quantityKg) || 0) / 1000;
+  return getTieredCommissionPct(tons);
+}
+
 export const ANNUAL_MARKETING_TARGET_TONS = 2000;
+/** Field-verified sorting, packing & waxing service fee from Latakia sorting centers */
+export const DEFAULT_SORTING_WAXING_SYP_PER_KG = 4;
+export const DEFAULT_SORTING_WAXING_SYP_PER_TON = 4000;
+/** Field-verified reference price for Abu Surra Extra Grade 1 (new SYP/kg) */
+export const CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG = 50;
 
 export const CROP_OPTIONS: CropType[] = ['citrus', 'olives', 'wheat', 'cotton', 'vegetables'];
 
@@ -25,28 +67,153 @@ export const CROP_TO_SEASON_ID: Partial<Record<CropType, string>> = {
 };
 
 export const CROP_FALLBACK_USD_PER_KG: Record<CropType, number> = {
-  citrus: 0.45,
+  citrus: 0.34,
   olives: 0.85,
   wheat: 0.32,
   cotton: 1.1,
   vegetables: 0.5,
 };
 
+export interface CitrusVarietyGuide {
+  id: string;
+  labelAr: string;
+  labelEn: string;
+  peakMonths: number[];
+  peakLabelAr: string;
+  peakLabelEn: string;
+  guidePriceSypKg?: number;
+  centersAr: string;
+}
+
+export const CITRUS_VARIETY_GUIDE: CitrusVarietyGuide[] = [
+  {
+    id: 'citrus_abu_surra',
+    labelAr: 'برتقال أبو صرة (نخب أول أكسترا)',
+    labelEn: 'Abu Surra Orange (Extra Grade 1)',
+    peakMonths: [12, 1],
+    peakLabelAr: 'الذروة حالياً (كانون الأول – كانون الثاني)',
+    peakLabelEn: 'Peak now (Dec – Jan)',
+    guidePriceSypKg: 50,
+    centersAr: 'البصة/الهنادة والبهلولية (اللاذقية)',
+  },
+  {
+    id: 'citrus_jaffa',
+    labelAr: 'برتقال يافاوي (شموطي)',
+    labelEn: 'Jaffa (Shamouti) Orange',
+    peakMonths: [2],
+    peakLabelAr: 'الذروة في شباط (الشهر 2)',
+    peakLabelEn: 'Peak in Feb (Month 2)',
+    centersAr: 'البصة/الهنادة والبهلولية (اللاذقية)',
+  },
+  {
+    id: 'citrus_valencia',
+    labelAr: 'برتقال فلنسيا',
+    labelEn: 'Valencia Orange',
+    peakMonths: [3],
+    peakLabelAr: 'الذروة في آذار (الشهر 3)',
+    peakLabelEn: 'Peak in Mar (Month 3)',
+    centersAr: 'البصة/الهنادة والبهلولية (اللاذقية)',
+  },
+  {
+    id: 'citrus_clementine',
+    labelAr: 'يوسفي (كليمنتين)',
+    labelEn: 'Mandarin (Clementine)',
+    peakMonths: [11, 12, 1],
+    peakLabelAr: 'الذروة في تشرين الثاني – كانون الثاني',
+    peakLabelEn: 'Peak Nov – Jan',
+    centersAr: 'البصة/الهنادة والبهلولية (اللاذقية)',
+  },
+  {
+    id: 'lemon',
+    labelAr: 'ليمون حامض',
+    labelEn: 'Lemon',
+    peakMonths: [11, 12, 1, 2],
+    peakLabelAr: 'الذروة الشتوية (تشرين الثاني – شباط)',
+    peakLabelEn: 'Winter peak (Nov – Feb)',
+    centersAr: 'البصة/الهنادة والبهلولية (اللاذقية)',
+  },
+  {
+    id: 'citrus_grapefruit',
+    labelAr: 'كريفون',
+    labelEn: 'Grapefruit',
+    peakMonths: [12, 1, 2],
+    peakLabelAr: 'الذروة الشتوية (كانون الأول – شباط)',
+    peakLabelEn: 'Winter peak (Dec – Feb)',
+    centersAr: 'البصة/الهنادة والبهلولية (اللاذقية)',
+  },
+];
+
 export const CROP_VARIETY_PRESETS: Record<CropType, string[]> = {
-  citrus: ['يافاوي', 'فالنسيا (صيفي)', 'أبو صرة', 'كلامنتينا', 'ليمون حامض'],
-  olives: ['صوراني', 'خضيري', 'دعيبلي', 'زيتي', 'أبو شوكة'],
+  citrus: [
+    'برتقال أبو صرة (نخب أول أكسترا)',
+    'برتقال يافاوي (شموطي)',
+    'برتقال فلنسيا',
+    'يوسفي (كليمنتين)',
+    'ليمون حامض',
+    'كريفون',
+  ],
+  olives: ['زيتون مائدة', 'زيت زيتون', 'صوراني', 'خضيري', 'دعيبلي', 'زيتي', 'أبو شوكة'],
   wheat: ['قمح قاسي', 'قمح طري', 'شعير علفي'],
   cotton: ['قطن محلوج', 'قطن بذور', 'قطن نخب أول'],
-  vegetables: ['بندورة بيوت محمية', 'بطاطا مالحة', 'خيار محمي', 'باذنجان', 'فليفلة'],
+  vegetables: [
+    'بندورة بيوت محمية',
+    'بطاطا مالحة',
+    'خيار محمي',
+    'كوسا',
+    'باذنجان',
+    'فليفلة',
+    'ثوم',
+    'تفاح (ستاركن / غولدن)',
+    'عنب',
+    'رمان',
+    'تين',
+    'فستق حلبي',
+  ],
 };
 
-export const PACKAGING_OPTIONS: Array<{ value: string; ar: string; en: string }> = [
+export interface PackagingOption {
+  value: string;
+  ar: string;
+  en: string;
+  /** Net produce weight inside one crate/box (kg) */
+  netWeightKg?: number;
+  /** Empty crate/packaging tare weight (kg) */
+  tareWeightKg?: number;
+}
+
+export const PACKAGING_OPTIONS: PackagingOption[] = [
+  {
+    value: 'عبوة 5 كغ (فارغ 0.3 كغ)',
+    ar: 'عبوة 5 كغ (الوزن الفارغ 0.3 كغ / 300 غ)',
+    en: '5 kg Crate (Tare: 0.3 kg / 300 g)',
+    netWeightKg: 5,
+    tareWeightKg: 0.3,
+  },
+  {
+    value: 'عبوة 9 كغ (فارغ 0.8 كغ)',
+    ar: 'عبوة 9 كغ (الوزن الفارغ 0.8 كغ / 800 غ)',
+    en: '9 kg Crate (Tare: 0.8 kg / 800 g)',
+    netWeightKg: 9,
+    tareWeightKg: 0.8,
+  },
+  {
+    value: 'عبوة 12 كغ (فارغ 0.95 كغ)',
+    ar: 'عبوة 12 كغ (الوزن الفارغ 0.95 كغ / 950 غ)',
+    en: '12 kg Crate (Tare: 0.95 kg / 950 g)',
+    netWeightKg: 12,
+    tareWeightKg: 0.95,
+  },
   { value: 'صناديق بلاستيكية', ar: 'صناديق بلاستيكية (براد/سوق)', en: 'Plastic Crates' },
   { value: 'كرتون تصدير', ar: 'كرتون تصدير مفرّز', en: 'Export Cartons' },
   { value: 'أكياس خيش / نايلون', ar: 'أكياس خيش / نايلون', en: 'Burlap / Mesh Bags' },
   { value: 'صب / دوكما', ar: 'صب / دوكما (للمصانع)', en: 'Bulk / Loose' },
   { value: 'براميل / عبوات معبأة', ar: 'براميل / عبوات معبأة', en: 'Drums / Packed Units' },
 ];
+
+export function getPackagingOptionMeta(value?: string): PackagingOption | null {
+  if (!value) return null;
+  return PACKAGING_OPTIONS.find((p) => p.value === value) || null;
+}
 
 export const QUALITY_GRADE_META: Record<MarketQualityGrade, { ar: string; en: string }> = {
   grade_1: { ar: 'نخب أول', en: 'Grade 1' },
@@ -106,11 +273,28 @@ export function resolveReferenceUnitPrice(
   crop: CropType,
   governorateId: string,
   referencePrices: ReferencePriceRecord[],
-  exchangeRateSyp: number
+  exchangeRateSyp: number,
+  variety?: string
 ): { sypPerKg: number; usdPerKg: number; isLiveRef: boolean } {
   const safeRate =
     Number.isFinite(exchangeRateSyp) && exchangeRateSyp >= 1 ? exchangeRateSyp : 145;
-  const seasonId = CROP_TO_SEASON_ID[crop];
+  const varietyId =
+    crop === 'citrus' && variety
+      ? variety.includes('أبو صرة')
+        ? 'citrus_abu_surra'
+        : variety.includes('يافاوي') || variety.includes('شموطي')
+          ? 'citrus_jaffa'
+          : variety.includes('فلنسيا')
+            ? 'citrus_valencia'
+            : variety.includes('يوسفي') || variety.includes('كليمنتين')
+              ? 'citrus_clementine'
+              : variety.includes('ليمون')
+                ? 'lemon'
+                : variety.includes('كريفون')
+                  ? 'citrus_grapefruit'
+                  : null
+      : null;
+  const seasonId = varietyId || CROP_TO_SEASON_ID[crop];
   const seasonMeta = seasonId
     ? BUYER_SEASON_CROPS.find((c) => c.id === seasonId) || null
     : null;
@@ -122,6 +306,10 @@ export function resolveReferenceUnitPrice(
       (p.crop === targetExchangeId || p.crop === crop)
   );
   const matchedRef =
+    (varietyId
+      ? matchingRows.find((p) => p.crop === varietyId && p.governorateId === governorateId) ||
+        matchingRows.find((p) => p.crop === varietyId)
+      : null) ||
     matchingRows.find((p) => p.governorateId === governorateId) ||
     matchingRows[0] ||
     null;
@@ -130,6 +318,11 @@ export function resolveReferenceUnitPrice(
     const sypPerKg = Math.round(matchedRef.officialPriceSypKg);
     const usdPerKg = Number((sypPerKg / safeRate).toFixed(4));
     return { sypPerKg, usdPerKg, isLiveRef: true };
+  }
+  if (typeof seasonMeta?.fallbackPriceSypPerKg === 'number' && seasonMeta.fallbackPriceSypPerKg > 0) {
+    const sypPerKg = Math.round(seasonMeta.fallbackPriceSypPerKg);
+    const usdPerKg = Number((sypPerKg / safeRate).toFixed(4));
+    return { sypPerKg, usdPerKg, isLiveRef: false };
   }
   const usdPerKg =
     seasonMeta?.fallbackPriceUsdPerKg ?? CROP_FALLBACK_USD_PER_KG[crop];
@@ -149,6 +342,12 @@ export function computeFlexibleOrderFinancials(params: {
   exchangeRateSyp: number;
   costPerTonUsd: number;
   isSelfPickup: boolean;
+  /** Optional sorting, packing & waxing service fee (default 0 if omitted; 4 SYP/kg for citrus) */
+  sortingWaxingSypPerKg?: number;
+  /** Optional selected packaging option value to compute crate count, tare & gross weight */
+  packagingType?: string;
+  /** Optional manual commission percentage override (0-100) for Super Admin */
+  manualCommissionPct?: number;
 }) {
   const safeRate =
     Number.isFinite(params.exchangeRateSyp) && params.exchangeRateSyp >= 1
@@ -158,13 +357,25 @@ export function computeFlexibleOrderFinancials(params: {
     Number.isFinite(params.quantityValue) && params.quantityValue > 0
       ? params.quantityValue
       : 0;
+  const packMeta = getPackagingOptionMeta(params.packagingType);
+  const boxNetKg = packMeta?.netWeightKg ?? 20;
   const totalKg =
     params.quantityUnit === 'ton'
       ? validQty * 1000
       : params.quantityUnit === 'box'
-        ? validQty * 20
+        ? validQty * boxNetKg
         : validQty;
   const totalTons = totalKg / 1000;
+
+  const estimatedCrates =
+    packMeta?.netWeightKg && totalKg > 0
+      ? Math.ceil(totalKg / packMeta.netWeightKg)
+      : 0;
+  const tareWeightKg =
+    packMeta?.tareWeightKg && estimatedCrates > 0
+      ? Number((estimatedCrates * packMeta.tareWeightKg).toFixed(2))
+      : 0;
+  const grossWeightKg = Number((totalKg + tareWeightKg).toFixed(2));
 
   let minUsdPerKg = params.refUsdPerKg;
   let maxUsdPerKg = params.refUsdPerKg;
@@ -200,6 +411,15 @@ export function computeFlexibleOrderFinancials(params: {
   const goodsSubtotalUsd = Number((totalKg * effectiveUsdPerKg).toFixed(2));
   const goodsSubtotalSyp = Math.round(totalKg * effectiveSypPerKg);
 
+  const safeSortingSypPerKg =
+    typeof params.sortingWaxingSypPerKg === 'number' &&
+    Number.isFinite(params.sortingWaxingSypPerKg) &&
+    params.sortingWaxingSypPerKg > 0
+      ? params.sortingWaxingSypPerKg
+      : 0;
+  const sortingWaxingCostSyp = Math.round(totalKg * safeSortingSypPerKg);
+  const sortingWaxingCostUsd = Number((sortingWaxingCostSyp / safeRate).toFixed(2));
+
   const unitShipUsd = params.isSelfPickup ? 0 : Math.max(0, params.costPerTonUsd);
   const shippingCostUsd =
     totalTons > 0 && !params.isSelfPickup
@@ -207,24 +427,48 @@ export function computeFlexibleOrderFinancials(params: {
       : 0;
   const shippingCostSyp = Math.round(shippingCostUsd * safeRate);
 
+  const autoCommissionPct = getTieredCommissionPct(totalTons);
+  const hasValidManualPct =
+    typeof params.manualCommissionPct === 'number' &&
+    Number.isFinite(params.manualCommissionPct) &&
+    params.manualCommissionPct >= 0 &&
+    params.manualCommissionPct <= 100;
+  const commissionPct = hasValidManualPct
+    ? Math.round((params.manualCommissionPct as number) * 100) / 100
+    : autoCommissionPct;
+  const commissionRate = commissionPct / 100;
+  const isManualCommission = hasValidManualPct;
+
   const commission2PercentUsd = Number(
-    (goodsSubtotalUsd * PLATFORM_COMMISSION_RATE).toFixed(2)
+    (goodsSubtotalUsd * commissionRate).toFixed(2)
   );
-  const commission2PercentSyp = Math.round(
-    goodsSubtotalSyp * PLATFORM_COMMISSION_RATE
-  );
+  const commission2PercentSyp = Math.round(goodsSubtotalSyp * commissionRate);
 
   const grandTotalUsd = Number(
-    (goodsSubtotalUsd + shippingCostUsd + commission2PercentUsd).toFixed(2)
+    (
+      goodsSubtotalUsd +
+      sortingWaxingCostUsd +
+      shippingCostUsd +
+      commission2PercentUsd
+    ).toFixed(2)
   );
   const grandTotalSyp =
-    goodsSubtotalSyp + shippingCostSyp + commission2PercentSyp;
+    goodsSubtotalSyp +
+    sortingWaxingCostSyp +
+    shippingCostSyp +
+    commission2PercentSyp;
 
   return {
     validQty,
     totalKg,
     totalTons,
     safeRate,
+    estimatedCrates,
+    tareWeightKg,
+    grossWeightKg,
+    sortingWaxingSypPerKg: safeSortingSypPerKg,
+    sortingWaxingCostSyp,
+    sortingWaxingCostUsd,
     minUsdPerKg: Number(minUsdPerKg.toFixed(4)),
     maxUsdPerKg: Number(maxUsdPerKg.toFixed(4)),
     minSypPerKg,
@@ -236,6 +480,10 @@ export function computeFlexibleOrderFinancials(params: {
     goodsSubtotalSyp,
     shippingCostUsd,
     shippingCostSyp,
+    commissionPct,
+    autoCommissionPct,
+    commissionRate,
+    isManualCommission,
     commission2PercentUsd,
     commission2PercentSyp,
     grandTotalUsd,
@@ -279,7 +527,18 @@ export function buildOrderWhatsAppSummary(
     lines.push(`• درجة الفرز: ${QUALITY_GRADE_META[order.qualityGrade].ar}`);
   }
   if (order.packagingType) {
-    lines.push(`• التعبئة: ${order.packagingType}`);
+    const packMeta = getPackagingOptionMeta(order.packagingType);
+    const totalKg = Number(order.quantityKg) || 0;
+    if (packMeta?.netWeightKg && packMeta?.tareWeightKg && totalKg > 0) {
+      const crates = Math.ceil(totalKg / packMeta.netWeightKg);
+      const tareKg = Number((crates * packMeta.tareWeightKg).toFixed(2));
+      const grossKg = Number((totalKg + tareKg).toFixed(2));
+      lines.push(
+        `• التعبئة: ${packMeta.ar} (~${crates} عبوة · وزن فارغ ${tareKg} كغ · قائم ${grossKg} كغ)`
+      );
+    } else {
+      lines.push(`• التعبئة: ${order.packagingType}`);
+    }
   }
   if (order.pickupDateTime) {
     lines.push(`• موعد الاستلام: ${order.pickupDateTime.replace('T', ' ')}`);
@@ -321,8 +580,9 @@ export function buildOrderWhatsAppSummary(
     lines.push(
       `• أجرة النقل: ${formatUsd(order.shippingCostUsd || 0)} (${formatSypPrice(order.shippingCostSyp || 0, true)})`
     );
+    const appliedPct = inferCommissionPctFromOrder(order);
     lines.push(
-      `• رسوم التشغيل والتنسيق (2%): ${formatUsd(order.commission2PercentUsd || 0)}`
+      `• عمولة منصة ELSO والتنسيق (${appliedPct}%): ${formatUsd(order.commission2PercentUsd || 0)} (${formatSypPrice(order.commission2PercentSyp || 0, true)})`
     );
     lines.push(
       `• *الإجمالي التقديري: ${formatUsd(order.grandTotalUsd || 0)}* (${formatSypPrice(order.grandTotalSyp || 0, true)})`

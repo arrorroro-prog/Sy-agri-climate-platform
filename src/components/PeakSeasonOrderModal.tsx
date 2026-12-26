@@ -47,6 +47,8 @@ import {
 import {
   CROP_OPTIONS,
   CROP_VARIETY_PRESETS,
+  DEFAULT_SORTING_WAXING_SYP_PER_KG,
+  DEFAULT_SORTING_WAXING_SYP_PER_TON,
   PACKAGING_OPTIONS,
   PRICE_VALIDITY_META,
   PRICING_MODE_META,
@@ -123,6 +125,7 @@ export const PeakSeasonOrderModal: React.FC<PeakSeasonOrderModalProps> = ({
   // Specs & Schedule
   const [qualityGrade, setQualityGrade] = useState<MarketQualityGrade>('grade_1');
   const [packagingType, setPackagingType] = useState<string>(PACKAGING_OPTIONS[0].value);
+  const [includeSortingWaxing, setIncludeSortingWaxing] = useState<boolean>(true);
   const [pickupDateTime, setPickupDateTime] = useState<string>('');
 
   // Shipping & Recurring Contract
@@ -251,16 +254,17 @@ export const PeakSeasonOrderModal: React.FC<PeakSeasonOrderModalProps> = ({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
-  // Resolve reference price per kg from live Firestore referencePrices or fallback
+  // Resolve reference price per kg from live Firestore referencePrices or field-verified fallback (50 SYP/kg citrus)
   const resolvedRefPrice = useMemo(
     () =>
       resolveReferenceUnitPrice(
         crop,
         governorateId,
         referencePrices,
-        safeExchangeRate
+        safeExchangeRate,
+        cropVariety
       ),
-    [crop, governorateId, referencePrices, safeExchangeRate]
+    [crop, governorateId, referencePrices, safeExchangeRate, cropVariety]
   );
 
   // Pre-seed editable inputs when switching into fixed/range mode
@@ -312,6 +316,8 @@ export const PeakSeasonOrderModal: React.FC<PeakSeasonOrderModalProps> = ({
         exchangeRateSyp: safeExchangeRate,
         costPerTonUsd: matchedRoute?.costPerTonAvgUsd ?? 35,
         isSelfPickup: transportChoice === 'self_pickup',
+        sortingWaxingSypPerKg: includeSortingWaxing ? DEFAULT_SORTING_WAXING_SYP_PER_KG : 0,
+        packagingType,
       }),
     [
       quantityValue,
@@ -324,6 +330,8 @@ export const PeakSeasonOrderModal: React.FC<PeakSeasonOrderModalProps> = ({
       safeExchangeRate,
       matchedRoute,
       transportChoice,
+      includeSortingWaxing,
+      packagingType,
     ]
   );
 
@@ -523,11 +531,18 @@ export const PeakSeasonOrderModal: React.FC<PeakSeasonOrderModalProps> = ({
         `طلب ذاتي (${originGov.nameAr} ← ${destGov.nameAr})`,
         cleanVariety ? `الصنف: ${cleanVariety}` : '',
         `الفرز: ${QUALITY_GRADE_META[qualityGrade].ar}`,
+        estimate.sortingWaxingCostSyp > 0
+          ? `فرز وتشميع: ${DEFAULT_SORTING_WAXING_SYP_PER_KG} ل.س/كغ (${formatSypPrice(estimate.sortingWaxingCostSyp, true)})`
+          : '',
+        estimate.estimatedCrates > 0
+          ? `${estimate.estimatedCrates} عبوة · فارغ ${estimate.tareWeightKg} كغ`
+          : '',
         `النقل: ${
           transportChoice === 'self_pickup'
             ? 'استلام ذاتي'
             : selectedTransportPartner?.displayName || 'تنسيق ELSO'
         }`,
+        `عمولة المنصة: ${estimate.commissionPct}%`,
         recurringVal !== 'none' ? RECURRING_META[recurringVal].ar : '',
       ]
         .filter(Boolean)
@@ -1333,6 +1348,29 @@ export const PeakSeasonOrderModal: React.FC<PeakSeasonOrderModalProps> = ({
                         />
                       </div>
                     </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px]">
+                      <label className="inline-flex items-center gap-2 font-bold text-emerald-100 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={includeSortingWaxing}
+                          onChange={(e) => setIncludeSortingWaxing(e.target.checked)}
+                          className="w-3.5 h-3.5 accent-emerald-400 rounded"
+                        />
+                        <span>
+                          {isAr
+                            ? `إضافة خدمة الفرز والتوضيب والتشميع (${DEFAULT_SORTING_WAXING_SYP_PER_KG} ل.س/كغ · ${DEFAULT_SORTING_WAXING_SYP_PER_TON.toLocaleString('en-US')} ل.س/طن)`
+                            : `Include sorting, packing & waxing (${DEFAULT_SORTING_WAXING_SYP_PER_KG} SYP/kg)`}
+                        </span>
+                      </label>
+                      {estimate.estimatedCrates > 0 && (
+                        <span className="font-mono-tabular font-bold text-amber-200">
+                          {isAr
+                            ? `~${estimate.estimatedCrates.toLocaleString('en-US')} عبوة · فارغ: ${estimate.tareWeightKg} كغ · إجمالي قائم: ${estimate.grossWeightKg.toLocaleString('en-US')} كغ`
+                            : `~${estimate.estimatedCrates} crates · Tare: ${estimate.tareWeightKg} kg · Gross: ${estimate.grossWeightKg} kg`}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Section 4: Shipping, Transport Partner & Recurring Contract */}
@@ -1569,6 +1607,22 @@ export const PeakSeasonOrderModal: React.FC<PeakSeasonOrderModalProps> = ({
                         </span>
                       </div>
 
+                      {estimate.sortingWaxingCostSyp > 0 && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-white/80">
+                            {isAr
+                              ? `الفرز والتوضيب والتشميع (${DEFAULT_SORTING_WAXING_SYP_PER_KG} ل.س/كغ)`
+                              : `Sorting, Packing & Waxing (${DEFAULT_SORTING_WAXING_SYP_PER_KG} SYP/kg)`}
+                          </span>
+                          <span className="font-mono-tabular font-bold text-white">
+                            {formatUsd(estimate.sortingWaxingCostUsd)}{' '}
+                            <span className="text-white/60 text-[11px]">
+                              ({formatSypPrice(estimate.sortingWaxingCostSyp, isAr)})
+                            </span>
+                          </span>
+                        </div>
+                      )}
+
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-white/80">
                           {transportChoice === 'self_pickup'
@@ -1589,13 +1643,20 @@ export const PeakSeasonOrderModal: React.FC<PeakSeasonOrderModalProps> = ({
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-white/80">
-                          {isAr
-                            ? 'رسوم التشغيل والتنسيق التجاري (2%)'
-                            : 'Operational & Coordination Fee (2%)'}
-                        </span>
-                        <span className="font-mono-tabular font-bold text-emerald-300">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-col">
+                          <span className="text-white/80">
+                            {isAr
+                              ? `عمولة منصة ELSO والتنسيق التجاري (${estimate.commissionPct}%)`
+                              : `ELSO Platform & Coordination Fee (${estimate.commissionPct}%)`}
+                          </span>
+                          <span className="text-[10px] text-emerald-200/70">
+                            {isAr
+                              ? 'شرائح العمولة حسب الكمية: أقل من 20 طن (5%) · 20–100 طن (3%) · أكثر من 100 طن (2%)'
+                              : 'Tiered by volume: <20t (5%) · 20–100t (3%) · >100t (2%)'}
+                          </span>
+                        </div>
+                        <span className="font-mono-tabular font-bold text-emerald-300 shrink-0">
                           {formatUsd(estimate.commission2PercentUsd)}{' '}
                           <span className="text-emerald-200/70 text-[11px]">
                             ({formatSypPrice(estimate.commission2PercentSyp, isAr)})
