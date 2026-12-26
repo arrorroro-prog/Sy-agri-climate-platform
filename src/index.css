@@ -140,3 +140,60 @@
   color: #6EE7B7 !important;
 }
 
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  body.elso-printing-contract > *:not(.elso-print-modal-root) {
+    display: none !important;
+  }
+
+  body.elso-printing-contract {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.elso-printing-contract .elso-print-modal-root {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    backdrop-filter: none !important;
+  }
+
+  body.elso-printing-contract .elso-print-modal-card {
+    max-width: none !important;
+    width: 100% !important;
+    max-height: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    margin: 0 !important;
+  }
+
+  body.elso-printing-contract .elso-print-sheet {
+    max-width: none !important;
+    width: 100% !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .elso-no-print {
+    display: none !important;
+  }
+}
+
+

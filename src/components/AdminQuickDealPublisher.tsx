@@ -19,6 +19,7 @@ import {
   MessageCircle,
   Phone,
   Plus,
+  Printer,
   RefreshCw,
   Save,
   ShieldCheck,
@@ -41,6 +42,11 @@ import { buildWhatsAppUrl } from '../utils/imageCompress';
 import { downloadCsvUtf8Bom, getDamascusDateStamp } from '../utils/csvExport';
 import { getTieredCommissionPct } from '../utils/orderPricing';
 import { BrokerageContractModal } from './BrokerageContractModal';
+import {
+  PrintableBrokerageContractModal,
+  PrintableBrokerageDealData,
+  extractDealDateIso,
+} from './PrintableBrokerageContractModal';
 
 interface AdminQuickDealPublisherProps {
   lang: Language;
@@ -213,6 +219,7 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
   const [commStatusDrafts, setCommStatusDrafts] = useState<Record<string, DealCommissionStatus>>({});
   const [contractTarget, setContractTarget] = useState<BrokerageContractTarget | null>(null);
   const [signedSourceIds, setSignedSourceIds] = useState<Record<string, string>>({});
+  const [printableDeal, setPrintableDeal] = useState<PrintableBrokerageDealData | null>(null);
 
   const handleDealTypeChange = (nextType: DealTicketType) => {
     setDealType(nextType);
@@ -1230,6 +1237,42 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
                   : isAr ? 'عقد وساطة وتوقيع' : 'Sign Contract'}
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const tons =
+                  lastCreatedTicket.quantityUnit === 'ton'
+                    ? lastCreatedTicket.quantityValue
+                    : lastCreatedTicket.quantityUnit === 'kg'
+                      ? lastCreatedTicket.quantityValue / 1000
+                      : 0;
+                const gov = getGovernorateById(lastCreatedTicket.governorateId);
+                const govLabel = `${isAr ? gov.nameAr : gov.nameEn}${lastCreatedTicket.regionName ? ` — ${lastCreatedTicket.regionName}` : ''}`;
+                const totalUsd = Number(lastCreatedTicket.contractValueUsd) || 0;
+                const rawPrice = Number(String(lastCreatedTicket.guidePrice || '').replace(/[^\d.]/g, ''));
+                const looksUsd = totalUsd > 0 || /\$|USD/i.test(String(lastCreatedTicket.guidePrice || ''));
+                setPrintableDeal({
+                  referenceLabel: lastCreatedTicket.dealCode,
+                  contractDate: extractDealDateIso(lastCreatedTicket.createdAt),
+                  governorateName: govLabel,
+                  cropAndVariety: lastCreatedTicket.itemSpecs,
+                  quantityTons: tons,
+                  priceCurrency: looksUsd ? 'USD' : 'SYP',
+                  pricePerTon: totalUsd > 0 && tons > 0 ? totalUsd / tons : Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0,
+                  pricePerTonText: lastCreatedTicket.guidePrice,
+                  totalValueOverride: totalUsd > 0 ? totalUsd : undefined,
+                  commissionPctOverride: getAutoTicketCommissionPct(lastCreatedTicket),
+                  secondPartyName: lastCreatedTicket.ownerName,
+                  secondPartyRole: lastCreatedTicket.dealType === 'crop_demand' ? 'merchant' : 'sorting_center',
+                  secondPartyAddress: govLabel,
+                });
+              }}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Printer className="w-4 h-4 shrink-0" />
+              <span>{isAr ? 'إنشاء وطباعة عقد وساطة' : 'Print Brokerage Contract'}</span>
+            </button>
           </div>
         </div>
       )}
@@ -1485,6 +1528,40 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
                       </button>
                       <button
                         type="button"
+                        onClick={() => {
+                          const tons =
+                            ticket.quantityUnit === 'ton'
+                              ? ticket.quantityValue
+                              : ticket.quantityUnit === 'kg'
+                                ? ticket.quantityValue / 1000
+                                : 0;
+                          const govLabel = `${isAr ? gov.nameAr : gov.nameEn}${ticket.regionName ? ` — ${ticket.regionName}` : ''}`;
+                          const totalUsd = Number(ticket.contractValueUsd) || 0;
+                          const rawPrice = Number(String(ticket.guidePrice || '').replace(/[^\d.]/g, ''));
+                          const looksUsd = totalUsd > 0 || /\$|USD/i.test(String(ticket.guidePrice || ''));
+                          setPrintableDeal({
+                            referenceLabel: ticket.dealCode,
+                            contractDate: extractDealDateIso(ticket.createdAt),
+                            governorateName: govLabel,
+                            cropAndVariety: ticket.itemSpecs,
+                            quantityTons: tons,
+                            priceCurrency: looksUsd ? 'USD' : 'SYP',
+                            pricePerTon: totalUsd > 0 && tons > 0 ? totalUsd / tons : Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0,
+                            pricePerTonText: ticket.guidePrice,
+                            totalValueOverride: totalUsd > 0 ? totalUsd : undefined,
+                            commissionPctOverride: Number(getDraftPct(ticket)) || getAutoTicketCommissionPct(ticket),
+                            secondPartyName: ticket.ownerName,
+                            secondPartyRole: ticket.dealType === 'crop_demand' ? 'merchant' : 'sorting_center',
+                            secondPartyAddress: govLabel,
+                          });
+                        }}
+                        className="px-2.5 py-2 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer border bg-amber-400/20 hover:bg-amber-400/35 border-amber-400/50 text-amber-200 transition-colors"
+                      >
+                        <Printer className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'إنشاء وطباعة عقد وساطة' : 'Print Contract'}</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() =>
                           void copyText(
                             buildPartnerWhatsAppTemplate(ticket),
@@ -1710,6 +1787,13 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
           }))
         }
         onStatusMessage={onStatusMessage}
+      />
+
+      <PrintableBrokerageContractModal
+        isOpen={Boolean(printableDeal)}
+        lang={lang}
+        deal={printableDeal}
+        onClose={() => setPrintableDeal(null)}
       />
     </div>
   );

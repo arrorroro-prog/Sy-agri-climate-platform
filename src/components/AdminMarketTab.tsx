@@ -15,6 +15,7 @@ import {
   Package,
   PhoneCall,
   Plus,
+  Printer,
   Repeat,
   Scale,
   Sprout,
@@ -75,6 +76,11 @@ import {
   resolveReferenceUnitPrice,
 } from '../utils/orderPricing';
 import { BrokerageContractModal } from './BrokerageContractModal';
+import {
+  PrintableBrokerageContractModal,
+  PrintableBrokerageDealData,
+  extractDealDateIso,
+} from './PrintableBrokerageContractModal';
 
 interface AdminMarketTabProps {
   lang: Language;
@@ -157,6 +163,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   const [lastSummaryCopied, setLastSummaryCopied] = useState(false);
   const [contractTarget, setContractTarget] = useState<BrokerageContractTarget | null>(null);
   const [signedSourceIds, setSignedSourceIds] = useState<Record<string, string>>({});
+  const [printableDeal, setPrintableDeal] = useState<PrintableBrokerageDealData | null>(null);
 
   useEffect(() => {
     if (!quickOpen) return;
@@ -1527,6 +1534,44 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => {
+                        const tons = order.quantityKg > 0 ? order.quantityKg / 1000 : 0;
+                        const govName = isAr ? getGovernorateById(order.governorateId).nameAr : getGovernorateById(order.governorateId).nameEn;
+                        const cropFull = `${isAr ? cropMeta.ar : cropMeta.en}${order.cropVariety ? ` (${order.cropVariety})` : ''}`;
+                        const goodsUsd = Number(order.goodsSubtotalUsd) || 0;
+                        const unitSypKg = Number(order.unitPriceSypKg) || 0;
+                        const useUsd = goodsUsd > 0 && tons > 0;
+                        const pricePerTon = useUsd
+                          ? goodsUsd / tons
+                          : unitSypKg > 0
+                            ? unitSypKg * 1000
+                            : tons > 0 && Number(order.estimatedTotalSyp) > 0
+                              ? Number(order.estimatedTotalSyp) / tons
+                              : 0;
+                        const ordPct = inferCommissionPctFromOrder(order);
+                        setPrintableDeal({
+                          referenceLabel: `ELSO-ORD-${order.id.slice(0, 6).toUpperCase()}`,
+                          contractDate: extractDealDateIso(order.createdAt),
+                          governorateName: `${govName}${order.regionName ? ` — ${order.regionName}` : ''}`,
+                          cropAndVariety: cropFull,
+                          quantityTons: tons,
+                          priceCurrency: useUsd ? 'USD' : 'SYP',
+                          pricePerTon,
+                          totalValueOverride: useUsd ? goodsUsd : Number(order.estimatedTotalSyp) || 0,
+                          commissionPctOverride: ordPct,
+                          secondPartyName: order.buyerName || order.sellerName || '',
+                          secondPartyRole: 'merchant',
+                          secondPartyAddress: `${govName}${order.regionName ? ` — ${order.regionName}` : ''}`,
+                        });
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-400/20 hover:bg-emerald-400/35 border border-emerald-300/50 text-emerald-100 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      title={isAr ? 'إنشاء وطباعة عقد وساطة' : 'Create & Print Brokerage Contract'}
+                    >
+                      <Printer className="w-3 h-3 shrink-0" />
+                      <span>{isAr ? 'إنشاء وطباعة عقد وساطة' : 'Print Contract'}</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => void handleCopyText(orderSummaryText, order.id)}
                       className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                       title={isAr ? 'نسخ ملخص واتساب' : 'Copy WhatsApp summary'}
@@ -2027,6 +2072,41 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                   <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
                     <button
                       type="button"
+                      onClick={() => {
+                        const tons = Number(item.quantityTons) || 0;
+                        const govName = isAr ? gov.nameAr : gov.nameEn;
+                        const priceKgSyp = Number(item.pricePerKgSyp) || 0;
+                        const rawNumeric = Number(String(item.pricePerTon || '').replace(/[^\d.]/g, ''));
+                        const looksUsd = /\$|USD/i.test(String(item.pricePerTon || ''));
+                        const useUsd = looksUsd && Number.isFinite(rawNumeric) && rawNumeric > 0;
+                        const pricePerTon = useUsd
+                          ? rawNumeric
+                          : priceKgSyp > 0
+                            ? priceKgSyp * 1000
+                            : Number.isFinite(rawNumeric) && rawNumeric > 0
+                              ? rawNumeric
+                              : 0;
+                        setPrintableDeal({
+                          referenceLabel: item.dealCode || `ELSO-MKT-${item.id.slice(0, 6).toUpperCase()}`,
+                          contractDate: extractDealDateIso(item.createdAt),
+                          governorateName: `${govName}${item.regionName ? ` — ${item.regionName}` : ''}`,
+                          cropAndVariety: isAr ? meta.ar : meta.en,
+                          quantityTons: tons,
+                          priceCurrency: useUsd ? 'USD' : 'SYP',
+                          pricePerTon,
+                          pricePerTonText: item.pricePerTon || '',
+                          secondPartyName: item.isAdminVerifiedDeal ? '' : item.sellerName || '',
+                          secondPartyRole: isDemand ? 'merchant' : 'sorting_center',
+                          secondPartyAddress: `${govName}${item.regionName ? ` — ${item.regionName}` : ''}`,
+                        });
+                      }}
+                      className="px-3 py-2 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap border bg-emerald-400/20 hover:bg-emerald-400/35 text-emerald-100 border-emerald-300/50 transition-colors"
+                    >
+                      <Printer className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'إنشاء وطباعة عقد وساطة' : 'Print Contract'}</span>
+                    </button>
+                    <button
+                      type="button"
                       disabled={isBusy}
                       onClick={() => void handleToggleFeatured(item)}
                       className={`px-3 py-2 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 whitespace-nowrap border transition-colors ${
@@ -2124,6 +2204,13 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
           }))
         }
         onStatusMessage={onStatusMessage}
+      />
+
+      <PrintableBrokerageContractModal
+        isOpen={Boolean(printableDeal)}
+        lang={lang}
+        deal={printableDeal}
+        onClose={() => setPrintableDeal(null)}
       />
     </div>
   );
