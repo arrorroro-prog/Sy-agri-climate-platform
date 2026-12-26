@@ -147,6 +147,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
     buyerPhone: string;
     buyerName: string;
     cropLabel: string;
+    quantityTons: number;
     quantityText: string;
     priceText: string;
     commissionPct: number;
@@ -397,6 +398,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
         buyerPhone: cleanPhone,
         buyerName: cleanBuyer,
         cropLabel,
+        quantityTons: qEstimate.totalTons,
         quantityText: qtyLabel,
         priceText: priceLabel,
         commissionPct: qEstimate.commissionPct,
@@ -1211,6 +1213,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                       partyName: lastQuickSummary.buyerName,
                       partyPhone: lastQuickSummary.buyerPhone,
                       cropOrItem: lastQuickSummary.cropLabel,
+                      quantityTons: lastQuickSummary.quantityTons,
                       quantityText: lastQuickSummary.quantityText,
                       priceText: lastQuickSummary.priceText,
                       commissionPct: lastQuickSummary.commissionPct,
@@ -1493,6 +1496,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                           partyName: order.buyerName,
                           partyPhone: order.buyerPhone,
                           cropOrItem: `${isAr ? cropMeta.ar : cropMeta.en}${order.cropVariety ? ` (${order.cropVariety})` : ''}`,
+                          quantityTons: order.quantityKg > 0 ? order.quantityKg / 1000 : 0,
                           quantityText: qtyText,
                           priceText:
                             typeof order.grandTotalUsd === 'number' && order.grandTotalUsd > 0

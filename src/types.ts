@@ -648,15 +648,19 @@ export interface SeasonalMissionRecord {
   updatedAt?: unknown;
 }
 
-export type BrokerageContractSourceType = 'market_order' | 'deal_ticket';
+export type BrokerageContractSourceType = 'market_order' | 'deal_ticket' | 'standalone';
+export type BrokeragePartyRole = 'sorting_center' | 'merchant';
 
 export interface BrokerageContractTarget {
   sourceType: BrokerageContractSourceType;
   sourceId: string;
   referenceLabel?: string;
+  firstPartyName?: string;
   partyName: string;
+  partyRole?: BrokeragePartyRole;
   partyPhone: string;
   cropOrItem: string;
+  quantityTons?: number;
   quantityText: string;
   priceText: string;
   commissionPct?: number;
@@ -668,14 +672,19 @@ export interface BrokerageContractRecord {
   contractRef: string;
   sourceType: BrokerageContractSourceType;
   sourceId: string;
+  firstPartyName?: string;
   partyName: string;
+  partyRole?: BrokeragePartyRole;
   nationalId: string;
   partyPhone: string;
   cropOrItem: string;
+  quantityTons?: number;
   quantityText: string;
   priceText: string;
   commissionPct: number;
   commissionAmountText: string;
+  witnessOneName?: string;
+  witnessTwoName?: string;
   agreementText: string;
   signatureDataUrl: string;
   signedDate: string; // YYYY-MM-DD

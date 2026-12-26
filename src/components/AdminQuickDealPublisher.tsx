@@ -874,9 +874,32 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
                 : 'Admin Quick Deal Publisher'}
             </h3>
           </div>
-          <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-[11px] font-bold font-mono-tabular whitespace-nowrap">
-            ELSO-DEAL-XXX
-          </span>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setContractTarget({
+                  sourceType: 'standalone',
+                  sourceId: 'new-standalone',
+                  referenceLabel: isAr ? 'عقد جديد' : 'NEW-CONTRACT',
+                  partyName: '',
+                  partyRole: 'merchant',
+                  partyPhone: '',
+                  cropOrItem: '',
+                  quantityTons: 0,
+                  quantityText: '',
+                  priceText: '',
+                })
+              }
+              className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <FileSignature className="w-3.5 h-3.5 shrink-0" />
+              <span>{isAr ? 'عقد وساطة تجارية جديد' : 'New Brokerage Agreement'}</span>
+            </button>
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-[11px] font-bold font-mono-tabular whitespace-nowrap">
+              ELSO-DEAL-XXX
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1184,6 +1207,12 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
                   partyName: lastCreatedTicket.ownerName,
                   partyPhone: lastCreatedTicket.ownerPhone,
                   cropOrItem: lastCreatedTicket.itemSpecs,
+                  quantityTons:
+                    lastCreatedTicket.quantityUnit === 'ton'
+                      ? lastCreatedTicket.quantityValue
+                      : lastCreatedTicket.quantityUnit === 'kg'
+                        ? lastCreatedTicket.quantityValue / 1000
+                        : 0,
                   quantityText: `${lastCreatedTicket.quantityValue} ${formatUnitLabel(lastCreatedTicket.quantityUnit, isAr)}`,
                   priceText: lastCreatedTicket.guidePrice,
                   commissionPct: getAutoTicketCommissionPct(lastCreatedTicket),
@@ -1427,6 +1456,12 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
                             partyName: ticket.ownerName,
                             partyPhone: ticket.ownerPhone,
                             cropOrItem: ticket.itemSpecs,
+                            quantityTons:
+                              ticket.quantityUnit === 'ton'
+                                ? ticket.quantityValue
+                                : ticket.quantityUnit === 'kg'
+                                  ? ticket.quantityValue / 1000
+                                  : 0,
                             quantityText: `${ticket.quantityValue} ${formatUnitLabel(ticket.quantityUnit, isAr)}`,
                             priceText: ticket.guidePrice,
                             commissionPct: Number(getDraftPct(ticket)) || getAutoTicketCommissionPct(ticket),

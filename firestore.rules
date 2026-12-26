@@ -1595,24 +1595,29 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'contractRef', 'sourceType', 'sourceId', 'partyName', 'nationalId',
-          'partyPhone', 'cropOrItem', 'quantityText', 'priceText',
-          'commissionPct', 'commissionAmountText', 'agreementText',
-          'signatureDataUrl', 'signedDate', 'signedAtIso', 'createdByUid',
+          'contractRef', 'sourceType', 'sourceId', 'firstPartyName', 'partyName', 'partyRole',
+          'nationalId', 'partyPhone', 'cropOrItem', 'quantityTons', 'quantityText', 'priceText',
+          'commissionPct', 'commissionAmountText', 'witnessOneName', 'witnessTwoName',
+          'agreementText', 'signatureDataUrl', 'signedDate', 'signedAtIso', 'createdByUid',
           'createdAt', 'updatedAt'
         ])
         && data.contractRef is string && data.contractRef.size() >= 14 && data.contractRef.size() <= 32
         && data.contractRef.matches('^ELSO-CTR-[0-9]{4}-[A-Z0-9]{4,8}$')
-        && data.sourceType in ['market_order', 'deal_ticket']
+        && data.sourceType in ['market_order', 'deal_ticket', 'standalone']
         && isValidId(data.sourceId)
+        && (!('firstPartyName' in data) || (data.firstPartyName is string && data.firstPartyName.size() <= 120))
         && data.partyName is string && data.partyName.size() >= 2 && data.partyName.size() <= 120
+        && (!('partyRole' in data) || data.partyRole in ['sorting_center', 'merchant'])
         && data.nationalId is string && data.nationalId.size() >= 5 && data.nationalId.size() <= 32
         && data.partyPhone is string && data.partyPhone.size() <= 32
         && data.cropOrItem is string && data.cropOrItem.size() >= 1 && data.cropOrItem.size() <= 160
+        && (!('quantityTons' in data) || ((data.quantityTons is int || data.quantityTons is float) && data.quantityTons >= 0 && data.quantityTons <= 1000000))
         && data.quantityText is string && data.quantityText.size() >= 1 && data.quantityText.size() <= 80
         && data.priceText is string && data.priceText.size() >= 1 && data.priceText.size() <= 120
         && (data.commissionPct is int || data.commissionPct is float) && data.commissionPct >= 0.1 && data.commissionPct <= 100
         && data.commissionAmountText is string && data.commissionAmountText.size() <= 120
+        && (!('witnessOneName' in data) || (data.witnessOneName is string && data.witnessOneName.size() <= 120))
+        && (!('witnessTwoName' in data) || (data.witnessTwoName is string && data.witnessTwoName.size() <= 120))
         && data.agreementText is string && data.agreementText.size() >= 20 && data.agreementText.size() <= 2000
         && data.signatureDataUrl is string
         && data.signatureDataUrl.size() >= 30 && data.signatureDataUrl.size() <= 120000
