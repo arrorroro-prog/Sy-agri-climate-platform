@@ -78,7 +78,13 @@ import {
   fetchGovernorateForecast,
   getFrostPreventiveGuidance,
 } from './services/climateService';
-import { playNotificationChime } from './utils/audioAlert';
+import {
+  getGlobalSoundEnabled,
+  playMarketOpenTone,
+  playNotificationChime,
+  playSoftTick,
+  setGlobalSoundEnabled,
+} from './utils/audioAlert';
 import {
   ArrowDown,
   BookOpen,
@@ -86,6 +92,7 @@ import {
   CloudRain,
   Database,
   Home,
+  Lock,
   LogOut,
   MapPin,
   Megaphone,
@@ -108,9 +115,15 @@ import { ElsoSizingEngine } from './components/ElsoSizingEngine';
 import { ElsoApplicationType } from './data/elsoDataset';
 import { DirectMarketSection } from './components/DirectMarketSection';
 import { LiveDealActivityTicker } from './components/PublicDealActivityWidgets';
+import { HomeAudioBriefingCard } from './components/HomeAudioBriefingCard';
 import { FeaturedPartnerBanner } from './components/FeaturedPartnerBanner';
 import { B2BSupplyCard } from './components/B2BSupplyCard';
-import { StudiesMethodologySection } from './components/StudiesMethodologySection';
+import { StudiesProtectedModal } from './components/StudiesProtectedModal';
+const StudiesMethodologySection = React.lazy(() =>
+  import('./components/StudiesMethodologySection').then((m) => ({
+    default: m.StudiesMethodologySection,
+  }))
+);
 import { DataHubSection } from './components/DataHubSection';
 import { SuperAdminConsole } from './components/SuperAdminConsole';
 import { GuidedChatDrawer } from './components/GuidedChatDrawer';
@@ -322,10 +335,11 @@ function MainPlatform() {
   };
 
   // Notifications & Audio state
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getGlobalSoundEnabled());
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
+    setGlobalSoundEnabled(soundEnabled);
   }, [soundEnabled]);
   const [seenNotifCount, setSeenNotifCount] = useState<number>(() => {
     const stored = localStorage.getItem('syria_agri_seen_notifs');
@@ -337,6 +351,7 @@ function MainPlatform() {
   const [chatOpen, setChatOpen] = useState(false);
   const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
   const [partnerPackagesOpen, setPartnerPackagesOpen] = useState(false);
+  const [studiesBlockedModalOpen, setStudiesBlockedModalOpen] = useState(false);
   const [chatPrefillTopic, setChatPrefillTopic] = useState<'agronomy' | 'market' | 'support'>(
     'agronomy'
   );
@@ -386,6 +401,15 @@ function MainPlatform() {
   const isMarketingRole = approvedRole?.role === 'marketing';
   const isInternalStaffRole =
     isDataEntryRole || isAgronomyLeadRole || isMarketingRole;
+
+  const canAccessStudies =
+    Boolean(user) &&
+    (isSuperAdmin ||
+      Boolean(
+        approvedRole &&
+          approvedRole.role !== 'farmer' &&
+          approvedRole.role !== 'farmland'
+      ));
 
   const activeRole: PlatformRole = useMemo(() => {
     if (!user) return 'farmer';
@@ -1917,10 +1941,44 @@ function MainPlatform() {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const clearStudiesFromUrl = () => {
+    try {
+      const url = new URL(window.location.href);
+      let changed = false;
+      if (url.searchParams.get('tab') === 'studies') {
+        url.searchParams.delete('tab');
+        changed = true;
+      }
+      if (url.hash.toLowerCase() === '#studies') {
+        url.hash = '';
+        changed = true;
+      }
+      if (/\/studies\/?$/i.test(url.pathname)) {
+        url.pathname = url.pathname.replace(/\/studies\/?$/i, '/') || '/';
+        changed = true;
+      }
+      if (changed) {
+        window.history.replaceState(null, '', url.toString());
+      }
+    } catch {
+      // Ignore history access errors
+    }
+  };
+
   const navigateToTab = (tab: MainTabId, sectionId?: string) => {
     if (requiresMandatoryRegistration) {
       setActiveMainTab('overview');
       return;
+    }
+    if (tab === 'studies' && !canAccessStudies) {
+      clearStudiesFromUrl();
+      setActiveMainTab('overview');
+      setStudiesBlockedModalOpen(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (tab === 'exchange' && activeMainTab !== 'exchange') {
+      playMarketOpenTone();
     }
     setActiveMainTab(tab);
     if (sectionId) {
@@ -2181,7 +2239,11 @@ function MainPlatform() {
         id: 'studies',
         labelAr: 'الدراسات',
         labelEn: 'Studies',
-        icon: <BookOpen className="w-4 h-4 shrink-0" />,
+        icon: canAccessStudies ? (
+          <BookOpen className="w-4 h-4 shrink-0" />
+        ) : (
+          <Lock className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+        ),
       },
       {
         id: 'data_admin',
@@ -2207,7 +2269,7 @@ function MainPlatform() {
     return activeRole === 'farmer' || activeRole === 'data_entry'
       ? allTabs.filter((tab) => tab.id !== 'data_admin')
       : allTabs;
-  }, [activeRole, isSuperAdmin]);
+  }, [activeRole, isSuperAdmin, canAccessStudies]);
 
   useEffect(() => {
     if (
@@ -2215,6 +2277,9 @@ function MainPlatform() {
       activeMainTab === 'data_admin'
     ) {
       setActiveMainTab(activeRole === 'data_entry' ? 'market' : 'overview');
+    }
+    if (activeMainTab === 'studies' && !canAccessStudies) {
+      setActiveMainTab('overview');
     }
     if (requiresMandatoryRegistration) {
       if (activeMainTab !== 'overview') {
@@ -2224,7 +2289,44 @@ function MainPlatform() {
         setChatOpen(false);
       }
     }
-  }, [activeRole, activeMainTab, requiresMandatoryRegistration, chatOpen]);
+  }, [activeRole, activeMainTab, canAccessStudies, requiresMandatoryRegistration, chatOpen]);
+
+  // Guard direct URL access (?tab=studies, #studies, or /studies) once auth & role state settle
+  useEffect(() => {
+    if (!authReady) return;
+    if (user && !isSuperAdmin && firestoreOnline === true && approvedRoleLoadedUid !== user.uid) {
+      return;
+    }
+
+    const checkStudiesUrlAccess = () => {
+      try {
+        const url = new URL(window.location.href);
+        const wantsStudies =
+          url.searchParams.get('tab') === 'studies' ||
+          url.hash.toLowerCase() === '#studies' ||
+          /\/studies\/?$/i.test(url.pathname);
+        if (!wantsStudies) return;
+
+        if (canAccessStudies && !requiresMandatoryRegistration) {
+          setActiveMainTab('studies');
+        } else {
+          clearStudiesFromUrl();
+          setActiveMainTab('overview');
+          setStudiesBlockedModalOpen(true);
+        }
+      } catch {
+        // Ignore URL parsing errors
+      }
+    };
+
+    checkStudiesUrlAccess();
+    window.addEventListener('hashchange', checkStudiesUrlAccess);
+    window.addEventListener('popstate', checkStudiesUrlAccess);
+    return () => {
+      window.removeEventListener('hashchange', checkStudiesUrlAccess);
+      window.removeEventListener('popstate', checkStudiesUrlAccess);
+    };
+  }, [authReady, user, isSuperAdmin, firestoreOnline, approvedRoleLoadedUid, canAccessStudies, requiresMandatoryRegistration]);
 
   const climateViewScope: 'overview' | 'climate' | 'none' =
     activeMainTab === 'overview'
@@ -2285,7 +2387,18 @@ function MainPlatform() {
         notifications={notifications}
         unreadCount={unreadCount}
         soundEnabled={soundEnabled}
-        onToggleSound={() => setSoundEnabled((prev) => !prev)}
+        onToggleSound={() =>
+          setSoundEnabled((prev) => {
+            const next = !prev;
+            setGlobalSoundEnabled(next);
+            if (next) {
+              // Unlock Web Audio on gesture and give subtle confirmation
+              playMarketOpenTone();
+              window.setTimeout(() => playSoftTick(), 20);
+            }
+            return next;
+          })
+        }
         onMarkAllRead={handleMarkAllRead}
         onTestSound={playNotificationChime}
         onOpenChat={() =>
@@ -2480,17 +2593,27 @@ function MainPlatform() {
             >
               {mainTabs.map((tab) => {
                 const isActive = activeMainTab === tab.id;
+                const isLockedStudiesTab = tab.id === 'studies' && !canAccessStudies;
                 return (
                   <button
                     key={tab.id}
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    onClick={() => setActiveMainTab(tab.id)}
+                    aria-label={
+                      isLockedStudiesTab
+                        ? lang === 'ar'
+                          ? 'الدراسات (قسم محمي ومخصص للشركاء والإدارة)'
+                          : 'Studies (protected section for partners & admin)'
+                        : undefined
+                    }
+                    onClick={() => navigateToTab(tab.id)}
                     className={`min-h-[40px] px-3 sm:px-3.5 py-2 rounded-xl text-xs sm:text-[13px] font-bold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                       isActive
                         ? 'gloss-emerald text-white shadow-sm'
-                        : 'bg-[#F3EFE6]/70 text-[#052E1C]/80 hover:bg-[#F3EFE6] hover:text-[#052E1C] border border-[#052E1C]/10'
+                        : isLockedStudiesTab
+                          ? 'bg-amber-50/75 text-[#052E1C]/85 hover:bg-amber-100/80 border border-amber-500/35'
+                          : 'bg-[#F3EFE6]/70 text-[#052E1C]/80 hover:bg-[#F3EFE6] hover:text-[#052E1C] border border-[#052E1C]/10'
                     }`}
                   >
                     {tab.icon}
@@ -2566,12 +2689,23 @@ function MainPlatform() {
             >
               {/* TAB 1 (OVERVIEW): Live Deal Activity Pulse (Zero PII / Zero Financials) */}
               {activeMainTab === 'overview' && (
-                <LiveDealActivityTicker
-                  lang={lang}
-                  activity={publicDealActivity}
-                  compact={true}
-                  onOpenMarket={() => navigateToTab('exchange', 'market-section')}
-                />
+                <>
+                  <LiveDealActivityTicker
+                    lang={lang}
+                    activity={publicDealActivity}
+                    compact={true}
+                    onOpenMarket={() => navigateToTab('exchange', 'market-section')}
+                  />
+                  <HomeAudioBriefingCard
+                    lang={lang}
+                    selectedGov={selectedGov}
+                    forecast={forecast}
+                    forecastSource={forecastSource}
+                    forecastLoading={forecastLoading}
+                    recommendation={recommendation}
+                    onOpenMarket={() => navigateToTab('exchange', 'market-section')}
+                  />
+                </>
               )}
 
               {/* TAB 1 (OVERVIEW): Farmer Quick Welcome Bento Card (Farmer role only) */}
@@ -2911,15 +3045,23 @@ function MainPlatform() {
                 </div>
               )}
 
-              {/* TAB: STUDIES & METHODOLOGY (الدراسات والمنهجية المتقدمة) */}
-              {activeMainTab === 'studies' && (
-                <StudiesMethodologySection
-                  lang={lang}
-                  onBackToHome={() => {
-                    navigateToTab('overview');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                />
+              {/* TAB: STUDIES & METHODOLOGY (Strictly gated & lazy-loaded for Super Admin & approved partners only) */}
+              {activeMainTab === 'studies' && canAccessStudies && (
+                <React.Suspense
+                  fallback={
+                    <div className="rounded-2xl bg-white border border-[#052E1C]/10 p-8 text-center text-sm font-bold text-[#052E1C]/70">
+                      {lang === 'ar' ? 'جاري تحميل الدراسات...' : 'Loading studies...'}
+                    </div>
+                  }
+                >
+                  <StudiesMethodologySection
+                    lang={lang}
+                    onBackToHome={() => {
+                      navigateToTab('overview');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  />
+                </React.Suspense>
               )}
 
               {/* TAB 6: DATA & ADMIN (البيانات والإدارة — Engineer & Super Admin only; hidden from data_entry & public) */}
@@ -3244,6 +3386,25 @@ function MainPlatform() {
       <PrivacyPolicyModal
         isOpen={privacyPolicyOpen}
         onClose={() => setPrivacyPolicyOpen(false)}
+      />
+
+      <StudiesProtectedModal
+        lang={lang}
+        isOpen={studiesBlockedModalOpen}
+        isSignedIn={Boolean(user)}
+        onClose={() => {
+          setStudiesBlockedModalOpen(false);
+          setActiveMainTab('overview');
+        }}
+        onRequestPartnership={() => {
+          setStudiesBlockedModalOpen(false);
+          setActiveMainTab('overview');
+          setPartnerPackagesOpen(true);
+        }}
+        onSignIn={() => {
+          setStudiesBlockedModalOpen(false);
+          void handleSignIn();
+        }}
       />
 
       <PartnerPackagesModal

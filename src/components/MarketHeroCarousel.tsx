@@ -5,11 +5,17 @@ import {
   ChevronLeft,
   ChevronRight,
   FileBarChart2,
+  Headphones,
+  Loader2,
   Sparkles,
+  Square,
   TrendingUp,
   Truck,
+  X,
 } from 'lucide-react';
 import { Language } from '../types';
+import { playSoftTick } from '../utils/audioAlert';
+import { useGeminiAudioBriefing } from '../utils/geminiAudioBriefing';
 import {
   CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG,
   DEFAULT_SORTING_WAXING_SYP_PER_KG,
@@ -17,6 +23,7 @@ import {
 
 interface MarketHeroCarouselProps {
   lang: Language;
+  liveBriefingText?: string;
   onOpenReportModal: () => void;
   onOrderDirectDeal: () => void;
   onExplorePeakIndex: () => void;
@@ -27,6 +34,7 @@ const SWIPE_THRESHOLD_PX = 42;
 
 export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
   lang,
+  liveBriefingText,
   onOpenReportModal,
   onOrderDirectDeal,
   onExplorePeakIndex,
@@ -36,6 +44,8 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
   const [isPaused, setIsPaused] = useState(false);
   const touchStartX = useRef<number | null>(null);
   const touchDeltaX = useRef<number>(0);
+  const didMountRef = useRef(false);
+  const briefing = useGeminiAudioBriefing();
 
   const slideCount = 3;
 
@@ -43,12 +53,20 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
   const goPrev = () => setActiveIndex((prev) => (prev - 1 + slideCount) % slideCount);
 
   useEffect(() => {
-    if (isPaused) return;
+    if (isPaused || briefing.isLoading || briefing.isPlaying) return;
     const timer = window.setInterval(() => {
       setActiveIndex((prev) => (prev + 1) % slideCount);
     }, AUTO_ADVANCE_MS);
     return () => window.clearInterval(timer);
-  }, [isPaused, slideCount]);
+  }, [isPaused, briefing.isLoading, briefing.isPlaying, slideCount]);
+
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    playSoftTick();
+  }, [activeIndex]);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     setIsPaused(true);
@@ -156,6 +174,40 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
   const SlideIcon = activeSlide.icon;
   const CtaArrow = isAr ? ArrowLeft : ArrowRight;
 
+  const FULL_BULLETIN_KEY = 'carousel-full-3';
+  const activeSlideAudioKey = `slide-${activeSlide.id}`;
+  const isCurrentSlideLoading =
+    briefing.isLoading && briefing.activeKey === activeSlideAudioKey;
+  const isCurrentSlidePlaying =
+    briefing.isPlaying && briefing.activeKey === activeSlideAudioKey;
+  const isFullBulletinLoading =
+    briefing.isLoading && briefing.activeKey === FULL_BULLETIN_KEY;
+  const isFullBulletinPlaying =
+    briefing.isPlaying && briefing.activeKey === FULL_BULLETIN_KEY;
+
+  const buildSlideSpokenText = (slide: (typeof slides)[number]) =>
+    `${slide.titleAr}. ${slide.descAr}`;
+
+  const handleListenCurrentSlide = () => {
+    if (isCurrentSlidePlaying || isCurrentSlideLoading) {
+      briefing.stopBriefing();
+      return;
+    }
+    void briefing.playBriefing(buildSlideSpokenText(activeSlide), activeSlideAudioKey);
+  };
+
+  const handleListenFullBulletin = () => {
+    if (isFullBulletinPlaying || isFullBulletinLoading) {
+      briefing.stopBriefing();
+      return;
+    }
+    const sequence = slides.map((slide, idx) => ({
+      text: buildSlideSpokenText(slide),
+      onStart: () => setActiveIndex(idx),
+    }));
+    void briefing.playBriefingSequence(sequence, FULL_BULLETIN_KEY);
+  };
+
   return (
     <div
       className="relative rounded-2xl overflow-hidden shadow-lg border border-[#052E1C]/20 select-none"
@@ -170,7 +222,7 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
     >
       {/* Active Slide Card */}
       <div
-        className={`${activeSlide.bgClass} text-white px-5 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-9 transition-all duration-500 relative min-h-[230px] sm:min-h-[250px] flex items-center`}
+        className={`${activeSlide.bgClass} text-white px-5 pt-6 pb-14 sm:px-8 sm:pt-8 sm:pb-14 lg:px-10 lg:pt-9 lg:pb-14 transition-all duration-500 relative min-h-[250px] sm:min-h-[268px] flex items-center`}
       >
         {/* Subtle decorative glow */}
         <div
@@ -210,7 +262,46 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
                 <span>{isAr ? activeSlide.ctaAr : activeSlide.ctaEn}</span>
                 <CtaArrow className="w-4 h-4 shrink-0" />
               </button>
+
+              <button
+                type="button"
+                onClick={handleListenCurrentSlide}
+                className={`px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
+                  isCurrentSlidePlaying
+                    ? 'bg-white/25 border-white/80 text-white hover:bg-white/30'
+                    : 'bg-white/10 hover:bg-white/20 border-white/40 text-white'
+                }`}
+              >
+                {isCurrentSlideLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : isCurrentSlidePlaying ? (
+                  <Square className="w-3.5 h-3.5 fill-current shrink-0" />
+                ) : (
+                  <Headphones className="w-4 h-4 shrink-0" />
+                )}
+                <span>
+                  {isCurrentSlideLoading
+                    ? isAr ? 'جاري التحضير...' : 'Preparing...'
+                    : isCurrentSlidePlaying
+                      ? isAr ? 'إيقاف' : 'Stop'
+                      : isAr ? 'استمع' : 'Listen'}
+                </span>
+              </button>
             </div>
+
+            {briefing.errorMsg && (
+              <div className="mt-2 max-w-xl rounded-xl bg-red-950/75 border border-red-400/50 px-3 py-2 text-[11px] font-bold text-red-100 flex items-start justify-between gap-2">
+                <span>{briefing.errorMsg}</span>
+                <button
+                  type="button"
+                  onClick={briefing.clearError}
+                  aria-label={isAr ? 'إخفاء التنبيه' : 'Dismiss error'}
+                  className="p-0.5 rounded hover:bg-white/10 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Compact Key Metrics Card (Desktop/Tablet) */}
@@ -253,26 +344,53 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
           <ChevronRight className="w-4 h-4" />
         </button>
 
-        {/* Bottom Indicator Dots */}
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2">
-          {slides.map((slide, idx) => (
-            <button
-              key={slide.id}
-              type="button"
-              onClick={() => setActiveIndex(idx)}
-              aria-label={
-                isAr
-                  ? `الانتقال إلى الشريحة ${idx + 1}: ${slide.badgeAr}`
-                  : `Go to slide ${idx + 1}: ${slide.badgeEn}`
-              }
-              aria-current={idx === activeIndex ? 'true' : undefined}
-              className={`h-2 rounded-full cursor-pointer transition-all duration-300 ${
-                idx === activeIndex
-                  ? 'w-7 bg-amber-400 shadow-xs'
-                  : 'w-2 bg-white/45 hover:bg-white/75'
-              }`}
-            />
-          ))}
+        {/* Bottom Indicator Dots & Full Bulletin Trigger */}
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center justify-center gap-3 w-full px-4">
+          <div className="flex items-center gap-2">
+            {slides.map((slide, idx) => (
+              <button
+                key={slide.id}
+                type="button"
+                onClick={() => setActiveIndex(idx)}
+                aria-label={
+                  isAr
+                    ? `الانتقال إلى الشريحة ${idx + 1}: ${slide.badgeAr}`
+                    : `Go to slide ${idx + 1}: ${slide.badgeEn}`
+                }
+                aria-current={idx === activeIndex ? 'true' : undefined}
+                className={`h-2 rounded-full cursor-pointer transition-all duration-300 ${
+                  idx === activeIndex
+                    ? 'w-7 bg-amber-400 shadow-xs'
+                    : 'w-2 bg-white/45 hover:bg-white/75'
+                }`}
+              />
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleListenFullBulletin}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer border transition-colors whitespace-nowrap ${
+              isFullBulletinPlaying || isFullBulletinLoading
+                ? 'bg-amber-400/25 border-amber-300/70 text-amber-100 hover:bg-amber-400/35'
+                : 'bg-white/10 hover:bg-white/20 border-white/30 text-white/90'
+            }`}
+          >
+            {isFullBulletinLoading ? (
+              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+            ) : isFullBulletinPlaying ? (
+              <Square className="w-2.5 h-2.5 fill-current shrink-0" />
+            ) : (
+              <Headphones className="w-3 h-3 shrink-0" />
+            )}
+            <span>
+              {isFullBulletinLoading
+                ? isAr ? 'جاري التحضير...' : 'Preparing...'
+                : isFullBulletinPlaying
+                  ? isAr ? 'إيقاف النشرة' : 'Stop Bulletin'
+                  : isAr ? 'قراءة النشرة الكاملة (3)' : 'Read Full Bulletin (3)'}
+            </span>
+          </button>
         </div>
       </div>
     </div>

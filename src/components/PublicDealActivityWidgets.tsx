@@ -5,9 +5,13 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Headphones,
+  Loader2,
   Lock,
   ShieldCheck,
+  Square,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import {
   DealTicketStatus,
@@ -16,6 +20,8 @@ import {
   PublicDealActivityRecord,
 } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
+import { playSoftTick } from '../utils/audioAlert';
+import { useGeminiAudioBriefing } from '../utils/geminiAudioBriefing';
 
 function getTimestampMs(val: unknown): number {
   if (
@@ -102,6 +108,7 @@ interface LiveDealActivityTickerProps {
   lang: Language;
   activity: PublicDealActivityRecord[];
   compact?: boolean;
+  liveBriefingText?: string;
   onOpenMarket?: () => void;
 }
 
@@ -109,11 +116,13 @@ export const LiveDealActivityTicker: React.FC<LiveDealActivityTickerProps> = ({
   lang,
   activity,
   compact = false,
+  liveBriefingText,
   onOpenMarket,
 }) => {
   const isAr = lang === 'ar';
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const briefing = useGeminiAudioBriefing();
 
   const sortedActivity = useMemo(() => {
     return [...activity].sort((a, b) => getTimestampMs(b.updatedAt) - getTimestampMs(a.updatedAt));
@@ -139,6 +148,11 @@ export const LiveDealActivityTicker: React.FC<LiveDealActivityTickerProps> = ({
     }
   }, [activeIndex, tickerItems.length]);
 
+  const prevTickRef = React.useRef<{ idx: number; total: number }>({
+    idx: 0,
+    total: sortedActivity.length,
+  });
+
   useEffect(() => {
     if (paused || tickerItems.length <= 1) return;
     const timer = window.setInterval(() => {
@@ -146,6 +160,14 @@ export const LiveDealActivityTicker: React.FC<LiveDealActivityTickerProps> = ({
     }, 4500);
     return () => window.clearInterval(timer);
   }, [paused, tickerItems.length]);
+
+  useEffect(() => {
+    const prev = prevTickRef.current;
+    if (prev.idx !== activeIndex || (sortedActivity.length > prev.total && prev.total > 0)) {
+      playSoftTick();
+    }
+    prevTickRef.current = { idx: activeIndex, total: sortedActivity.length };
+  }, [activeIndex, sortedActivity.length]);
 
   const currentItem = tickerItems[activeIndex] || null;
   const formatted = currentItem ? formatActivityMessage(currentItem, isAr) : null;
@@ -249,6 +271,41 @@ export const LiveDealActivityTicker: React.FC<LiveDealActivityTickerProps> = ({
           )}
         </div>
 
+        {/* Professional Audio Bulletin Button (Gemini Audio API + Session Cache) */}
+        {liveBriefingText && (
+          <button
+            type="button"
+            disabled={briefing.isLoading}
+            onClick={() => {
+              if (briefing.isPlaying) {
+                briefing.stopBriefing();
+                return;
+              }
+              void briefing.playBriefing(liveBriefingText);
+            }}
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer border transition-colors whitespace-nowrap disabled:opacity-75 ${
+              briefing.isPlaying
+                ? 'bg-amber-400 border-amber-300 text-[#052E1C] hover:bg-amber-300'
+                : 'bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-300/50 text-emerald-100'
+            }`}
+          >
+            {briefing.isLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+            ) : briefing.isPlaying ? (
+              <Square className="w-3 h-3 fill-current shrink-0" />
+            ) : (
+              <Headphones className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            )}
+            <span>
+              {briefing.isLoading
+                ? isAr ? 'جاري التحضير...' : 'Preparing...'
+                : briefing.isPlaying
+                  ? isAr ? 'إيقاف' : 'Stop'
+                  : isAr ? 'استمع للنشرة' : 'Listen to Bulletin'}
+            </span>
+          </button>
+        )}
+
         {/* Optional Market Jump CTA (Home / Overview tab) */}
         {onOpenMarket && (
           <button
@@ -265,6 +322,20 @@ export const LiveDealActivityTicker: React.FC<LiveDealActivityTickerProps> = ({
           </button>
         )}
       </div>
+
+      {liveBriefingText && briefing.errorMsg && (
+        <div className="mt-2.5 rounded-xl bg-red-950/75 border border-red-400/50 px-3 py-2 text-[11px] font-bold text-red-100 flex items-start justify-between gap-2">
+          <span>{briefing.errorMsg}</span>
+          <button
+            type="button"
+            onClick={briefing.clearError}
+            aria-label={isAr ? 'إخفاء التنبيه' : 'Dismiss error'}
+            className="p-0.5 rounded hover:bg-white/10 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Recent Public Activity Chips (non-compact Market view) */}
       {!compact && tickerItems.length > 1 && (

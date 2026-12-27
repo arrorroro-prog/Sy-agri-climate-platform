@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Bell,
-  BookOpen,
   MessageSquare,
   Sprout,
   Globe,
@@ -460,27 +459,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           aria-label={isAr ? 'روابط سريعة' : 'Quick links'}
           className="hidden md:flex items-center gap-3 lg:gap-5"
         >
-          <button
-            type="button"
-            onClick={() => {
-              onSelectTab('studies');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            aria-current={activeMainTab === 'studies' ? 'page' : undefined}
-            className={`px-3 py-1.5 rounded-lg text-xs lg:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-              activeMainTab === 'studies'
-                ? 'gloss-emerald text-white shadow-xs'
-                : 'text-[#052E1C]/85 hover:text-emerald-700 hover:bg-emerald-50/80'
-            }`}
-          >
-            <BookOpen
-              className={`w-4 h-4 shrink-0 ${
-                activeMainTab === 'studies' ? 'text-white' : 'text-emerald-700'
-              }`}
-              aria-hidden="true"
-            />
-            <span>{isAr ? 'الدراسات' : 'Studies'}</span>
-          </button>
 
           <button
             type="button"
@@ -503,6 +481,42 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           >
             <Globe className="w-3.5 h-3.5 text-emerald-700" />
             <span>{isAr ? 'EN' : 'عربي'}</span>
+          </button>
+
+          {/* Global Sound Effects Toggle (🔊 / 🔇) */}
+          <button
+            type="button"
+            onClick={onToggleSound}
+            aria-pressed={soundEnabled}
+            aria-label={
+              soundEnabled
+                ? isAr
+                  ? 'كتم المؤثرات الصوتية'
+                  : 'Mute sound effects'
+                : isAr
+                  ? 'تشغيل المؤثرات الصوتية'
+                  : 'Enable sound effects'
+            }
+            title={
+              soundEnabled
+                ? isAr
+                  ? 'المؤثرات الصوتية مفعّلة — اضغط للكتم'
+                  : 'Sound effects ON — click to mute'
+                : isAr
+                  ? 'المؤثرات الصوتية مكتومة — اضغط للتشغيل'
+                  : 'Sound effects muted — click to enable'
+            }
+            className={`h-10 w-10 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+              soundEnabled
+                ? 'border-emerald-600/40 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                : 'border-[#052E1C]/15 bg-white text-[#052E1C]/55 hover:border-[#052E1C]/35 hover:text-[#052E1C]'
+            }`}
+          >
+            {soundEnabled ? (
+              <Volume2 className="w-4 h-4" />
+            ) : (
+              <VolumeX className="w-4 h-4" />
+            )}
           </button>
 
           {/* Real-Time Notification Bell with Counter & Sound */}
@@ -766,24 +780,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         </div>
       </div>
 
-      {/* Compact Mobile Link Row for Studies & Partner Packages */}
-      <div className="md:hidden border-t border-[#052E1C]/10 bg-white/80 px-4 py-1.5 flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() => {
-            onSelectTab('studies');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          aria-current={activeMainTab === 'studies' ? 'page' : undefined}
-          className={`px-2.5 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-            activeMainTab === 'studies'
-              ? 'gloss-emerald text-white shadow-xs'
-              : 'text-[#052E1C] hover:text-emerald-700 bg-[#F3EFE6]/75'
-          }`}
-        >
-          <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>{isAr ? 'الدراسات' : 'Studies'}</span>
-        </button>
+      {/* Compact Mobile Link Row for Partner Packages */}
+      <div className="md:hidden border-t border-[#052E1C]/10 bg-white/80 px-4 py-1.5 flex items-center justify-center">
 
         <button
           type="button"

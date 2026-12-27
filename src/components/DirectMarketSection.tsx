@@ -56,6 +56,11 @@ import {
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl, compressMarketImage } from '../utils/imageCompress';
 import { useArabicTts } from '../utils/arabicTts';
+import { playActionConfirmTone } from '../utils/audioAlert';
+import {
+  CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG,
+  DEFAULT_SORTING_WAXING_SYP_PER_KG,
+} from '../utils/orderPricing';
 import {
   PeakSeasonOrderInitialContext,
   PeakSeasonOrderModal,
@@ -154,6 +159,57 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const [showForm, setShowForm] = useState(false);
   const [orderModalCtx, setOrderModalCtx] = useState<PeakSeasonOrderInitialContext | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+
+  const liveBriefingText = useMemo(() => {
+    const activeCount = dealActivity.filter((d) => d.status === 'active').length;
+    const negCount = dealActivity.filter((d) => d.status === 'in_progress').length;
+    const closedCount = dealActivity.filter((d) => d.status === 'closed').length;
+
+    const citrusRef = referencePrices.find((p) => {
+      const c = p.crop.toLowerCase();
+      return c === 'citrus' || p.crop.includes('حمضيات') || p.crop.includes('أبو صرة');
+    });
+    const citrusPrice =
+      citrusRef && citrusRef.officialPriceSypKg > 0
+        ? citrusRef.officialPriceSypKg
+        : CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG;
+
+    // Highlighted daily price from referencePrices (preferring a non-citrus staple if available for variety)
+    const featuredRef =
+      referencePrices.find(
+        (p) => p !== citrusRef && Number(p.officialPriceSypKg) > 0
+      ) || citrusRef;
+    const featuredPricePart =
+      featuredRef && Number(featuredRef.officialPriceSypKg) > 0
+        ? `وفي أبرز أسعار نشرة اليوم، سجل ${getExchangeCropMeta(featuredRef.crop).ar} في محافظة ${getGovernorateById(featuredRef.governorateId).nameAr} سعراً مرجعياً قدره ${featuredRef.officialPriceSypKg} ليرة سورية جديدة للكيلوغرام.`
+        : '';
+
+    const latestDeal = dealActivity[0];
+    const latestDealPart = latestDeal
+      ? `وأحدث تحديث في السوق هو ${
+          latestDeal.dealType === 'crop_demand'
+            ? 'طلب شراء محصول'
+            : latestDeal.dealType === 'solar_request'
+              ? 'طلب منظومة طاقة شمسية'
+              : 'عرض بيع محصول'
+        } في محافظة ${getGovernorateById(latestDeal.governorateId).nameAr}.`
+      : '';
+
+    const dealsPart =
+      dealActivity.length > 0
+        ? `في نبض الصفقات الحي، يوجد الآن ${activeCount} صفقات متاحة، و${negCount} صفقات قيد التفاوض، و${closedCount} صفقات مغلقة بنجاح. ${latestDealPart}`
+        : 'في نبض الصفقات الحي، تتوفر الآن فرص توريد مباشر من مراكز الفرز في البصة والبهلولية إلى دمشق وكافة المحافظات السورية.';
+
+    const fxPart =
+      exchangeRateSyp > 0
+        ? `سعر الصرف المرجعي المعتمد هو ${exchangeRateSyp} ليرة سورية جديدة لكل دولار أمريكي.`
+        : '';
+
+    return `أهلاً بكم في النشرة الاقتصادية والزراعية المباشرة لمنصة إلسو. في مؤشر الذروة الحالي، يتصدر برتقال أبو صرة أكسترا في ريف اللاذقية، منطقة البصة والبهلولية، بسعر استرشادي يبلغ ${citrusPrice} ليرة سورية جديدة للكيلوغرام، شاملاً خدمة الفرز والتشميع البالغة ${DEFAULT_SORTING_WAXING_SYP_PER_KG} ليرات للكيلوغرام. ${dealsPart} ${featuredPricePart} ${fxPart} نتمنى لكم تداولاً موفقاً.`
+      .replace(/[#—–·•|*_~`<>]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }, [dealActivity, referencePrices, exchangeRateSyp]);
 
   // Live Google Sheets CSV sync state
   const normalizedCsvUrl = useMemo(
@@ -1137,6 +1193,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         {/* Interactive Hero Carousel / Slider (Touch-swipe, 5s auto-advance) */}
         <MarketHeroCarousel
           lang={lang}
+          liveBriefingText={liveBriefingText}
           onOpenReportModal={() => setReportModalOpen(true)}
           onOrderDirectDeal={() =>
             setOrderModalCtx({
@@ -1182,7 +1239,10 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => handleOpenForm('supply_harvest')}
+              onClick={() => {
+                playActionConfirmTone();
+                handleOpenForm('supply_harvest');
+              }}
               className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#052E1C] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               <Plus className="w-4 h-4" />
@@ -1192,7 +1252,10 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
             {canPostMerchantDemand && (
               <button
                 type="button"
-                onClick={() => handleOpenForm('factory_demand')}
+                onClick={() => {
+                  playActionConfirmTone();
+                  handleOpenForm('factory_demand');
+                }}
                 className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#052E1C] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <Store className="w-4 h-4" />
@@ -1203,7 +1266,11 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         </div>
 
         {/* Live Deal Activity Ticker (Zero PII / Zero Financials) */}
-        <LiveDealActivityTicker lang={lang} activity={dealActivity} />
+        <LiveDealActivityTicker
+          lang={lang}
+          activity={dealActivity}
+          liveBriefingText={liveBriefingText}
+        />
 
         {/* Featured Sponsored Partner Banner (auto-hidden when no active ad) */}
         <FeaturedPartnerBanner
@@ -1781,7 +1848,10 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                   <button
                     type="button"
                     disabled={sheetLoading}
-                    onClick={() => setSheetRefreshTick((t) => t + 1)}
+                    onClick={() => {
+                      playActionConfirmTone();
+                      setSheetRefreshTick((t) => t + 1);
+                    }}
                     className="h-9 px-3 rounded-lg bg-[#052E1C] hover:bg-[#0B3B24] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${sheetLoading ? 'animate-spin' : ''}`} />
@@ -2262,7 +2332,10 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
               {canPostMerchantDemand ? (
                 <button
                   type="button"
-                  onClick={() => handleOpenForm('factory_demand')}
+                  onClick={() => {
+                    playActionConfirmTone();
+                    handleOpenForm('factory_demand');
+                  }}
                   className="px-4 py-2 rounded-lg bg-[#052E1C] text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
                   <Store className="w-4 h-4" />
