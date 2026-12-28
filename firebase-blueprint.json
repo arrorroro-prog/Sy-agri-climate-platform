@@ -765,7 +765,7 @@
     },
     "/visitorFeedback/{feedbackId}": {
       "schema": { "$ref": "#/entities/VisitorFeedback" },
-      "description": "Anonymous star ratings and visitor notes readable exclusively by Super Admin."
+      "description": "Anonymous zero-PII star ratings and visitor notes publicly readable for transparency and managed by Super Admin."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },

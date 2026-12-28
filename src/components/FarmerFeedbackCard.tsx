@@ -1,8 +1,25 @@
-import React, { useEffect, useState } from 'react';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { CheckCircle2, MessageSquareHeart, Send, Star } from 'lucide-react';
-import { GovernorateInfo, Language } from '../types';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
+import {
+  CheckCircle2,
+  Clock,
+  MapPin,
+  MessageSquareHeart,
+  Send,
+  Star,
+} from 'lucide-react';
+import { GovernorateInfo, Language, VisitorFeedbackRecord } from '../types';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import { getGovernorateById } from '../data/syriaData';
 import { getOrCreateVisitorSessionId } from '../utils/visitorAnalytics';
 
 interface FarmerFeedbackCardProps {
@@ -15,6 +32,37 @@ interface FarmerFeedbackCardProps {
 const FEEDBACK_SUBMITTED_KEY = 'syria_agri_feedback_submitted';
 const FEEDBACK_RATING_KEY = 'syria_agri_feedback_rating';
 const FEEDBACK_NOTE_KEY = 'syria_agri_feedback_note';
+const PUBLIC_FEEDBACK_LIMIT = 50;
+
+function getTimestampMs(val: unknown): number {
+  if (!val) return 0;
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const parsed = Date.parse(val);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (val instanceof Date) return val.getTime();
+  if (typeof val === 'object') {
+    const obj = val as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') return obj.toMillis();
+    if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+  }
+  return 0;
+}
+
+function formatDamascusDateTime(val: unknown, isAr: boolean): string {
+  const ms = getTimestampMs(val);
+  if (!ms) return isAr ? 'الآن' : 'Just now';
+  return new Intl.DateTimeFormat(isAr ? 'ar-SY-u-nu-latn' : 'en-GB', {
+    timeZone: 'Asia/Damascus',
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(new Date(ms));
+}
 
 export const FarmerFeedbackCard: React.FC<FarmerFeedbackCardProps> = ({
   lang,
@@ -52,6 +100,11 @@ export const FarmerFeedbackCard: React.FC<FarmerFeedbackCardProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
 
+  const [publicFeedback, setPublicFeedback] = useState<VisitorFeedbackRecord[]>([]);
+  const [feedbackLoading, setFeedbackLoading] = useState<boolean>(true);
+  const [feedbackLoadError, setFeedbackLoadError] = useState<boolean>(false);
+  const [optimisticItem, setOptimisticItem] = useState<VisitorFeedbackRecord | null>(null);
+
   useEffect(() => {
     try {
       if (sessionStorage.getItem(FEEDBACK_SUBMITTED_KEY) === '1') {
@@ -61,6 +114,77 @@ export const FarmerFeedbackCard: React.FC<FarmerFeedbackCardProps> = ({
       // Ignore storage access errors
     }
   }, []);
+
+  // Subscribe to public non-PII visitorFeedback ratings so all visitors see live transparency
+  useEffect(() => {
+    if (firestoreOnline === false) {
+      setFeedbackLoading(false);
+      return;
+    }
+
+    setFeedbackLoading(true);
+    setFeedbackLoadError(false);
+
+    const feedbackQuery = query(
+      collection(db, 'visitorFeedback'),
+      orderBy('createdAt', 'desc'),
+      limit(PUBLIC_FEEDBACK_LIMIT)
+    );
+
+    const unsubscribe = onSnapshot(
+      feedbackQuery,
+      (snapshot) => {
+        const items: VisitorFeedbackRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          const rawRating = Number(data.rating);
+          const safeRating =
+            Number.isFinite(rawRating) && rawRating >= 1 && rawRating <= 5
+              ? Math.round(rawRating)
+              : 0;
+          return {
+            id: d.id,
+            sessionId: typeof data.sessionId === 'string' ? data.sessionId : d.id,
+            rating: safeRating,
+            note: typeof data.note === 'string' ? data.note : '',
+            governorateId:
+              typeof data.governorateId === 'string' ? data.governorateId : 'latakia',
+            createdAt: data.createdAt,
+          };
+        });
+        setPublicFeedback(items);
+        setFeedbackLoading(false);
+        setFeedbackLoadError(false);
+      },
+      (err) => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'visitorFeedback');
+        } catch {
+          // Keep public ratings list non-fatal
+        }
+        setFeedbackLoading(false);
+        setFeedbackLoadError(true);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [firestoreOnline]);
+
+  // Merge optimistic item at top until Firestore snapshot returns the saved document
+  const displayFeedback = useMemo(() => {
+    const validRemote = publicFeedback.filter((fb) => fb.rating >= 1 && fb.rating <= 5);
+    if (!optimisticItem) return validRemote;
+    const alreadySynced = validRemote.some(
+      (fb) => fb.id === optimisticItem.id || fb.sessionId === optimisticItem.sessionId
+    );
+    return alreadySynced ? validRemote : [optimisticItem, ...validRemote];
+  }, [publicFeedback, optimisticItem]);
+
+  const totalCount = displayFeedback.length;
+  const averageRating = useMemo(() => {
+    if (totalCount === 0) return 0;
+    const sum = displayFeedback.reduce((acc, fb) => acc + fb.rating, 0);
+    return sum / totalCount;
+  }, [displayFeedback, totalCount]);
 
   const activeStars = hoverRating || rating;
 
@@ -113,6 +237,15 @@ export const FarmerFeedbackCard: React.FC<FarmerFeedbackCardProps> = ({
         createdAt: serverTimestamp(),
       });
 
+      setOptimisticItem({
+        id: sid,
+        sessionId: sid,
+        rating,
+        note: cleanNote,
+        governorateId: selectedGov.id,
+        createdAt: Date.now(),
+      });
+
       try {
         sessionStorage.setItem(FEEDBACK_SUBMITTED_KEY, '1');
         sessionStorage.setItem(FEEDBACK_RATING_KEY, String(rating));
@@ -152,6 +285,119 @@ export const FarmerFeedbackCard: React.FC<FarmerFeedbackCardProps> = ({
       setSubmitting(false);
     }
   };
+
+  const publicRatingsSection = (
+    <div className="mt-4 pt-4 border-t border-[#052E1C]/10">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
+        <div className="flex items-center gap-2">
+          <h4 className="text-xs sm:text-sm font-extrabold text-[#052E1C]">
+            {isAr ? 'تقييمات الزوار والمزارعين' : 'Visitor & Farmer Ratings'}
+          </h4>
+          {totalCount > 0 && (
+            <span className="text-[11px] font-bold text-[#052E1C]/65 bg-[#FBF9F5] border border-[#052E1C]/12 rounded-lg px-2 py-0.5 font-mono-tabular">
+              {isAr
+                ? `${totalCount} ${totalCount === 1 ? 'تقييم' : totalCount === 2 ? 'تقييمان' : totalCount <= 10 ? 'تقييمات' : 'تقييم'}`
+                : `${totalCount} ${totalCount === 1 ? 'rating' : 'ratings'}`}
+            </span>
+          )}
+        </div>
+
+        <div className="inline-flex items-center gap-2 self-start sm:self-center px-3 py-1.5 rounded-xl bg-amber-50/80 border border-amber-500/25">
+          <div className="inline-flex items-center gap-0.5" aria-hidden="true">
+            {[1, 2, 3, 4, 5].map((star) => (
+              <Star
+                key={star}
+                className={`w-3.5 h-3.5 ${
+                  totalCount > 0 && star <= Math.round(averageRating)
+                    ? 'text-amber-500 fill-amber-400'
+                    : 'text-[#052E1C]/20'
+                }`}
+              />
+            ))}
+          </div>
+          <span className="text-xs sm:text-sm font-extrabold font-mono-tabular text-[#052E1C]">
+            {totalCount > 0 ? `${averageRating.toFixed(1)} / 5` : '— / 5'}
+          </span>
+        </div>
+      </div>
+
+      {feedbackLoading ? (
+        <div className="py-4 text-center text-xs text-[#052E1C]/55">
+          {isAr ? 'جاري تحميل التقييمات...' : 'Loading visitor ratings...'}
+        </div>
+      ) : feedbackLoadError ? (
+        <div className="py-3 px-3 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 text-xs text-[#052E1C]/65 text-center">
+          {isAr
+            ? 'تعذّر تحميل قائمة التقييمات حالياً.'
+            : 'Unable to load public ratings right now.'}
+        </div>
+      ) : displayFeedback.length === 0 ? (
+        <div className="py-3 px-3 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 text-xs text-[#052E1C]/65 text-center">
+          {isAr
+            ? 'كن أول من يضيف تقييمه للمنصة اليوم.'
+            : 'Be the first to share a rating today.'}
+        </div>
+      ) : (
+        <ul
+          className="space-y-2 max-h-72 overflow-y-auto pe-1"
+          aria-label={isAr ? 'آخر التقييمات الواردة' : 'Latest visitor ratings'}
+        >
+          {displayFeedback.map((fb) => {
+            const gov = getGovernorateById(fb.governorateId);
+            const trimmedNote = fb.note.trim();
+            return (
+              <li
+                key={fb.id}
+                className="rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 px-3.5 py-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      className="inline-flex items-center gap-0.5"
+                      aria-label={
+                        isAr ? `${fb.rating} من 5 نجوم` : `${fb.rating} out of 5 stars`
+                      }
+                    >
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <Star
+                          key={star}
+                          className={`w-3.5 h-3.5 ${
+                            star <= fb.rating
+                              ? 'text-amber-500 fill-amber-400'
+                              : 'text-[#052E1C]/20'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      ))}
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-900 bg-emerald-50 border border-emerald-600/20 rounded-md px-1.5 py-0.5">
+                      <MapPin className="w-3 h-3 text-emerald-700" aria-hidden="true" />
+                      {isAr ? gov.nameAr : gov.nameEn}
+                    </span>
+                  </div>
+
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[#052E1C]/55 font-mono-tabular">
+                    <Clock className="w-3 h-3" aria-hidden="true" />
+                    {formatDamascusDateTime(fb.createdAt, isAr)}
+                  </span>
+                </div>
+
+                {trimmedNote ? (
+                  <p className="mt-1.5 text-xs text-[#052E1C]/85 leading-relaxed">
+                    “{trimmedNote}”
+                  </p>
+                ) : (
+                  <p className="mt-1.5 text-xs italic text-[#052E1C]/55">
+                    {isAr ? 'تقييم موثق بالنجوم' : 'Verified star rating'}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
 
   if (submitted) {
     return (
@@ -201,6 +447,8 @@ export const FarmerFeedbackCard: React.FC<FarmerFeedbackCardProps> = ({
             </span>
           </div>
         </div>
+
+        {publicRatingsSection}
       </section>
     );
   }
@@ -311,6 +559,8 @@ export const FarmerFeedbackCard: React.FC<FarmerFeedbackCardProps> = ({
           </p>
         )}
       </form>
+
+      {publicRatingsSection}
     </section>
   );
 };

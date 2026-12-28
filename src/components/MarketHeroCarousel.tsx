@@ -15,10 +15,7 @@ import {
   MARKET_FEMALE_VOICES,
   useGeminiAudioBriefing,
 } from '../utils/geminiAudioBriefing';
-import {
-  CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG,
-  DEFAULT_SORTING_WAXING_SYP_PER_KG,
-} from '../utils/orderPricing';
+import { CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG } from '../utils/orderPricing';
 
 export interface MarketGuidePriceSummary {
   pricePerKg: number;
@@ -126,15 +123,20 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
     ? `The current benchmark price for ${guideCropEn} in ${guideGovEn} is ${liveGuidePrice} new Syrian pounds per kilogram, last updated ${guideDate}.`
     : `The current benchmark price for ${guideCropEn} in ${guideGovEn} is ${liveGuidePrice} new Syrian pounds per kilogram.`;
 
+  const wholesaleSummaryAr =
+    'أسعار إرشادية مدروسة لتداول الجملة • تعكس متوسط أسعار النخب الأول في أسواق المحافظات الـ 14 (تُحدّث دورياً حسب العرض ومواسم الذروة)';
+  const wholesaleSummaryEn =
+    'Carefully researched wholesale benchmark prices • Reflecting average Grade 1 prices across all 14 governorates (updated periodically by supply and peak seasons)';
+
   const slides = [
     {
       id: 'peak_index',
       badgeAr: 'موسم الذروة الحالي · الحمضيات',
       badgeEn: 'Current Peak Season · Citrus',
-      titleAr: `ذروة ${guideCropAr} — ${liveGuidePrice} ل.س/كغ شاملة الفرز والتشميع`,
-      titleEn: `${guideCropEn} Peak — ${liveGuidePrice} New SYP/kg incl. Sorting & Waxing`,
-      spokenExtraAr: `يتضمن كلفة الفرز والتشميع ${DEFAULT_SORTING_WAXING_SYP_PER_KG} ليرة للكيلوغرام. ${guideLineSpeechAr}`,
-      spokenExtraEn: `Includes ${DEFAULT_SORTING_WAXING_SYP_PER_KG} SYP per kg for sorting and waxing. ${guideLineSpeechEn}`,
+      titleAr: `ذروة ${guideCropAr} — ${liveGuidePrice} ل.س/كغ`,
+      titleEn: `${guideCropEn} Peak — ${liveGuidePrice} New SYP/kg`,
+      spokenExtraAr: `${wholesaleSummaryAr}. ${guideLineSpeechAr}`,
+      spokenExtraEn: `${wholesaleSummaryEn}. ${guideLineSpeechEn}`,
       secondaryCtaAr: 'اطلب من موسم الذروة',
       secondaryCtaEn: 'Order Peak Harvest',
       onSecondaryClick: onExplorePeakIndex,
@@ -147,8 +149,8 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
       badgeEn: 'Direct Sorting Center Supply',
       titleAr: 'ربط مباشر من مراكز فرز اللاذقية إلى دمشق والمحافظات',
       titleEn: 'Direct Supply from Latakia Sorting Centers to Damascus & All Governorates',
-      spokenExtraAr: `توريد مباشر موثق بدون وسطاء مع فرز وتوضيب وتنسيق النقل. ${guideLineSpeechAr}`,
-      spokenExtraEn: `Verified direct farm-to-warehouse sourcing with sorting and freight coordination. ${guideLineSpeechEn}`,
+      spokenExtraAr: `توريد مباشر موثق بدون وسطاء مع فرز وتوضيب وتنسيق النقل. ${wholesaleSummaryAr}`,
+      spokenExtraEn: `Verified direct farm-to-warehouse sourcing with sorting and freight coordination. ${wholesaleSummaryEn}`,
       secondaryCtaAr: 'اطلب صفقة الآن',
       secondaryCtaEn: 'Order a Deal Now',
       onSecondaryClick: onOrderDirectDeal,
@@ -161,8 +163,8 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
       badgeEn: 'B2B Predictive Reports',
       titleAr: 'تقرير ELSO التنبؤي لموسم الحمضيات (كانون الثاني – آذار 2027)',
       titleEn: 'ELSO Predictive Citrus Season Report (Jan – Mar 2027)',
-      spokenExtraAr: `تحليل ميداني لتوقعات أسعار أبو صرة واليافاوي والفلنسيا وخارطة الشحن. ${guideLineSpeechAr}`,
-      spokenExtraEn: `Field forecasts for Abu Surra, Jaffa and Valencia pricing and shipping routes. ${guideLineSpeechEn}`,
+      spokenExtraAr: wholesaleSummaryAr,
+      spokenExtraEn: wholesaleSummaryEn,
       secondaryCtaAr: 'معاينة التقرير الكامل',
       secondaryCtaEn: 'Preview Full Report',
       onSecondaryClick: onOpenReportModal,
@@ -307,27 +309,25 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
             </button>
           </div>
 
-          {/* 3) Bottom: Sleek Guide Price & Update Date pulled automatically from table below */}
-          <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 px-4 py-1.5 rounded-full bg-black/25 border border-white/15 text-[11px] sm:text-xs font-semibold text-white/90">
+          {/* 3) Bottom: General Wholesale Benchmark Statement across all 14 Governorates */}
+          <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-4 py-1.5 rounded-2xl sm:rounded-full bg-black/25 border border-white/15 text-[11px] sm:text-xs font-semibold text-white/90 leading-relaxed max-w-full">
             <span className="text-emerald-200 font-bold">
-              {isAr ? 'السعر الإرشادي:' : 'Benchmark:'}
+              {isAr
+                ? 'أسعار إرشادية مدروسة لتداول الجملة'
+                : 'Wholesale benchmark prices'}
             </span>
-            <span className="font-extrabold font-mono-tabular text-amber-300">
-              {liveGuidePrice.toLocaleString('en-US')} {isAr ? 'ل.س/كغ' : 'SYP/kg'}
+            <span className="text-amber-300 font-bold" aria-hidden="true">
+              •
             </span>
-            <span className="opacity-45">·</span>
             <span>
-              {isAr ? `${guideCropAr} (${guideGovAr})` : `${guideCropEn} (${guideGovEn})`}
+              {isAr
+                ? 'تعكس متوسط أسعار النخب الأول في أسواق المحافظات الـ 14'
+                : 'Reflecting average Grade 1 prices across all 14 governorates'}
             </span>
-            <span className="opacity-45">·</span>
-            <span className="text-white/75 font-mono-tabular">
-              {guideDate
-                ? isAr
-                  ? `آخر تحديث: ${guideDate}`
-                  : `Updated: ${guideDate}`
-                : isAr
-                  ? 'السعر المرجعي المعتمد'
-                  : 'Verified benchmark'}
+            <span className="text-white/75">
+              {isAr
+                ? '(تُحدّث دورياً حسب العرض ومواسم الذروة)'
+                : '(updated periodically by supply and peak seasons)'}
             </span>
           </div>
 
