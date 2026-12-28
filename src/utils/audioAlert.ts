@@ -249,3 +249,99 @@ export function playFrostAlertChime(): boolean {
     return false;
   }
 }
+
+let activeBroadcastTimer: number | null = null;
+let activeBroadcastNodes: Array<{ stop: (t?: number) => void }> = [];
+
+export function stopBroadcastIntroChime(): void {
+  if (activeBroadcastTimer !== null) {
+    window.clearTimeout(activeBroadcastTimer);
+    activeBroadcastTimer = null;
+  }
+  activeBroadcastNodes.forEach((node) => {
+    try {
+      node.stop();
+    } catch {
+      // Ignore already-stopped nodes
+    }
+  });
+  activeBroadcastNodes = [];
+}
+
+/**
+ * Warm, refined 1.2-second radio news opening chime (Web Audio API, no external file).
+ * Gives market and weather briefings the polished feel of a live broadcast studio.
+ */
+export function playBroadcastIntroChime(): Promise<void> {
+  return new Promise((resolve) => {
+    stopBroadcastIntroChime();
+    try {
+      const ctx = getOrCreateContext();
+      if (!ctx) {
+        resolve();
+        return;
+      }
+
+      const now = ctx.currentTime;
+      const masterGain = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1850, now);
+      filter.Q.setValueAtTime(0.8, now);
+
+      masterGain.gain.setValueAtTime(0.0001, now);
+      masterGain.gain.linearRampToValueAtTime(0.11, now + 0.04);
+      masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.18);
+
+      filter.connect(masterGain);
+      masterGain.connect(ctx.destination);
+
+      // Polished warm newsroom chord motif (G4 -> B4 -> D5 -> F#5/G5)
+      const motif = [
+        { freq: 392.0, offset: 0.0, dur: 0.72, gain: 0.45 },
+        { freq: 493.88, offset: 0.14, dur: 0.68, gain: 0.42 },
+        { freq: 587.33, offset: 0.28, dur: 0.72, gain: 0.48 },
+        { freq: 783.99, offset: 0.42, dur: 0.76, gain: 0.40 },
+      ];
+
+      motif.forEach(({ freq, offset, dur, gain: noteGain }) => {
+        const start = now + offset;
+        const osc = ctx.createOscillator();
+        const overtone = ctx.createOscillator();
+        const g = ctx.createGain();
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        overtone.type = 'triangle';
+        overtone.frequency.setValueAtTime(freq * 2, start);
+
+        const overtoneGain = ctx.createGain();
+        overtoneGain.gain.setValueAtTime(0.12, start);
+
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.linearRampToValueAtTime(noteGain, start + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+        osc.connect(g);
+        overtone.connect(overtoneGain);
+        overtoneGain.connect(g);
+        g.connect(filter);
+
+        osc.start(start);
+        overtone.start(start);
+        osc.stop(start + dur + 0.02);
+        overtone.stop(start + dur + 0.02);
+
+        activeBroadcastNodes.push(osc, overtone);
+      });
+
+      activeBroadcastTimer = window.setTimeout(() => {
+        activeBroadcastTimer = null;
+        activeBroadcastNodes = [];
+        resolve();
+      }, 1150);
+    } catch {
+      resolve();
+    }
+  });
+}

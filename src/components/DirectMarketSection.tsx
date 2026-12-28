@@ -205,11 +205,40 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         ? `سعر الصرف المرجعي المعتمد هو ${exchangeRateSyp} ليرة سورية جديدة لكل دولار أمريكي.`
         : '';
 
+    if (!isAr) {
+      const featuredPriceEn =
+        featuredRef && Number(featuredRef.officialPriceSypKg) > 0
+          ? `In today's benchmark board, ${getExchangeCropMeta(featuredRef.crop).en} in ${getGovernorateById(featuredRef.governorateId).nameEn} stands at ${featuredRef.officialPriceSypKg} new Syrian pounds per kilogram.`
+          : '';
+      const latestDealEn = latestDeal
+        ? `The latest market update is a ${
+            latestDeal.dealType === 'crop_demand'
+              ? 'wholesale buy request'
+              : latestDeal.dealType === 'solar_request'
+                ? 'solar system request'
+                : 'direct crop supply offer'
+          } in ${getGovernorateById(latestDeal.governorateId).nameEn}.`
+        : '';
+      const dealsPartEn =
+        dealActivity.length > 0
+          ? `In the live deal pulse, there are currently ${activeCount} active deals, ${negCount} in negotiation, and ${closedCount} successfully closed. ${latestDealEn}`
+          : 'Direct wholesale supply opportunities are available now from Latakia sorting centers in Al-Bassa and Al-Bahluliyah to Damascus and all governorates.';
+      const fxPartEn =
+        exchangeRateSyp > 0
+          ? `The reference exchange rate is ${exchangeRateSyp} new Syrian pounds per US dollar.`
+          : '';
+
+      return `Welcome to the live Elso economic and agricultural market briefing. Leading today's peak season index, Abu Surra extra oranges from Latakia countryside are priced at ${citrusPrice} new Syrian pounds per kilogram, including ${DEFAULT_SORTING_WAXING_SYP_PER_KG} pounds per kilogram for sorting and waxing. ${dealsPartEn} ${featuredPriceEn} ${fxPartEn} Wishing you successful trading.`
+        .replace(/[#—–·•|*_~`<>]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
     return `أهلاً بكم في النشرة الاقتصادية والزراعية المباشرة لمنصة إلسو. في مؤشر الذروة الحالي، يتصدر برتقال أبو صرة أكسترا في ريف اللاذقية، منطقة البصة والبهلولية، بسعر استرشادي يبلغ ${citrusPrice} ليرة سورية جديدة للكيلوغرام، شاملاً خدمة الفرز والتشميع البالغة ${DEFAULT_SORTING_WAXING_SYP_PER_KG} ليرات للكيلوغرام. ${dealsPart} ${featuredPricePart} ${fxPart} نتمنى لكم تداولاً موفقاً.`
       .replace(/[#—–·•|*_~`<>]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-  }, [dealActivity, referencePrices, exchangeRateSyp]);
+  }, [dealActivity, referencePrices, exchangeRateSyp, isAr]);
 
   // Live Google Sheets CSV sync state
   const normalizedCsvUrl = useMemo(

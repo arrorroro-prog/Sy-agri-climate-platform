@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,26 +11,36 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-// Audio TTS requires v1beta (SDK 3.0+ defaults to v1).
-const audioAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+type BroadcastLang = 'ar' | 'en';
 
 interface CachedAudioEntry {
   audioBase64: string;
   mimeType: string;
+  voice: string;
+  lang: BroadcastLang;
+  engine: string;
   expiresAt: number;
 }
 
-const AUDIO_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
-const AUDIO_CACHE_MAX_ITEMS = 40;
+const AUDIO_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const AUDIO_CACHE_MAX_ITEMS = 160;
+const NEURAL_TIMEOUT_MS = 14_000;
+
+const AR_PRIMARY_VOICE = 'ar-SA-ZariyahNeural';
+const AR_SECONDARY_VOICE = 'ar-EG-ShakirNeural';
+const EN_PRIMARY_VOICE = 'en-GB-RyanNeural';
+const EN_SECONDARY_VOICE = 'en-US-ChristopherNeural';
+
 const briefingAudioCache = new Map<string, CachedAudioEntry>();
+const inFlightTtsRequests = new Map<
+  string,
+  Promise<{ audioBase64: string; mimeType: string; voice: string; lang: BroadcastLang; engine: string }>
+>();
+
+function detectLanguage(text: string, hint?: string): BroadcastLang {
+  if (hint === 'ar' || hint === 'en') return hint;
+  return /[\u0600-\u06FF]/.test(text) ? 'ar' : 'en';
+}
 
 function pruneAudioCache(): void {
   const now = Date.now();
@@ -46,19 +56,242 @@ function pruneAudioCache(): void {
   }
 }
 
+function escapeXmlForSsml(input: string): string {
+  return input
+    .replace(/&/g, ' and ')
+    .replace(/</g, ' ')
+    .replace(/>/g, ' ')
+    .replace(/"/g, '')
+    .replace(/'/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sanitizeBriefingText(raw: string): string {
+  return raw
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, ' ')
+    .replace(/[#—–·•|*_~`<>^{}\[\]\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function applyBroadcastPacing(input: string, lang: BroadcastLang): string {
+  const normalized = input
+    .replace(/\.{2,}/g, lang === 'ar' ? '، ' : ', ')
+    .replace(/\s*:\s*/g, lang === 'ar' ? '، ' : ', ')
+    .replace(/\s*؛\s*/g, '، ')
+    .replace(/([،,.؟!])(?=[^\s،,.؟!])/g, '$1 ')
+    .replace(/،\s*،+/g, '، ')
+    .replace(/,\s*,+/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return normalized;
+}
+
+async function synthesizeEdgeNeuralMp3(
+  text: string,
+  voice: string,
+  lang: BroadcastLang,
+  prosody: { rate: string; pitch: string; volume: string }
+): Promise<Buffer> {
+  const xmlSafe = escapeXmlForSsml(
+    lang === 'ar' ? text.replace(/&/g, ' و ') : text
+  );
+  const safeText = applyBroadcastPacing(xmlSafe, lang);
+  const tts = new MsEdgeTTS();
+
+  try {
+    await Promise.race([
+      tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`Edge TTS metadata timeout (${voice})`)), NEURAL_TIMEOUT_MS)
+      ),
+    ]);
+
+    const { audioStream } = tts.toStream(safeText, prosody);
+    const chunks: Buffer[] = [];
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        try {
+          audioStream.destroy();
+        } catch {
+          // Ignore destroy errors
+        }
+        reject(new Error(`Edge TTS stream timeout (${voice})`));
+      }, NEURAL_TIMEOUT_MS);
+
+      audioStream.on('data', (chunk: Buffer | Uint8Array) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+      audioStream.on('end', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      audioStream.on('error', (err: Error) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    const merged = Buffer.concat(chunks);
+    if (merged.length < 512) {
+      throw new Error(`Edge TTS returned empty audio (${voice})`);
+    }
+    return merged;
+  } finally {
+    try {
+      tts.close();
+    } catch {
+      // Ignore socket close errors
+    }
+  }
+}
+
+function splitTextIntoChunks(text: string, maxLen = 170): string[] {
+  const sentences = text
+    .split(/(?<=[.،,!؟؛])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const chunks: string[] = [];
+  let current = '';
+
+  const pushLong = (segment: string) => {
+    const words = segment.split(/\s+/);
+    for (const word of words) {
+      if (!word) continue;
+      if ((current ? `${current} ${word}` : word).length <= maxLen) {
+        current = current ? `${current} ${word}` : word;
+      } else {
+        if (current) chunks.push(current);
+        current = word.slice(0, maxLen);
+      }
+    }
+  };
+
+  for (const s of sentences) {
+    if (s.length > maxLen) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      pushLong(s);
+    } else if ((current ? `${current} ${s}` : s).length <= maxLen) {
+      current = current ? `${current} ${s}` : s;
+    } else {
+      if (current) chunks.push(current);
+      current = s;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks.length > 0 ? chunks : [text.slice(0, maxLen)];
+}
+
+async function synthesizeGoogleTranslateMp3(
+  text: string,
+  lang: BroadcastLang
+): Promise<Buffer> {
+  const chunks = splitTextIntoChunks(text, 170);
+  const audioBuffers: Buffer[] = [];
+
+  for (const chunk of chunks) {
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(
+      chunk
+    )}&tl=${lang}&client=tw-ob`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Translate MP3 HTTP ${res.status}`);
+    }
+    const arr = await res.arrayBuffer();
+    if (arr.byteLength > 200) {
+      audioBuffers.push(Buffer.from(arr));
+    }
+  }
+
+  const merged = Buffer.concat(audioBuffers);
+  if (merged.length < 512) {
+    throw new Error('Translate MP3 returned empty buffer');
+  }
+  return merged;
+}
+
+async function generateBroadcastMp3(
+  text: string,
+  lang: BroadcastLang,
+  preferredVoice?: string
+): Promise<{
+  audioBase64: string;
+  mimeType: string;
+  voice: string;
+  lang: BroadcastLang;
+  engine: string;
+}> {
+  const voicePair =
+    lang === 'en'
+      ? preferredVoice === EN_SECONDARY_VOICE
+        ? [EN_SECONDARY_VOICE, EN_PRIMARY_VOICE]
+        : [EN_PRIMARY_VOICE, EN_SECONDARY_VOICE]
+      : preferredVoice === AR_SECONDARY_VOICE
+        ? [AR_SECONDARY_VOICE, AR_PRIMARY_VOICE]
+        : [AR_PRIMARY_VOICE, AR_SECONDARY_VOICE];
+
+  const getProsody = (voice: string) =>
+    lang === 'en'
+      ? { rate: '-5%', pitch: '-2Hz', volume: '+4%' }
+      : {
+          rate: '-8%',
+          pitch: voice === AR_SECONDARY_VOICE ? '-3Hz' : '-2Hz',
+          volume: '+4%',
+        };
+
+  for (const voice of voicePair) {
+    try {
+      const mp3 = await synthesizeEdgeNeuralMp3(text, voice, lang, getProsody(voice));
+      return {
+        audioBase64: mp3.toString('base64'),
+        mimeType: 'audio/mpeg',
+        voice,
+        lang,
+        engine: 'edge-neural-96k',
+      };
+    } catch (err) {
+      console.warn(
+        `[api/tts/briefing] Neural voice (${voice}) skipped:`,
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+
+  // Last-resort free MP3 fallback (zero 429 quota, no browser speechSynthesis)
+  const fallbackMp3 = await synthesizeGoogleTranslateMp3(text, lang);
+  return {
+    audioBase64: fallbackMp3.toString('base64'),
+    mimeType: 'audio/mpeg',
+    voice: `${lang}-broadcast`,
+    lang,
+    engine: 'google-mp3',
+  };
+}
+
 async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
 
   app.post('/api/tts/briefing', async (req, res) => {
     const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
-    const text = rawText
-      .replace(/[#—–·•|*_~`<>]/g, ' ')
-      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const langHint = typeof req.body?.lang === 'string' ? req.body.lang.trim().toLowerCase() : '';
+    const requestedVoice = typeof req.body?.voice === 'string' ? req.body.voice.trim() : '';
+    const text = sanitizeBriefingText(rawText);
 
-    if (!text || text.length < 8) {
+    if (!text || text.length < 3) {
       res.status(400).json({
         error: 'يرجى تمرير نص النشرة الصوتية بشكل صحيح.',
         code: 'INVALID_TEXT',
@@ -66,107 +299,69 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    if (text.length > 900) {
+    if (text.length > 1400) {
       res.status(400).json({
-        error: 'نص النشرة أطول من الحد المسموح (900 حرف).',
+        error: 'نص النشرة أطول من الحد المسموح (1400 حرف).',
         code: 'TEXT_TOO_LONG',
       });
       return;
     }
 
-    const cacheKey = text;
+    const lang = detectLanguage(text, langHint);
+    const cacheKey = `${lang}:${requestedVoice || 'auto'}::${text}`;
     const cached = briefingAudioCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       res.json({
         audioBase64: cached.audioBase64,
         mimeType: cached.mimeType,
+        voice: cached.voice,
+        lang: cached.lang,
+        engine: cached.engine,
         cached: true,
       });
       return;
     }
 
-    if (!process.env.GEMINI_API_KEY) {
-      res.status(503).json({
-        error: 'مفتاح خدمة الصوت (GEMINI_API_KEY) غير مفعّل في إعدادات الخادم حالياً.',
-        code: 'MISSING_API_KEY',
-      });
-      return;
-    }
-
     try {
-      const interaction = await audioAi.interactions.create({
-        model: 'gemini-3.8-flash-lite-tts',
-        input: [
-          {
-            type: 'text',
-            text,
-            annotations: [
-              {
-                type: 'speech_metadata',
-                style: 'Clear, calm, authoritative Arabic economic and agricultural news anchor speaking simplified Modern Standard Arabic, pronouncing all numbers and Syrian pound currency naturally without reading symbols',
-              },
-            ],
-          },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [
-            {
-              language: 'ar-XA',
-              voice: 'Kore',
-            },
-          ],
-        },
-        store: false,
-      });
+      let requestPromise = inFlightTtsRequests.get(cacheKey);
+      if (!requestPromise) {
+        requestPromise = generateBroadcastMp3(text, lang, requestedVoice)
+          .then((result) => {
+            pruneAudioCache();
+            briefingAudioCache.set(cacheKey, {
+              audioBase64: result.audioBase64,
+              mimeType: result.mimeType,
+              voice: result.voice,
+              lang: result.lang,
+              engine: result.engine,
+              expiresAt: Date.now() + AUDIO_CACHE_TTL_MS,
+            });
+            return result;
+          })
+          .finally(() => {
+            inFlightTtsRequests.delete(cacheKey);
+          });
 
-      const audio = interaction.output_audio;
-      if (!audio?.data) {
-        res.status(502).json({
-          error: 'لم يُرجع نموذج الصوت مقطعاً صوتياً لهذه النشرة. يرجى المحاولة مجدداً.',
-          code: 'EMPTY_AUDIO',
-        });
-        return;
+        inFlightTtsRequests.set(cacheKey, requestPromise);
       }
 
-      const mimeType = audio.mime_type || 'audio/wav';
-      pruneAudioCache();
-      briefingAudioCache.set(cacheKey, {
-        audioBase64: audio.data,
-        mimeType,
-        expiresAt: Date.now() + AUDIO_CACHE_TTL_MS,
-      });
-
+      const result = await requestPromise;
       res.json({
-        audioBase64: audio.data,
-        mimeType,
+        audioBase64: result.audioBase64,
+        mimeType: result.mimeType,
+        voice: result.voice,
+        lang: result.lang,
+        engine: result.engine,
         cached: false,
       });
     } catch (err) {
-      const statusRaw = (err as { status?: number })?.status;
-      const status = typeof statusRaw === 'number' && statusRaw >= 400 && statusRaw < 600 ? statusRaw : 500;
-      const message = err instanceof Error ? err.message : 'Unknown TTS error';
-      console.error('[api/tts/briefing] Gemini TTS error:', status, message);
-
-      if (status === 429) {
-        res.status(429).json({
-          error: 'تم تجاوز حصة طلبات الصوت مؤقتاً. يرجى المحاولة بعد قليل أو ترقية مفتاح API.',
-          code: 'RATE_LIMIT',
-        });
-        return;
-      }
-
-      if (status === 401 || status === 403 || message.toLowerCase().includes('api key')) {
-        res.status(status === 401 ? 401 : 403).json({
-          error: 'يرجى التحقق من صلاحية مفتاح Gemini API في إعدادات المشروع (Settings > Secrets).',
-          code: 'AUTH_ERROR',
-        });
-        return;
-      }
-
+      console.warn(
+        '[api/tts/briefing] All MP3 TTS engines unavailable:',
+        err instanceof Error ? err.message : err
+      );
       res.status(502).json({
-        error: 'تعذّر توليد النشرة الصوتية حالياً عبر Gemini Audio API.',
-        code: 'TTS_UPSTREAM_ERROR',
+        error: 'تعذّر تجهيز البث الصوتي مؤقتاً، يرجى المحاولة بعد لحظات.',
+        code: 'TTS_MP3_UNAVAILABLE',
       });
     }
   });

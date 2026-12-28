@@ -15,6 +15,8 @@ import {
   Square,
   Volume2,
   X,
+  Moon,
+  Wind,
 } from 'lucide-react';
 import {
   DailyClimatePoint,
@@ -39,6 +41,11 @@ import {
 } from '../supabaseClient';
 import { playFrostAlertChime } from '../utils/audioAlert';
 import { stopArabicSpeech, useArabicTts } from '../utils/arabicTts';
+import {
+  DaytimeBriefingKind,
+  NighttimeBriefingKind,
+  buildGovernorateClimateBriefing,
+} from '../utils/climateBriefingBuilder';
 
 interface ClimateForecastHeaderProps {
   lang: Language;
@@ -540,69 +547,138 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
   const showClimate = viewScope === 'all' || viewScope === 'climate';
 
   const tts = useArabicTts();
-  const weatherSpeechId = `weather-report-${selectedGov.id}`;
+  const weatherSpeechId = `weather-report-${lang}-${selectedGov.id}`;
   const isSpeakingWeather = tts.activeId === weatherSpeechId;
 
   useEffect(() => {
     return () => {
       stopArabicSpeech();
     };
-  }, [selectedGov.id]);
+  }, [selectedGov.id, lang]);
+
+  const climateBriefing = useMemo(
+    () => buildGovernorateClimateBriefing(selectedGov, forecast, recommendation),
+    [selectedGov, forecast, recommendation]
+  );
+
+  const DaytimeIcon =
+    climateBriefing.daytime.kind === 'rain'
+      ? CloudRain
+      : climateBriefing.daytime.kind === 'wind'
+        ? Wind
+        : climateBriefing.daytime.kind === 'humidity'
+          ? Droplets
+          : Sun;
+
+  const NighttimeIcon =
+    climateBriefing.nighttime.kind === 'frost_critical' ||
+    climateBriefing.nighttime.kind === 'frost_risk'
+      ? Snowflake
+      : Moon;
+
+  const daytimeToneClass = (kind: DaytimeBriefingKind, lightSurface = false) => {
+    if (lightSurface) {
+      if (kind === 'rain') return 'bg-blue-50/85 border-blue-200 text-blue-950';
+      if (kind === 'wind') return 'bg-amber-50/90 border-amber-200 text-amber-950';
+      if (kind === 'humidity') return 'bg-teal-50/90 border-teal-200 text-teal-950';
+      return 'bg-emerald-50/80 border-emerald-200 text-emerald-950';
+    }
+    if (kind === 'rain') return 'bg-blue-400/15 border-blue-300/35 text-blue-50';
+    if (kind === 'wind') return 'bg-amber-400/15 border-amber-300/35 text-amber-50';
+    if (kind === 'humidity') return 'bg-teal-400/15 border-teal-300/35 text-teal-50';
+    return 'bg-emerald-400/15 border-emerald-300/30 text-emerald-50';
+  };
+
+  const nighttimeToneClass = (kind: NighttimeBriefingKind, lightSurface = false) => {
+    if (lightSurface) {
+      if (kind === 'frost_critical') return 'bg-red-50/90 border-red-200 text-red-950';
+      if (kind === 'frost_risk') return 'bg-sky-50/90 border-sky-200 text-sky-950';
+      if (kind === 'cool') return 'bg-indigo-50/80 border-indigo-200 text-indigo-950';
+      return 'bg-emerald-50/80 border-emerald-200 text-emerald-950';
+    }
+    if (kind === 'frost_critical') return 'bg-red-400/18 border-red-300/40 text-red-50';
+    if (kind === 'frost_risk') return 'bg-sky-400/18 border-sky-300/40 text-sky-50';
+    if (kind === 'cool') return 'bg-indigo-400/15 border-indigo-300/35 text-indigo-50';
+    return 'bg-emerald-400/15 border-emerald-300/30 text-emerald-50';
+  };
+
+  const renderDualBriefingBoxes = (opts?: { stacked?: boolean; lightSurface?: boolean }) => {
+    const stacked = opts?.stacked ?? false;
+    const light = opts?.lightSurface ?? false;
+    const dayTone = daytimeToneClass(climateBriefing.daytime.kind, light);
+    const nightTone = nighttimeToneClass(climateBriefing.nighttime.kind, light);
+    const badgeBase = light
+      ? 'bg-white/85 border-[#052E1C]/15 text-[#052E1C]'
+      : 'bg-white/15 border-white/25 text-white';
+    const metricClass = light ? 'text-[#052E1C]/75' : 'text-amber-200';
+    const adviceClass = light ? 'text-[#052E1C]/85' : 'text-white/90';
+
+    return (
+      <div className={`grid grid-cols-1 ${stacked ? '' : 'sm:grid-cols-2'} gap-2.5`}>
+        {/* Result 1: Daytime & General (Rain / Wind / Humidity) */}
+        <div className={`rounded-xl border p-3 ${dayTone}`}>
+          <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold">
+              <DaytimeIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isAr
+                  ? `1. ${climateBriefing.daytime.periodLabelAr}`
+                  : `1. ${climateBriefing.daytime.periodLabelEn}`}
+              </span>
+            </span>
+            <span className={`text-[10px] font-bold font-mono-tabular ${metricClass}`}>
+              {isAr
+                ? climateBriefing.daytime.keyMetricAr
+                : climateBriefing.daytime.keyMetricEn}
+            </span>
+          </div>
+          <div className="mb-1.5">
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${badgeBase}`}>
+              {isAr ? climateBriefing.daytime.badgeAr : climateBriefing.daytime.badgeEn}
+            </span>
+          </div>
+          <p className={`text-xs leading-relaxed ${adviceClass}`}>
+            {isAr ? climateBriefing.daytime.adviceAr : climateBriefing.daytime.adviceEn}
+          </p>
+        </div>
+
+        {/* Result 2: Overnight & Frost */}
+        <div className={`rounded-xl border p-3 ${nightTone}`}>
+          <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold">
+              <NighttimeIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {isAr
+                  ? `2. ${climateBriefing.nighttime.periodLabelAr}`
+                  : `2. ${climateBriefing.nighttime.periodLabelEn}`}
+              </span>
+            </span>
+            <span className={`text-[10px] font-bold font-mono-tabular ${metricClass}`}>
+              {isAr
+                ? climateBriefing.nighttime.keyMetricAr
+                : climateBriefing.nighttime.keyMetricEn}
+            </span>
+          </div>
+          <div className="mb-1.5">
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${badgeBase}`}>
+              {isAr ? climateBriefing.nighttime.badgeAr : climateBriefing.nighttime.badgeEn}
+            </span>
+          </div>
+          <p className={`text-xs leading-relaxed ${adviceClass}`}>
+            {isAr ? climateBriefing.nighttime.adviceAr : climateBriefing.nighttime.adviceEn}
+          </p>
+        </div>
+      </div>
+    );
+  };
 
   const handleToggleWeatherSpeech = () => {
     if (isSpeakingWeather) {
       tts.stop();
       return;
     }
-    const today = forecast[0];
-    const minTemp = agriRiskIndicators.minUpcomingTemp;
-    const maxTemp = agriRiskIndicators.maxUpcomingTemp;
-    const frostCount = agriRiskIndicators.frostDays.length;
-    const guidance = forecast.length > 0 ? getFrostPreventiveGuidance(forecast) : null;
-
-    const parts: string[] = [
-      `حالة الطقس والتنبيهات الزراعية في ${selectedGov.nameAr}`,
-    ];
-
-    if (today) {
-      parts.push(`درجة الحرارة العظمى اليوم ${Math.round(today.tempMax)} درجة مئوية`);
-      parts.push(`والصغرى ${Math.round(today.tempMin)} درجة مئوية`);
-      parts.push(`نسبة الرطوبة حوالي ${Math.round(today.humidity)} بالمئة`);
-      if (today.rainMm > 0) {
-        parts.push(`من المتوقع هطول أمطار بمقدار ${today.rainMm.toFixed(1)} مليمتر`);
-      } else {
-        parts.push('لا توجد أمطار مهمة متوقعة اليوم');
-      }
-    }
-
-    if (minTemp !== null && maxTemp !== null) {
-      parts.push(
-        `خلال الأيام السبعة القادمة، تتراوح الحرارة بين ${Math.round(minTemp)} كأدنى حد... و${Math.round(maxTemp)} كأعلى حد`
-      );
-    }
-
-    if (frostCount > 0 && guidance) {
-      parts.push(
-        `تنبيه صقيع هام... يتوقع انخفاض الحرارة دون درجتين مئويتين خلال ${frostCount} يوم`
-      );
-      parts.push(`النصيحة الوقائية... ${guidance.adviceAr}`);
-    } else if (agriRiskIndicators.heatDays.length > 0) {
-      parts.push(
-        `تنبيه إجهاد حراري... ترتفع الحرارة فوق 35 درجة مئوية خلال ${agriRiskIndicators.heatDays.length} يوم`
-      );
-      parts.push('يُنصح بالري في ساعات الصباح الباكر أو المساء');
-    } else {
-      parts.push('الحالة الحرارية آمنة... ولا توجد موجات صقيع متوقعة حالياً');
-    }
-
-    if (recommendation.irrigationActionAr) {
-      parts.push(`توصية الري... ${recommendation.irrigationActionAr}`);
-    }
-    if (recommendation.solarWindowAr) {
-      parts.push(`أفضل وقت لتشغيل الطاقة الشمسية... ${recommendation.solarWindowAr}`);
-    }
-
-    tts.speak(weatherSpeechId, `${parts.join('... ')}.`);
+    const script = isAr ? climateBriefing.spokenTextAr : climateBriefing.spokenTextEn;
+    tts.speak(weatherSpeechId, script);
   };
 
   const frostThermometerCard = (
@@ -1145,37 +1221,34 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-1.5 text-white/90 min-w-0">
-                      <AlertTriangle
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          recommendation.humidityAlertLevel === 'high'
-                            ? 'text-amber-300'
-                            : 'text-emerald-300'
-                        }`}
-                      />
-                      <span className="truncate">
-                        {isAr ? recommendation.humidityAdviceAr : recommendation.humidityAdviceEn}
+                  {/* Dual Complementary Climate Results — synced verbatim with top Audio Briefing */}
+                  <div className="mt-4 pt-3.5 border-t border-white/15 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-emerald-200">
+                        {isAr
+                          ? 'النتائج المناخية المتكاملة لليوم والغد (نهار · ليل)'
+                          : 'Dual Today & Tomorrow Results (Day · Night)'}
                       </span>
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      {onJumpToTab && (
+                      <div className="flex items-center gap-3 shrink-0">
+                        {onJumpToTab && (
+                          <button
+                            type="button"
+                            onClick={() => onJumpToTab('climate')}
+                            className="text-amber-300 hover:text-white font-semibold whitespace-nowrap cursor-pointer underline underline-offset-2"
+                          >
+                            {isAr ? 'التفاصيل المناخية' : 'Climate Details'}
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => onJumpToTab('climate')}
-                          className="text-amber-300 hover:text-white font-semibold whitespace-nowrap cursor-pointer underline underline-offset-2"
+                          onClick={onOpenAdvisorySection}
+                          className="text-emerald-300 hover:text-white font-semibold whitespace-nowrap cursor-pointer underline underline-offset-2"
                         >
-                          {isAr ? 'التفاصيل المناخية' : 'Climate Details'}
+                          {isAr ? 'الوقاية' : 'Advisories'}
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={onOpenAdvisorySection}
-                        className="text-emerald-300 hover:text-white font-semibold whitespace-nowrap cursor-pointer underline underline-offset-2"
-                      >
-                        {isAr ? 'الوقاية' : 'Advisories'}
-                      </button>
+                      </div>
                     </div>
+                    {renderDualBriefingBoxes()}
                   </div>
                 </div>
 
@@ -1280,6 +1353,21 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
         {tts.errorMsg && !showOverview && (
           <div className="mb-3 p-2.5 rounded-lg bg-amber-50 border border-amber-300/70 text-[11px] font-semibold text-amber-900">
             {tts.errorMsg}
+          </div>
+        )}
+        {viewScope === 'climate' && (
+          <div className="mb-4 rounded-2xl bg-white border border-[#052E1C]/12 p-3.5 sm:p-4 shadow-xs space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-extrabold text-[#052E1C]">
+                {isAr
+                  ? `ملخص التقرير المناخي المتكامل — ${selectedGov.nameAr} (متطابق مع الموجز الصوتي)`
+                  : `Dual Climate Advisory Summary — ${selectedGov.nameEn} (Synced with Audio Briefing)`}
+              </span>
+              <span className="text-[10px] font-bold text-emerald-700 font-mono-tabular">
+                Open-Meteo
+              </span>
+            </div>
+            {renderDualBriefingBoxes({ lightSurface: true })}
           </div>
         )}
 
@@ -1492,26 +1580,20 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
               </div>
             </div>
 
-            <div className="mt-3 pt-3 border-t border-white/15 flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-1.5 text-white/90 min-w-0">
-                <AlertTriangle
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    recommendation.humidityAlertLevel === 'high'
-                      ? 'text-amber-300'
-                      : 'text-emerald-300'
-                  }`}
-                />
-                <span className="truncate">
-                  {isAr ? recommendation.humidityAdviceAr : recommendation.humidityAdviceEn}
+            <div className="mt-3 pt-3 border-t border-white/15 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-emerald-200">
+                  {isAr ? 'التقرير المتكامل (نهار · ليل)' : 'Dual Report (Day · Night)'}
                 </span>
+                <button
+                  type="button"
+                  onClick={onOpenAdvisorySection}
+                  className="text-emerald-300 hover:text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer underline underline-offset-2"
+                >
+                  {isAr ? 'الوقاية' : 'Advisories'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={onOpenAdvisorySection}
-                className="text-emerald-300 hover:text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer underline underline-offset-2"
-              >
-                {isAr ? 'الوقاية' : 'Advisories'}
-              </button>
+              {renderDualBriefingBoxes({ stacked: true })}
             </div>
           </div>
           )}

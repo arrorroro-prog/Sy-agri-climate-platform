@@ -174,8 +174,8 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
   const SlideIcon = activeSlide.icon;
   const CtaArrow = isAr ? ArrowLeft : ArrowRight;
 
-  const FULL_BULLETIN_KEY = 'carousel-full-3';
-  const activeSlideAudioKey = `slide-${activeSlide.id}`;
+  const FULL_BULLETIN_KEY = `carousel-full-3-${lang}`;
+  const activeSlideAudioKey = `slide-${lang}-${activeSlide.id}`;
   const isCurrentSlideLoading =
     briefing.isLoading && briefing.activeKey === activeSlideAudioKey;
   const isCurrentSlidePlaying =
@@ -186,14 +186,14 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
     briefing.isPlaying && briefing.activeKey === FULL_BULLETIN_KEY;
 
   const buildSlideSpokenText = (slide: (typeof slides)[number]) =>
-    `${slide.titleAr}. ${slide.descAr}`;
+    isAr ? `${slide.titleAr}. ${slide.descAr}` : `${slide.titleEn}. ${slide.descEn}`;
 
   const handleListenCurrentSlide = () => {
     if (isCurrentSlidePlaying || isCurrentSlideLoading) {
       briefing.stopBriefing();
       return;
     }
-    void briefing.playBriefing(buildSlideSpokenText(activeSlide), activeSlideAudioKey);
+    void briefing.playBriefing(buildSlideSpokenText(activeSlide), activeSlideAudioKey, lang);
   };
 
   const handleListenFullBulletin = () => {
@@ -203,9 +203,11 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
     }
     const sequence = slides.map((slide, idx) => ({
       text: buildSlideSpokenText(slide),
+      lang,
+      cacheKey: `slide-${lang}-${slide.id}`,
       onStart: () => setActiveIndex(idx),
     }));
-    void briefing.playBriefingSequence(sequence, FULL_BULLETIN_KEY);
+    void briefing.playBriefingSequence(sequence, FULL_BULLETIN_KEY, lang);
   };
 
   return (

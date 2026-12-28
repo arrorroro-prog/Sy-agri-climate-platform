@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
+import { detectBroadcastLang, prepareBroadcastText } from './arabicSpeechFormat';
+import { playBroadcastIntroChime, stopBroadcastIntroChime } from './audioAlert';
+
+export type BroadcastLang = 'ar' | 'en';
 
 export interface BriefingSequenceItem {
   text: string;
+  lang?: BroadcastLang;
+  cacheKey?: string;
   onStart?: () => void;
 }
 
@@ -11,14 +17,25 @@ export interface GeminiAudioBriefingState {
   activeKey: string | null;
   errorMsg: string;
   servedFromCache: boolean;
-  playBriefing: (text: string, key?: string) => Promise<void>;
-  playBriefingSequence: (items: BriefingSequenceItem[], key?: string) => Promise<void>;
+  playBriefing: (text: string, key?: string, lang?: BroadcastLang) => Promise<void>;
+  playBriefingSequence: (
+    items: BriefingSequenceItem[],
+    key?: string,
+    lang?: BroadcastLang
+  ) => Promise<void>;
   stopBriefing: () => void;
   clearError: () => void;
 }
 
-const SESSION_CACHE_PREFIX = 'elso_tts_briefing_v1:';
-const memoryAudioCache = new Map<string, string>(); // text -> ObjectURL
+const SESSION_CACHE_PREFIX = 'elso_radio_mp3_v5:';
+const RAPID_CLICK_GUARD_MS = 380;
+
+const VOICE_BY_LANG: Record<BroadcastLang, string> = {
+  ar: 'ar-SA-ZariyahNeural',
+  en: 'en-GB-RyanNeural',
+};
+
+const memoryAudioCache = new Map<string, string>(); // cacheId -> ObjectURL
 
 interface SharedStatus {
   isLoading: boolean;
@@ -45,6 +62,8 @@ function updateSharedStatus(patch: Partial<SharedStatus>): void {
 
 let activeAudioEl: HTMLAudioElement | null = null;
 let activePlayId = 0;
+let lastClickKey = '';
+let lastClickAt = 0;
 
 function hashKey(input: string): string {
   let hash = 5381;
@@ -54,12 +73,12 @@ function hashKey(input: string): string {
   return (hash >>> 0).toString(36);
 }
 
-function cleanSpokenText(rawText: string): string {
-  return rawText
-    .replace(/[#—–·•|*_~`<>]/g, ' ')
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+function getCacheIds(spokenText: string, lang: BroadcastLang, scopeKey?: string): string[] {
+  const textId = `t:${lang}:${hashKey(spokenText)}`;
+  if (scopeKey && scopeKey !== 'default' && scopeKey !== 'sequence') {
+    return [`k:${lang}:${hashKey(`${scopeKey}::${spokenText}`)}`, textId];
+  }
+  return [textId];
 }
 
 function base64ToBlobUrl(base64: string, mimeType: string): string {
@@ -69,43 +88,61 @@ function base64ToBlobUrl(base64: string, mimeType: string): string {
   for (let i = 0; i < len; i += 1) {
     bytes[i] = binary.charCodeAt(i);
   }
-  const blob = new Blob([bytes], { type: mimeType || 'audio/wav' });
+  const blob = new Blob([bytes], { type: mimeType || 'audio/mpeg' });
   return URL.createObjectURL(blob);
 }
 
-function readCachedAudioUrl(text: string): string | null {
-  const memHit = memoryAudioCache.get(text);
-  if (memHit) return memHit;
+function readCachedAudioUrl(
+  spokenText: string,
+  lang: BroadcastLang,
+  scopeKey?: string
+): string | null {
+  const ids = getCacheIds(spokenText, lang, scopeKey);
+
+  for (const id of ids) {
+    const memHit = memoryAudioCache.get(id);
+    if (memHit) return memHit;
+  }
 
   if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.sessionStorage.getItem(`${SESSION_CACHE_PREFIX}${hashKey(text)}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { audioBase64?: string; mimeType?: string };
-    if (typeof parsed.audioBase64 === 'string' && parsed.audioBase64.length > 50) {
-      const objUrl = base64ToBlobUrl(parsed.audioBase64, parsed.mimeType || 'audio/wav');
-      memoryAudioCache.set(text, objUrl);
-      return objUrl;
+  for (const id of ids) {
+    try {
+      const raw = window.sessionStorage.getItem(`${SESSION_CACHE_PREFIX}${id}`);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as { audioBase64?: string; mimeType?: string };
+      if (typeof parsed.audioBase64 === 'string' && parsed.audioBase64.length > 100) {
+        const objUrl = base64ToBlobUrl(parsed.audioBase64, parsed.mimeType || 'audio/mpeg');
+        ids.forEach((cid) => memoryAudioCache.set(cid, objUrl));
+        return objUrl;
+      }
+    } catch {
+      // Ignore storage read errors
     }
-  } catch {
-    // Ignore storage read errors
   }
   return null;
 }
 
-function saveCachedAudio(text: string, audioBase64: string, mimeType: string): string {
-  const objUrl = base64ToBlobUrl(audioBase64, mimeType);
-  memoryAudioCache.set(text, objUrl);
+function saveCachedAudio(
+  spokenText: string,
+  lang: BroadcastLang,
+  audioBase64: string,
+  mimeType: string,
+  scopeKey?: string
+): string {
+  const ids = getCacheIds(spokenText, lang, scopeKey);
+  const objUrl = base64ToBlobUrl(audioBase64, mimeType || 'audio/mpeg');
+  ids.forEach((id) => memoryAudioCache.set(id, objUrl));
 
-  // Also persist in sessionStorage when reasonably sized (< ~1.8 MB base64)
+  // Persist in sessionStorage when reasonably sized (< ~1.8 MB base64)
   if (typeof window !== 'undefined' && audioBase64.length < 1_800_000) {
-    try {
-      window.sessionStorage.setItem(
-        `${SESSION_CACHE_PREFIX}${hashKey(text)}`,
-        JSON.stringify({ audioBase64, mimeType })
-      );
-    } catch {
-      // Quota full — in-memory cache still works for this tab session
+    const payload = JSON.stringify({ audioBase64, mimeType: mimeType || 'audio/mpeg' });
+    for (const id of ids) {
+      try {
+        window.sessionStorage.setItem(`${SESSION_CACHE_PREFIX}${id}`, payload);
+      } catch {
+        // Quota full — in-memory cache still serves instantaneously
+        break;
+      }
     }
   }
   return objUrl;
@@ -116,53 +153,64 @@ interface ResolvedAudio {
   fromCache: boolean;
 }
 
-const inFlightFetches = new Map<string, Promise<ResolvedAudio | { error: string }>>();
+const inFlightFetches = new Map<string, Promise<ResolvedAudio | null>>();
 
-async function resolveBriefingAudio(text: string): Promise<ResolvedAudio | { error: string }> {
-  const cachedUrl = readCachedAudioUrl(text);
+async function resolveBroadcastMp3(
+  spokenText: string,
+  lang: BroadcastLang,
+  scopeKey?: string
+): Promise<ResolvedAudio | null> {
+  const cachedUrl = readCachedAudioUrl(spokenText, lang, scopeKey);
   if (cachedUrl) return { url: cachedUrl, fromCache: true };
 
-  const existing = inFlightFetches.get(text);
+  const dedupeKey = `${lang}:${hashKey(spokenText)}`;
+  const existing = inFlightFetches.get(dedupeKey);
   if (existing) return existing;
 
-  const fetchPromise = (async (): Promise<ResolvedAudio | { error: string }> => {
+  const fetchPromise = (async (): Promise<ResolvedAudio | null> => {
     try {
       const res = await fetch('/api/tts/briefing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({
+          text: spokenText,
+          lang,
+          voice: VOICE_BY_LANG[lang],
+        }),
       });
+
+      if (!res.ok) return null;
 
       const payload = (await res.json().catch(() => ({}))) as {
         audioBase64?: string;
         mimeType?: string;
         cached?: boolean;
-        error?: string;
       };
 
-      if (!res.ok || !payload.audioBase64) {
-        return {
-          error:
-            payload.error ||
-            'تعذّر تشغيل النشرة الصوتية حالياً. يرجى المحاولة بعد قليل.',
-        };
-      }
+      if (!payload.audioBase64) return null;
 
-      const url = saveCachedAudio(text, payload.audioBase64, payload.mimeType || 'audio/wav');
+      const url = saveCachedAudio(
+        spokenText,
+        lang,
+        payload.audioBase64,
+        payload.mimeType || 'audio/mpeg',
+        scopeKey
+      );
       return { url, fromCache: Boolean(payload.cached) };
     } catch {
-      return { error: 'تعذّر الاتصال بخدمة الصوت المباشر حالياً.' };
+      return null;
     } finally {
-      inFlightFetches.delete(text);
+      inFlightFetches.delete(dedupeKey);
     }
   })();
 
-  inFlightFetches.set(text, fetchPromise);
+  inFlightFetches.set(dedupeKey, fetchPromise);
   return fetchPromise;
 }
 
 export function stopActiveBriefingAudio(): void {
   activePlayId += 1;
+  stopBroadcastIntroChime();
   if (activeAudioEl) {
     try {
       activeAudioEl.onended = null;
@@ -171,11 +219,11 @@ export function stopActiveBriefingAudio(): void {
       activeAudioEl.pause();
       activeAudioEl.currentTime = 0;
     } catch {
-      // Ignore audio pause errors
+      // Ignore pause errors
     }
     activeAudioEl = null;
   }
-  updateSharedStatus({ isLoading: false, isPlaying: false, activeKey: null });
+  updateSharedStatus({ isLoading: false, isPlaying: false, activeKey: null, errorMsg: '' });
 }
 
 function playUrlUntilEnd(
@@ -192,7 +240,12 @@ function playUrlUntilEnd(
 
     const audio = new Audio(audioUrl);
     activeAudioEl = audio;
-    updateSharedStatus({ servedFromCache: fromCache, isLoading: false, activeKey: key });
+    updateSharedStatus({
+      servedFromCache: fromCache,
+      isLoading: false,
+      activeKey: key,
+      errorMsg: '',
+    });
 
     let settled = false;
     const finish = (outcome: 'ended' | 'cancelled' | 'error') => {
@@ -203,7 +256,7 @@ function playUrlUntilEnd(
 
     audio.onplay = () => {
       if (myPlayId === activePlayId) {
-        updateSharedStatus({ isPlaying: true, activeKey: key });
+        updateSharedStatus({ isPlaying: true, activeKey: key, errorMsg: '' });
       }
     };
     audio.onended = () => {
@@ -217,95 +270,127 @@ function playUrlUntilEnd(
     audio.onerror = () => {
       if (myPlayId === activePlayId) {
         activeAudioEl = null;
-        updateSharedStatus({
-          isPlaying: false,
-          isLoading: false,
-          activeKey: null,
-          errorMsg: 'تعذّر تشغيل الملف الصوتي على هذا المتصفح.',
-        });
         finish('error');
       } else {
         finish('cancelled');
       }
     };
 
-    audio.play().catch((err) => {
+    audio.play().catch(() => {
       if (myPlayId !== activePlayId) {
         finish('cancelled');
         return;
       }
       activeAudioEl = null;
-      const msg = err instanceof Error ? err.message : '';
-      updateSharedStatus({
-        isLoading: false,
-        isPlaying: false,
-        activeKey: null,
-        errorMsg: msg.toLowerCase().includes('notallowed')
-          ? 'يرجى الضغط مجدداً للسماح للمتصفح بتشغيل الصوت.'
-          : 'تعذّر الاتصال بخدمة الصوت المباشر حالياً.',
-      });
       finish('error');
     });
   });
 }
 
+function isRapidDuplicateClick(key: string): boolean {
+  const now = Date.now();
+  if (lastClickKey === key && now - lastClickAt < RAPID_CLICK_GUARD_MS) {
+    return true;
+  }
+  lastClickKey = key;
+  lastClickAt = now;
+  return false;
+}
+
+/**
+ * Shared direct bilingual broadcast API so all Listen buttons across the platform
+ * play real studio 96kbps Neural MP3 audio (AR or EN) with a 1.2s Broadcast Chime.
+ */
+export async function playBroadcastBriefingNow(
+  rawText: string,
+  key = 'default',
+  options?: { playChime?: boolean; lang?: BroadcastLang }
+): Promise<void> {
+  const resolvedLang = detectBroadcastLang(rawText, options?.lang);
+  const spokenText = prepareBroadcastText(rawText, resolvedLang);
+  if (!spokenText) return;
+
+  if (isRapidDuplicateClick(key)) return;
+
+  if ((sharedStatus.isPlaying || sharedStatus.isLoading) && sharedStatus.activeKey === key) {
+    stopActiveBriefingAudio();
+    return;
+  }
+
+  stopActiveBriefingAudio();
+  const myPlayId = activePlayId;
+  updateSharedStatus({ errorMsg: '', isLoading: true, isPlaying: false, activeKey: key });
+
+  const shouldPlayChime = options?.playChime !== false;
+
+  // Run the 1.2s broadcast opening chime IN PARALLEL with fetching the Neural MP3
+  const chimePromise = shouldPlayChime ? playBroadcastIntroChime() : Promise.resolve();
+  const fetchPromise = resolveBroadcastMp3(spokenText, resolvedLang, key);
+
+  const [resolved] = await Promise.all([fetchPromise, chimePromise]);
+  if (myPlayId !== activePlayId) return;
+
+  if (!resolved) {
+    updateSharedStatus({
+      isLoading: false,
+      isPlaying: false,
+      activeKey: null,
+      errorMsg: '',
+    });
+    return;
+  }
+
+  const outcome = await playUrlUntilEnd(resolved.url, myPlayId, resolved.fromCache, key);
+  if (myPlayId === activePlayId && outcome !== 'cancelled') {
+    updateSharedStatus({ isLoading: false, isPlaying: false, activeKey: null, errorMsg: '' });
+  }
+}
+
+export function subscribeBriefingStatus(
+  listener: (next: SharedStatus) => void
+): () => void {
+  statusListeners.add(listener);
+  return () => {
+    statusListeners.delete(listener);
+  };
+}
+
+export function getBriefingStatusSnapshot(): SharedStatus {
+  return sharedStatus;
+}
+
 export function useGeminiAudioBriefing(): GeminiAudioBriefingState {
   const [status, setStatus] = useState<SharedStatus>(sharedStatus);
 
-  useEffect(() => {
-    const listener = (next: SharedStatus) => setStatus(next);
-    statusListeners.add(listener);
-    return () => {
-      statusListeners.delete(listener);
-    };
-  }, []);
+  useEffect(() => subscribeBriefingStatus(setStatus), []);
 
   const stopBriefing = useCallback(() => {
-    updateSharedStatus({ errorMsg: '' });
     stopActiveBriefingAudio();
   }, []);
 
-  const playBriefing = useCallback(async (rawText: string, key = 'default') => {
-    const text = cleanSpokenText(rawText);
-    if (!text) return;
-
-    // Toggle off if the same source is already playing or loading
-    if ((sharedStatus.isPlaying || sharedStatus.isLoading) && sharedStatus.activeKey === key) {
-      stopActiveBriefingAudio();
-      return;
-    }
-
-    stopActiveBriefingAudio();
-    const myPlayId = activePlayId;
-    updateSharedStatus({ errorMsg: '', isLoading: true, isPlaying: false, activeKey: key });
-
-    const resolved = await resolveBriefingAudio(text);
-    if (myPlayId !== activePlayId) return;
-
-    if ('error' in resolved) {
-      updateSharedStatus({
-        isLoading: false,
-        isPlaying: false,
-        activeKey: null,
-        errorMsg: resolved.error,
-      });
-      return;
-    }
-
-    const outcome = await playUrlUntilEnd(resolved.url, myPlayId, resolved.fromCache, key);
-    if (myPlayId === activePlayId && outcome === 'ended') {
-      updateSharedStatus({ isLoading: false, isPlaying: false, activeKey: null });
-    }
-  }, []);
+  const playBriefing = useCallback(
+    async (rawText: string, key = 'default', lang?: BroadcastLang) => {
+      await playBroadcastBriefingNow(rawText, key, { playChime: true, lang });
+    },
+    []
+  );
 
   const playBriefingSequence = useCallback(
-    async (items: BriefingSequenceItem[], key = 'sequence') => {
+    async (items: BriefingSequenceItem[], key = 'sequence', defaultLang?: BroadcastLang) => {
       const cleaned = items
-        .map((item) => ({ ...item, text: cleanSpokenText(item.text) }))
+        .map((item) => {
+          const itemLang = detectBroadcastLang(item.text, item.lang || defaultLang);
+          return {
+            ...item,
+            lang: itemLang,
+            text: prepareBroadcastText(item.text, itemLang),
+          };
+        })
         .filter((item) => item.text.length > 0);
       if (cleaned.length === 0) return;
 
-      // Toggle off if this same sequence is already active
+      if (isRapidDuplicateClick(key)) return;
+
       if ((sharedStatus.isPlaying || sharedStatus.isLoading) && sharedStatus.activeKey === key) {
         stopActiveBriefingAudio();
         return;
@@ -320,32 +405,36 @@ export function useGeminiAudioBriefing(): GeminiAudioBriefingState {
 
         const current = cleaned[i];
         current.onStart?.();
-        updateSharedStatus({ isLoading: true, activeKey: key });
+        updateSharedStatus({ isLoading: true, activeKey: key, errorMsg: '' });
 
-        const resolved = await resolveBriefingAudio(current.text);
+        const chimePromise = i === 0 ? playBroadcastIntroChime() : Promise.resolve();
+        const fetchPromise = resolveBroadcastMp3(
+          current.text,
+          current.lang,
+          current.cacheKey || key
+        );
+
+        const [resolved] = await Promise.all([fetchPromise, chimePromise]);
         if (myPlayId !== activePlayId) return;
 
-        if ('error' in resolved) {
-          updateSharedStatus({
-            isLoading: false,
-            isPlaying: false,
-            activeKey: null,
-            errorMsg: resolved.error,
-          });
-          return;
+        if (!resolved) {
+          continue;
         }
 
-        // Prefetch the next slide in background while current slide plays
         if (i + 1 < cleaned.length) {
-          void resolveBriefingAudio(cleaned[i + 1].text);
+          void resolveBroadcastMp3(
+            cleaned[i + 1].text,
+            cleaned[i + 1].lang,
+            cleaned[i + 1].cacheKey || key
+          );
         }
 
         const outcome = await playUrlUntilEnd(resolved.url, myPlayId, resolved.fromCache, key);
-        if (outcome !== 'ended' || myPlayId !== activePlayId) return;
+        if (myPlayId !== activePlayId || outcome === 'cancelled') return;
       }
 
       if (myPlayId === activePlayId) {
-        updateSharedStatus({ isLoading: false, isPlaying: false, activeKey: null });
+        updateSharedStatus({ isLoading: false, isPlaying: false, activeKey: null, errorMsg: '' });
       }
     },
     []
