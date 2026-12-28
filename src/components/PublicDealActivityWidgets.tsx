@@ -109,6 +109,7 @@ interface LiveDealActivityTickerProps {
   activity: PublicDealActivityRecord[];
   compact?: boolean;
   liveBriefingText?: string;
+  preferredVoice?: string;
   onOpenMarket?: () => void;
 }
 
@@ -117,6 +118,7 @@ export const LiveDealActivityTicker: React.FC<LiveDealActivityTickerProps> = ({
   activity,
   compact = false,
   liveBriefingText,
+  preferredVoice,
   onOpenMarket,
 }) => {
   const isAr = lang === 'ar';
@@ -284,7 +286,12 @@ export const LiveDealActivityTicker: React.FC<LiveDealActivityTickerProps> = ({
                   briefing.stopBriefing();
                   return;
                 }
-                void briefing.playBriefing(liveBriefingText, TICKER_AUDIO_KEY, lang);
+                void briefing.playBriefing(
+                  liveBriefingText,
+                  TICKER_AUDIO_KEY,
+                  lang,
+                  preferredVoice
+                );
               }}
               className={`px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer border transition-colors whitespace-nowrap ${
                 isTickerPlaying

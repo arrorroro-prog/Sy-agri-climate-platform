@@ -6,6 +6,8 @@ import {
   BadgeCheck,
   Banknote,
   Check,
+  ChevronDown,
+  ChevronUp,
   Factory,
   FileSpreadsheet,
   ImagePlus,
@@ -56,6 +58,10 @@ import {
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { buildWhatsAppUrl, compressMarketImage } from '../utils/imageCompress';
 import { useArabicTts } from '../utils/arabicTts';
+import {
+  MARKET_FEMALE_VOICES,
+  useGeminiAudioBriefing,
+} from '../utils/geminiAudioBriefing';
 import { playActionConfirmTone } from '../utils/audioAlert';
 import {
   CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG,
@@ -65,14 +71,29 @@ import {
   PeakSeasonOrderInitialContext,
   PeakSeasonOrderModal,
 } from './PeakSeasonOrderModal';
-import { MarketHeroCarousel } from './MarketHeroCarousel';
+import {
+  MarketGuidePriceSummary,
+  MarketHeroCarousel,
+} from './MarketHeroCarousel';
 import { PredictiveReportModal } from './PredictiveReportModal';
+import { MarketPriceTrendChart } from './MarketPriceTrendChart';
+import { MarketPriceUpdateModal } from './MarketPriceUpdateModal';
 import {
   SheetMarketPriceRow,
   cropsRoughlyMatch,
   normalizeGoogleSheetsCsvUrl,
   parseMarketPricesCsv,
 } from '../utils/marketPricesCsv';
+import {
+  MarketPriceHistoryEntry,
+  PriceTrendRange,
+  SEASONAL_CROP_GROUPS,
+  SeasonalCropGroupId,
+  appendLocalPriceHistory,
+  buildMarketPriceTrendSeries,
+  isGroupInHarvestSeason,
+  loadLocalPriceHistory,
+} from '../utils/marketSeasonalConfig';
 
 type ExchangeTabId = 'prices' | 'offers' | 'merchants';
 
@@ -139,6 +160,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const isApprovedMerchant = approvedRole?.role === 'merchant';
   const canPostMerchantDemand = isSuperAdmin || isApprovedMerchant;
   const tts = useArabicTts();
+  const marketBriefing = useGeminiAudioBriefing();
+  const marketFemaleVoice = MARKET_FEMALE_VOICES[lang];
 
   // Map live status updates by dealCode so cards stay synchronized with Admin Deal Tickets
   const dealStatusByCode = useMemo(() => {
@@ -155,10 +178,35 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const [activeTab, setActiveTab] = useState<ExchangeTabId>('prices');
   const [govFilter, setGovFilter] = useState<string>('all');
   const [cropFilter, setCropFilter] = useState<string>('all');
-  const [sheetCropFilter, setSheetCropFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
   const [orderModalCtx, setOrderModalCtx] = useState<PeakSeasonOrderInitialContext | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+
+  // Market Daily Price Board: Chart, Seasonal Accordions & Protected Admin Modal
+  const [localPriceHistory, setLocalPriceHistory] = useState<MarketPriceHistoryEntry[]>(() =>
+    loadLocalPriceHistory()
+  );
+  const [trendGroupId, setTrendGroupId] = useState<SeasonalCropGroupId>('citrus');
+  const [trendRange, setTrendRange] = useState<PriceTrendRange>('monthly_2026');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
+    citrus: true, // Only Citrus opens automatically by default
+  });
+  const [priceModalOpen, setPriceModalOpen] = useState(false);
+
+  const toggleSeasonalGroup = (groupId: string) => {
+    setExpandedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  };
+
+  const speakMarketText = (speechKey: string, text: string) => {
+    if (
+      (marketBriefing.isPlaying || marketBriefing.isLoading) &&
+      marketBriefing.activeKey === speechKey
+    ) {
+      marketBriefing.stopBriefing();
+      return;
+    }
+    void marketBriefing.playBriefing(text, speechKey, lang, marketFemaleVoice);
+  };
 
   const liveBriefingText = useMemo(() => {
     const activeCount = dealActivity.filter((d) => d.status === 'active').length;
@@ -323,14 +371,6 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     };
   }, [normalizedCsvUrl, sheetRefreshTick, isAr]);
 
-  const sheetCropOptions = useMemo(() => {
-    const set = new Set<string>();
-    sheetRows.forEach((r) => {
-      if (r.cropRaw) set.add(r.cropRaw);
-    });
-    return Array.from(set);
-  }, [sheetRows]);
-
   const enrichedSheetRows = useMemo(() => {
     const approvedSupply = listings.filter(
       (l) => l.isApproved && l.listingType === 'supply_harvest'
@@ -338,9 +378,6 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     return sheetRows
       .filter((row) => {
         if (govFilter !== 'all' && row.governorateId !== govFilter) {
-          return false;
-        }
-        if (sheetCropFilter !== 'all' && row.cropRaw !== sheetCropFilter) {
           return false;
         }
         return true;
@@ -367,7 +404,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           farmerCount: matchingFarmers.length,
         };
       });
-  }, [sheetRows, listings, govFilter, sheetCropFilter]);
+  }, [sheetRows, listings, govFilter]);
 
   // Submission form state
   const [listingType, setListingType] = useState<'supply_harvest' | 'factory_demand'>('supply_harvest');
@@ -560,6 +597,255 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       };
     });
   }, [listings, referencePrices, govFilter]);
+
+  // Seasonal collapsible price board rows organized strictly by crop & producing governorates
+  const seasonalGroupsData = useMemo(() => {
+    const approvedSupply = listings.filter(
+      (l) => l.isApproved && l.listingType === 'supply_harvest'
+    );
+
+    const resolveDateStr = (rp: ReferencePriceRecord): string | null => {
+      if (rp.priceDate && /^\d{4}-\d{2}-\d{2}$/.test(rp.priceDate)) return rp.priceDate;
+      const raw = rp.updatedAt;
+      if (
+        raw &&
+        typeof raw === 'object' &&
+        'toDate' in raw &&
+        typeof (raw as { toDate: () => Date }).toDate === 'function'
+      ) {
+        return (raw as { toDate: () => Date }).toDate().toISOString().slice(0, 10);
+      }
+      return null;
+    };
+
+    const now = new Date();
+
+    return SEASONAL_CROP_GROUPS.map((group) => {
+      const inSeason = isGroupInHarvestSeason(group, now);
+      const targetGovIds =
+        govFilter === 'all'
+          ? group.producingGovIds
+          : group.producingGovIds.includes(govFilter)
+            ? [govFilter]
+            : [];
+
+      const rows = targetGovIds.map((gId) => {
+        const govMeta = getGovernorateById(gId);
+
+        // 1) Official Firestore referencePrices matching this group & governorate
+        const matchingOfficial = referencePrices.filter((rp) => {
+          if (rp.governorateId !== gId || rp.officialPriceSypKg <= 0) return false;
+          return (
+            group.cropMatcher(rp.crop) ||
+            group.cropMatcher(getExchangeCropMeta(rp.crop).ar)
+          );
+        });
+
+        // 2) Live Google Sheets rows matching this group & governorate
+        const matchingSheet = sheetRows.filter(
+          (sr) => sr.governorateId === gId && group.cropMatcher(sr.cropRaw)
+        );
+
+        // 3) Local Admin quick-update history entries for immediate feedback
+        const matchingHistory = localPriceHistory.filter(
+          (h) =>
+            h.governorateId === gId &&
+            (group.cropMatcher(h.cropId) || group.cropMatcher(h.cropLabelAr))
+        );
+
+        // Resolve latest official benchmark price & date
+        let officialAvg: number | null = null;
+        let officialMin: number | null = null;
+        let officialMax: number | null = null;
+        let updatedDate: string | null = null;
+        let notes = '';
+
+        const latestOfficial = [...matchingOfficial].sort((a, b) =>
+          (resolveDateStr(b) || '').localeCompare(resolveDateStr(a) || '')
+        )[0];
+
+        if (latestOfficial) {
+          officialAvg = Math.round(latestOfficial.officialPriceSypKg);
+          updatedDate = resolveDateStr(latestOfficial);
+          if (latestOfficial.regionName) notes = latestOfficial.regionName;
+        }
+
+        if (matchingSheet.length > 0) {
+          const latestSheet = [...matchingSheet].sort((a, b) =>
+            (b.updatedDate || '').localeCompare(a.updatedDate || '')
+          )[0];
+          const sMin = latestSheet.priceMin;
+          const sMax = latestSheet.priceMax;
+          const sAvg =
+            sMin !== null && sMax !== null
+              ? Math.round((sMin + sMax) / 2)
+              : sMin !== null
+                ? Math.round(sMin)
+                : sMax !== null
+                  ? Math.round(sMax)
+                  : null;
+          if (sAvg !== null && (!updatedDate || (latestSheet.updatedDate || '') >= updatedDate)) {
+            officialAvg = sAvg;
+            officialMin = sMin;
+            officialMax = sMax;
+            updatedDate = latestSheet.updatedDate || updatedDate;
+            notes = latestSheet.regionOrVariety || latestSheet.qualityNotes || notes;
+          }
+        }
+
+        if (matchingHistory.length > 0) {
+          const latestHist = [...matchingHistory].sort((a, b) =>
+            b.updatedDate.localeCompare(a.updatedDate)
+          )[0];
+          if (!updatedDate || latestHist.updatedDate >= updatedDate) {
+            officialAvg = latestHist.priceAvg;
+            officialMin = latestHist.priceMin !== latestHist.priceMax ? latestHist.priceMin : officialMin;
+            officialMax = latestHist.priceMin !== latestHist.priceMax ? latestHist.priceMax : officialMax;
+            updatedDate = latestHist.updatedDate;
+            if (latestHist.regionName) notes = latestHist.regionName;
+          }
+        }
+
+        // Field-verified citrus default only for Latakia/Tartus when no live record saved yet
+        if (officialAvg === null && group.id === 'citrus' && (gId === 'latakia' || gId === 'tartus')) {
+          officialAvg = CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG;
+          notes = gId === 'latakia'
+            ? isAr ? 'البصة / البهلولية · أبو صرة أكسترا' : 'Al-Bassa / Al-Bahluliyah'
+            : isAr ? 'طرطوس / سهل عكار · حمضيات ساحلية' : 'Tartus / Akkar Plain';
+        }
+
+        // 4) Live approved farmer offers average for comparison
+        const matchingFarmers = approvedSupply.filter((l) => {
+          if (l.governorateId !== gId) return false;
+          if (typeof l.pricePerKgSyp !== 'number' || l.pricePerKgSyp <= 0) return false;
+          return (
+            group.cropMatcher(l.crop) ||
+            group.cropMatcher(getExchangeCropMeta(l.crop).ar)
+          );
+        });
+        const fPrices = matchingFarmers.map((l) => l.pricePerKgSyp || 0);
+        const farmerAvg =
+          fPrices.length > 0
+            ? Math.round(fPrices.reduce((s, p) => s + p, 0) / fPrices.length)
+            : null;
+
+        const diffPct =
+          officialAvg && farmerAvg
+            ? Math.round(((farmerAvg - officialAvg) / officialAvg) * 100)
+            : null;
+
+        return {
+          govId: gId,
+          govNameAr: govMeta.nameAr,
+          govNameEn: govMeta.nameEn,
+          officialAvg,
+          officialMin,
+          officialMax,
+          updatedDate,
+          notes,
+          farmerAvg,
+          farmerCount: matchingFarmers.length,
+          diffPct,
+        };
+      });
+
+      const pricedRows = rows.filter((r) => r.officialAvg !== null);
+      const groupAvg =
+        pricedRows.length > 0
+          ? Math.round(
+              pricedRows.reduce((s, r) => s + (r.officialAvg || 0), 0) /
+                pricedRows.length
+            )
+          : null;
+      const latestDate =
+        rows
+          .map((r) => r.updatedDate)
+          .filter((d): d is string => Boolean(d))
+          .sort()
+          .pop() || null;
+
+      return {
+        group,
+        inSeason,
+        rows,
+        groupAvg,
+        latestDate,
+        totalOffers: rows.reduce((s, r) => s + r.farmerCount, 0),
+      };
+    });
+  }, [listings, referencePrices, sheetRows, localPriceHistory, govFilter, isAr]);
+
+  // Automatic guide price summary fed directly into the top MarketHeroCarousel & audio briefings
+  const guidePriceSummary: MarketGuidePriceSummary = useMemo(() => {
+    const citrusGroup = seasonalGroupsData.find((g) => g.group.id === 'citrus');
+    const selectedGroupData =
+      seasonalGroupsData.find((g) => g.group.id === trendGroupId) || citrusGroup;
+
+    // Prefer selected gov row if filtered, otherwise Latakia citrus row, otherwise first priced row
+    const candidateRow =
+      (govFilter !== 'all'
+        ? selectedGroupData?.rows.find((r) => r.govId === govFilter && r.officialAvg !== null)
+        : undefined) ||
+      citrusGroup?.rows.find((r) => r.govId === 'latakia' && r.officialAvg !== null) ||
+      selectedGroupData?.rows.find((r) => r.officialAvg !== null);
+
+    if (candidateRow && candidateRow.officialAvg !== null) {
+      const grp = selectedGroupData && selectedGroupData.rows.includes(candidateRow)
+        ? selectedGroupData.group
+        : citrusGroup?.group || SEASONAL_CROP_GROUPS[0];
+      return {
+        pricePerKg: candidateRow.officialAvg,
+        cropLabelAr: grp.id === 'citrus' ? 'برتقال أبو صرة أكسترا' : grp.titleAr.split('(')[0].trim(),
+        cropLabelEn: grp.id === 'citrus' ? 'Abu Surra Extra Oranges' : grp.titleEn.split('(')[0].trim(),
+        govLabelAr: candidateRow.govNameAr,
+        govLabelEn: candidateRow.govNameEn,
+        updatedDate: candidateRow.updatedDate,
+      };
+    }
+
+    return {
+      pricePerKg: CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG,
+      cropLabelAr: 'برتقال أبو صرة أكسترا',
+      cropLabelEn: 'Abu Surra Extra Oranges',
+      govLabelAr: 'اللاذقية',
+      govLabelEn: 'Latakia',
+      updatedDate: null,
+    };
+  }, [seasonalGroupsData, trendGroupId, govFilter]);
+
+  const activeTrendData = useMemo(() => {
+    const groupData = seasonalGroupsData.find((g) => g.group.id === trendGroupId);
+    const anchorRow =
+      (govFilter !== 'all'
+        ? groupData?.rows.find((r) => r.govId === govFilter && r.officialAvg !== null)
+        : undefined) || groupData?.rows.find((r) => r.officialAvg !== null);
+    return buildMarketPriceTrendSeries({
+      groupId: trendGroupId,
+      govFilter,
+      range: trendRange,
+      isAr,
+      referencePrices,
+      sheetRows,
+      localHistory: localPriceHistory,
+      anchorPriceOverride: anchorRow?.officialAvg ?? null,
+    });
+  }, [
+    seasonalGroupsData,
+    trendGroupId,
+    govFilter,
+    trendRange,
+    isAr,
+    referencePrices,
+    sheetRows,
+    localPriceHistory,
+  ]);
+
+  const selectedGovLabel =
+    govFilter === 'all'
+      ? isAr ? 'اللاذقية والمحافظات' : 'Governorates'
+      : isAr
+        ? getGovernorateById(govFilter).nameAr
+        : getGovernorateById(govFilter).nameEn;
 
   const handleOpenForm = (type: 'supply_harvest' | 'factory_demand') => {
     if (!user) {
@@ -1036,7 +1322,9 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           <div className="space-y-2 pt-3 border-t border-[#052E1C]/10">
             {(() => {
               const speechId = `listing-${item.id}`;
-              const isSpeaking = tts.activeId === speechId;
+              const isSpeaking =
+                (marketBriefing.isPlaying || marketBriefing.isLoading) &&
+                marketBriefing.activeKey === speechId;
               const locPhrase = item.regionName
                 ? `في محافظة ${gov.nameAr}... منطقة ${item.regionName}`
                 : `في محافظة ${gov.nameAr}`;
@@ -1068,7 +1356,9 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
               return (
                 <button
                   type="button"
-                  onClick={() => tts.speak(speechId, `${speechParts.filter(Boolean).join('... ')}.`)}
+                  onClick={() =>
+                    speakMarketText(speechId, `${speechParts.filter(Boolean).join('. ')}.`)
+                  }
                   className={`w-full px-3 py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors border ${
                     isSpeaking
                       ? 'bg-red-600 hover:bg-red-700 text-white border-red-600'
@@ -1078,7 +1368,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                   {isSpeaking ? (
                     <>
                       <Square className="w-3 h-3 fill-white shrink-0" />
-                      <span>{isAr ? 'إيقاف الصوت ⏹️' : 'Stop Audio'}</span>
+                      <span>{isAr ? 'إيقاف الصوت' : 'Stop Audio'}</span>
                     </>
                   ) : (
                     <>
@@ -1219,10 +1509,15 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       }
     >
       <div className={embedded ? 'space-y-6' : 'max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 space-y-6'}>
-        {/* Interactive Hero Carousel / Slider (Touch-swipe, 5s auto-advance) */}
+        {/* Interactive Hero Radio Carousel (Vertical layout + Quick Ton Button + Live Table Guide Price) */}
         <MarketHeroCarousel
           lang={lang}
           liveBriefingText={liveBriefingText}
+          guidePriceSummary={guidePriceSummary}
+          onQuickAddQuantity={() => {
+            playActionConfirmTone();
+            handleOpenForm('supply_harvest');
+          }}
           onOpenReportModal={() => setReportModalOpen(true)}
           onOrderDirectDeal={() =>
             setOrderModalCtx({
@@ -1294,11 +1589,12 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           </div>
         </div>
 
-        {/* Live Deal Activity Ticker (Zero PII / Zero Financials) */}
+        {/* Live Deal Activity Ticker (Zero PII / Zero Financials · Unified Female Neural Voice) */}
         <LiveDealActivityTicker
           lang={lang}
           activity={dealActivity}
           liveBriefingText={liveBriefingText}
+          preferredVoice={marketFemaleVoice}
         />
 
         {/* Featured Sponsored Partner Banner (auto-hidden when no active ad) */}
@@ -1828,16 +2124,17 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           </form>
         )}
 
-        {/* TAB 1: DAILY PRICE BOARD (14 GOVERNORATES — LIVE GOOGLE SHEETS CSV + PLATFORM BENCHMARK) */}
+        {/* TAB 1: DAILY PRICE BOARD (TREND CHART + SEASONAL COLLAPSIBLE GROUPS + ADMIN LOCKED UPDATE) */}
         {activeTab === 'prices' && (
           <div className="bg-[#FBF9F5] border border-[#052E1C]/12 rounded-2xl overflow-hidden">
+            {/* Clean Header (Duplicate extra crop filter bar removed to reduce clutter) */}
             <div className="p-4 sm:p-5 border-b border-[#052E1C]/10 bg-white flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
               <div>
                 <h3 className="text-base sm:text-lg font-extrabold text-[#052E1C] flex flex-wrap items-center gap-2">
                   <span>
                     {isAr
-                      ? 'نشرة الأسعار اليومية (14 محافظة سورية)'
-                      : 'Daily Price Board (14 Governorates)'}
+                      ? 'نشرة الأسعار اليومية حسب الموسم والمحصول'
+                      : 'Daily Price Board by Season & Crop'}
                   </span>
                   {normalizedCsvUrl && sheetRows.length > 0 && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
@@ -1847,33 +2144,14 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                   )}
                 </h3>
                 <p className="text-xs text-[#052E1C]/65 mt-0.5">
-                  {normalizedCsvUrl
-                    ? isAr
-                      ? 'تتحدّث الأسعار تلقائياً من جدول Google Sheets مع مقارنة فورية بمتوسط عروض المزارعين المعتمدة في المنصة.'
-                      : 'Auto-synced from Google Sheets CSV alongside live approved farmer offer averages.'
-                    : isAr
-                      ? 'تمييز فوري بين السعر الاسترشادي الرسمي (المُدخل من المشرفة العليا) ومتوسط أسعار عروض المزارعين المعتمدة (محسوب تلقائياً).'
-                      : 'Distinguishes official benchmark prices set by Admin from real-time averages computed from approved farmer listings.'}
+                  {isAr
+                    ? 'قوائم قابلة للطي منظمة حسب المحصول وموسم الذروة: الحمضيات مفتوحة تلقائياً (اللاذقية وطرطوس فقط)، وتُطوى القمح والقطن خارج موسم الحصاد.'
+                    : 'Collapsible groups ordered by peak season: Citrus auto-opens for Latakia & Tartus only; Wheat & Cotton remain collapsed off-season.'}
                 </p>
               </div>
 
-              {normalizedCsvUrl && (
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {sheetCropOptions.length > 0 && (
-                    <select
-                      value={sheetCropFilter}
-                      onChange={(e) => setSheetCropFilter(e.target.value)}
-                      aria-label={isAr ? 'تصفية حسب المحصول' : 'Filter by crop'}
-                      className="h-9 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs font-bold text-[#052E1C]"
-                    >
-                      <option value="all">{isAr ? 'كل المحاصيل' : 'All Crops'}</option>
-                      {sheetCropOptions.map((cName) => (
-                        <option key={cName} value={cName}>
-                          {cName}
-                        </option>
-                      ))}
-                    </select>
-                  )}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {normalizedCsvUrl && (
                   <button
                     type="button"
                     disabled={sheetLoading}
@@ -1881,26 +2159,37 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                       playActionConfirmTone();
                       setSheetRefreshTick((t) => t + 1);
                     }}
-                    className="h-9 px-3 rounded-lg bg-[#052E1C] hover:bg-[#0B3B24] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    className="h-9 px-3 rounded-lg bg-[#F3EFE6] hover:bg-[#EAE4D7] border border-[#052E1C]/15 text-[#052E1C] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${sheetLoading ? 'animate-spin' : ''}`} />
-                    <span>{isAr ? 'تحديث الأسعار' : 'Refresh'}</span>
+                    <span>{isAr ? 'تحديث من Sheets' : 'Sync Sheets'}</span>
                   </button>
-                  {sheetLastSynced && (
-                    <span className="text-[11px] font-mono-tabular text-[#052E1C]/60">
-                      {isAr ? `آخر جلب: ${sheetLastSynced}` : `Synced: ${sheetLastSynced}`}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
+                )}
 
-            {tts.errorMsg && (
-              <div className="mx-4 mt-3 p-3 rounded-lg bg-amber-50 border border-amber-300/80 text-xs font-semibold text-amber-900 flex items-start justify-between gap-2">
-                <span>{tts.errorMsg}</span>
                 <button
                   type="button"
-                  onClick={() => tts.clearError()}
+                  onClick={() => {
+                    playActionConfirmTone();
+                    setPriceModalOpen(true);
+                  }}
+                  className="h-9 px-3.5 rounded-lg bg-[#052E1C] hover:bg-[#0B3B24] text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs whitespace-nowrap"
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isAr
+                      ? `تحديث أسعار ${selectedGovLabel}`
+                      : `Update ${selectedGovLabel} Prices`}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {marketBriefing.errorMsg && (
+              <div className="mx-4 mt-3 p-3 rounded-lg bg-amber-50 border border-amber-300/80 text-xs font-semibold text-amber-900 flex items-start justify-between gap-2">
+                <span>{marketBriefing.errorMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => marketBriefing.clearError()}
                   className="text-amber-800 hover:text-amber-950 cursor-pointer shrink-0"
                   aria-label={isAr ? 'إغلاق التنبيه' : 'Dismiss'}
                 >
@@ -1915,354 +2204,309 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
               </div>
             )}
 
-            {/* LIVE 8-COLUMN GOOGLE SHEETS CSV TABLE */}
-            {normalizedCsvUrl && (sheetLoading && sheetRows.length === 0) ? (
-              <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs font-bold text-[#052E1C]/70">
-                <Loader2 className="w-6 h-6 text-emerald-700 animate-spin" />
-                <span>
-                  {isAr
-                    ? 'جاري جلب نشرة الأسعار المحدّثة من Google Sheets...'
-                    : 'Fetching latest prices from Google Sheets...'}
-                </span>
-              </div>
-            ) : normalizedCsvUrl && sheetRows.length > 0 ? (
-              <>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs sm:text-sm min-w-[980px]">
-                    <thead>
-                      <tr className="bg-[#052E1C]/5 text-[#052E1C]/85 text-[11px] sm:text-xs font-extrabold border-b border-[#052E1C]/10">
-                        <th className="py-3 px-3 text-start">{isAr ? 'المحافظة' : 'Governorate'}</th>
-                        <th className="py-3 px-3 text-start">{isAr ? 'المنطقة / الصنف' : 'Region / Variety'}</th>
-                        <th className="py-3 px-3 text-start">{isAr ? 'المحصول' : 'Crop'}</th>
-                        <th className="py-3 px-3 text-start">{isAr ? 'السعر الأدنى (ل.س جديدة)' : 'Min Price'}</th>
-                        <th className="py-3 px-3 text-start">{isAr ? 'السعر الأعلى (ل.س جديدة)' : 'Max Price'}</th>
-                        <th className="py-3 px-3 text-center">{isAr ? 'وحدة القياس' : 'Unit'}</th>
-                        <th className="py-3 px-3 text-start">{isAr ? 'ملاحظات الجودة والطن' : 'Quality & Ton Notes'}</th>
-                        <th className="py-3 px-3 text-start">{isAr ? 'تاريخ التحديث' : 'Updated'}</th>
-                        <th className="py-3 px-3 text-start bg-emerald-50/70">
-                          <span className="inline-flex items-center gap-1.5 text-emerald-900">
-                            <span className="w-2 h-2 rounded-full bg-emerald-600" />
-                            {isAr ? 'متوسط عروض المزارعين الحية' : 'Live Farmer Avg'}
-                          </span>
-                        </th>
-                        <th className="py-3 px-3 text-end">{isAr ? 'استماع' : 'Listen'}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#052E1C]/8 bg-white">
-                      {enrichedSheetRows.length === 0 ? (
-                        <tr>
-                          <td colSpan={10} className="py-8 px-4 text-center text-xs font-bold text-[#052E1C]/60">
-                            {isAr
-                              ? 'لا توجد صفوف مطابقة لفلتر المحافظة أو المحصول المختار.'
-                              : 'No rows match the selected governorate or crop filter.'}
-                          </td>
-                        </tr>
-                      ) : (
-                        enrichedSheetRows.map((row) => {
-                          const rowSpeechId = `sheet-${row.rowKey}`;
-                          const isSpeakingRow = tts.activeId === rowSpeechId;
-                          const priceRangeText =
-                            row.priceMin !== null && row.priceMax !== null
-                              ? `السعر يتراوح بين ${row.priceMin} و${row.priceMax} ليرة سورية جديدة لكل ${row.unit}`
-                              : row.priceMin !== null
-                                ? `السعر يبدأ من ${row.priceMin} ليرة سورية جديدة لكل ${row.unit}`
-                                : row.priceMax !== null
-                                  ? `أعلى سعر ${row.priceMax} ليرة سورية جديدة لكل ${row.unit}`
-                                  : 'السعر قيد التحديث';
-                          const farmerSpeech =
-                            row.farmerAvg !== null
-                              ? `متوسط عروض المزارعين الحية في المنصة ${row.farmerAvg} ليرة سورية للكيلوغرام... من أصل ${row.farmerCount} عرض معتمد`
-                              : 'لا توجد عروض مزارعين مسعّرة مطابقة حالياً في المنصة';
-                          const rowSpeechText = `${[
-                            `محافظة ${row.governorateRaw}`,
-                            row.regionOrVariety ? `المنطقة أو الصنف... ${row.regionOrVariety}` : '',
-                            `محصول ${row.cropRaw}`,
-                            priceRangeText,
-                            row.qualityNotes ? `ملاحظات الجودة... ${row.qualityNotes}` : '',
-                            row.updatedDate ? `تاريخ التحديث... ${row.updatedDate}` : '',
-                            farmerSpeech,
-                          ]
-                            .filter(Boolean)
-                            .join('... ')}.`;
+            {/* Compact 130px Area Line Chart directly above the table */}
+            <MarketPriceTrendChart
+              lang={lang}
+              selectedGroupId={trendGroupId}
+              govFilter={govFilter}
+              range={trendRange}
+              onChangeRange={setTrendRange}
+              trend={activeTrendData}
+              onSelectGroup={setTrendGroupId}
+            />
 
-                          return (
-                            <tr
-                              key={row.rowKey}
-                              className="transition-colors hover:bg-emerald-50/40"
+            {/* Seasonal Collapsible Crop Accordions */}
+            <div className="divide-y divide-[#052E1C]/10 bg-white">
+              {seasonalGroupsData.map(({ group, inSeason, rows, groupAvg, latestDate, totalOffers }) => {
+                const isOpen = Boolean(expandedGroups[group.id]);
+                const groupTitle = isAr ? group.titleAr : group.titleEn;
+                const seasonLabel = isAr ? group.seasonLabelAr : group.seasonLabelEn;
+                const offSeasonNotice = isAr ? group.offSeasonNoticeAr : group.offSeasonNoticeEn;
+                const isChartFocused = trendGroupId === group.id;
+
+                return (
+                  <div key={group.id} className="transition-colors">
+                    {/* Accordion Header */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleSeasonalGroup(group.id);
+                        setTrendGroupId(group.id);
+                      }}
+                      className={`w-full px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-start cursor-pointer transition-colors ${
+                        isOpen
+                          ? 'bg-[#052E1C]/[0.035]'
+                          : 'bg-white hover:bg-[#FBF9F5]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: group.accentHex }}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-extrabold text-[#052E1C]">
+                              {groupTitle}
+                            </span>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                                inSeason
+                                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                  : 'bg-stone-100 border-stone-300 text-stone-700'
+                              }`}
                             >
-                              <td className="py-3 px-3 font-bold text-[#052E1C] whitespace-nowrap">
-                                {row.governorateRaw || '—'}
-                              </td>
-                              <td className="py-3 px-3 text-[#052E1C]/80 font-medium">
-                                {row.regionOrVariety || '—'}
-                              </td>
-                              <td className="py-3 px-3 font-extrabold text-[#052E1C]">
-                                {row.cropRaw || '—'}
-                              </td>
-                              <td className="py-3 px-3 font-mono-tabular font-bold text-[#052E1C] whitespace-nowrap">
-                                {row.priceMin !== null
-                                  ? `${row.priceMin.toLocaleString('en-US')} ${isAr ? 'ل.س' : 'SYP'}`
-                                  : '—'}
-                              </td>
-                              <td className="py-3 px-3 font-mono-tabular font-bold text-[#052E1C] whitespace-nowrap">
-                                {row.priceMax !== null
-                                  ? `${row.priceMax.toLocaleString('en-US')} ${isAr ? 'ل.س' : 'SYP'}`
-                                  : '—'}
-                              </td>
-                              <td className="py-3 px-3 text-center text-xs font-semibold text-[#052E1C]/80 whitespace-nowrap">
-                                {row.unit}
-                              </td>
-                              <td className="py-3 px-3 text-xs text-[#052E1C]/75 max-w-[220px]">
-                                {row.qualityNotes || '—'}
-                              </td>
-                              <td className="py-3 px-3 text-xs font-mono-tabular text-[#052E1C]/70 whitespace-nowrap">
-                                {row.updatedDate || '—'}
-                              </td>
-                              <td className="py-3 px-3 bg-emerald-50/40 font-mono-tabular whitespace-nowrap">
-                                {row.farmerAvg !== null ? (
-                                  <div className="flex flex-col gap-0.5">
-                                    <span className="font-extrabold text-emerald-800">
-                                      {formatSypPrice(row.farmerAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
-                                    </span>
-                                    <span className="text-[10px] text-emerald-700 font-sans">
-                                      {isAr
-                                        ? `من ${row.farmerCount} عرض معتمد`
-                                        : `From ${row.farmerCount} offers`}
-                                    </span>
-                                    {row.farmerMin !== null &&
-                                      row.farmerMax !== null &&
-                                      row.farmerCount > 1 && (
-                                        <span className="text-[10px] text-[#052E1C]/60">
-                                          {isAr
-                                            ? `(${row.farmerMin.toLocaleString('en-US')} – ${row.farmerMax.toLocaleString('en-US')})`
-                                            : `(${row.farmerMin.toLocaleString('en-US')} – ${row.farmerMax.toLocaleString('en-US')})`}
-                                        </span>
-                                      )}
-                                  </div>
-                                ) : (
-                                  <span className="text-[11px] text-[#052E1C]/45 font-sans">
-                                    {isAr ? 'لا عروض مطابقة بعد' : 'No matching offers'}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-3 px-3 text-end">
-                                <button
-                                  type="button"
-                                  onClick={() => tts.speak(rowSpeechId, rowSpeechText)}
-                                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap border ${
-                                    isSpeakingRow
-                                      ? 'bg-red-600 text-white border-red-600'
-                                      : 'bg-amber-50 hover:bg-amber-100 text-[#052E1C] border-amber-300/80'
-                                  }`}
-                                >
-                                  {isSpeakingRow ? (
-                                    <>
-                                      <Square className="w-2.5 h-2.5 fill-white shrink-0" />
-                                      <span>{isAr ? 'إيقاف' : 'Stop'}</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Volume2 className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                                      <span>{isAr ? '🔊 استمع' : 'Listen'}</span>
-                                    </>
-                                  )}
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="px-4 py-2.5 bg-[#052E1C]/[0.03] border-t border-[#052E1C]/8 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#052E1C]/65">
+                              {inSeason
+                                ? isAr ? 'في الموسم' : 'In Season'
+                                : isAr ? 'خارج الموسم' : 'Off-Season'}
+                            </span>
+                            {isChartFocused && (
+                              <span className="text-[10px] font-bold text-amber-700">
+                                {isAr ? '· معروض في الرسم البياني' : '· On Chart'}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#052E1C]/60 mt-0.5">
+                            {inSeason ? seasonLabel : offSeasonNotice}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        {groupAvg !== null ? (
+                          <div className="text-end">
+                            <div className="text-xs sm:text-sm font-extrabold font-mono-tabular text-[#052E1C]">
+                              {formatSypPrice(groupAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
+                            </div>
+                            {latestDate && (
+                              <div className="text-[10px] text-[#052E1C]/55 font-mono-tabular">
+                                {latestDate}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] font-semibold text-[#052E1C]/50">
+                            {isAr ? 'مغلق / قيد التحديث' : 'Pending'}
+                          </span>
+                        )}
+
+                        <span className="text-[10px] font-bold text-[#052E1C]/60 hidden sm:inline font-mono-tabular">
+                          {rows.length} {isAr ? 'محافظات' : 'gov'}
+                          {totalOffers > 0 ? ` · ${totalOffers} ${isAr ? 'عرض' : 'offers'}` : ''}
+                        </span>
+
+                        {isOpen ? (
+                          <ChevronUp className="w-4 h-4 text-[#052E1C]/70 shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-[#052E1C]/70 shrink-0" />
+                        )}
+                      </div>
+                    </button>
+
+                    {/* Accordion Body: Producing Governorates Table */}
+                    {isOpen && (
+                      <div className="border-t border-[#052E1C]/8 bg-[#FBF9F5]/60">
+                        {!inSeason && (
+                          <div className="mx-4 sm:mx-5 mt-3 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs font-bold text-amber-900">
+                            {offSeasonNotice}
+                          </div>
+                        )}
+
+                        {rows.length === 0 ? (
+                          <div className="py-5 px-5 text-xs font-semibold text-[#052E1C]/60">
+                            {isAr
+                              ? `المحافظة المختارة (${selectedGovLabel}) ليست ضمن المحافظات المنتجة الرئيسية لمحصول ${groupTitle.split('(')[0].trim()}.`
+                              : `${selectedGovLabel} is not listed among the primary producing governorates for this crop.`}
+                          </div>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-xs sm:text-sm min-w-[680px]">
+                              <thead>
+                                <tr className="bg-[#052E1C]/[0.03] text-[#052E1C]/75 text-[11px] font-extrabold border-b border-[#052E1C]/8">
+                                  <th className="py-2.5 px-4 text-start">{isAr ? 'المحافظة المنتجة' : 'Governorate'}</th>
+                                  <th className="py-2.5 px-4 text-start">{isAr ? 'السعر الإرشادي الرسمي' : 'Official Guide Price'}</th>
+                                  <th className="py-2.5 px-4 text-start">{isAr ? 'متوسط عروض المزارعين' : 'Live Farmer Avg'}</th>
+                                  <th className="py-2.5 px-4 text-start">{isAr ? 'تاريخ التحديث' : 'Updated'}</th>
+                                  <th className="py-2.5 px-4 text-start">{isAr ? 'الفارق' : 'Spread'}</th>
+                                  <th className="py-2.5 px-4 text-end">{isAr ? 'استماع' : 'Listen'}</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#052E1C]/8 bg-white">
+                                {rows.map((r) => {
+                                  const rowSpeechId = `price-${group.id}-${r.govId}`;
+                                  const isSpeakingRow =
+                                    (marketBriefing.isPlaying || marketBriefing.isLoading) &&
+                                    marketBriefing.activeKey === rowSpeechId;
+                                  const rowSpeechText = isAr
+                                    ? [
+                                        `نشرة أسعار السوق لمحصول ${group.titleAr.split('(')[0].trim()} في محافظة ${r.govNameAr}`,
+                                        r.notes ? `المنطقة أو الصنف ${r.notes}` : '',
+                                        r.officialAvg !== null
+                                          ? `السعر الإرشادي الرسمي ${r.officialAvg} ليرة سورية جديدة للكيلوغرام${r.updatedDate ? `، آخر تحديث بتاريخ ${r.updatedDate}` : ''}`
+                                          : offSeasonNotice,
+                                        r.farmerAvg !== null
+                                          ? `متوسط عروض المزارعين ${r.farmerAvg} ليرة من أصل ${r.farmerCount} عرض معتمد`
+                                          : '',
+                                      ]
+                                        .filter(Boolean)
+                                        .join('. ')
+                                    : [
+                                        `Market price update for ${group.titleEn.split('(')[0].trim()} in ${r.govNameEn}`,
+                                        r.officialAvg !== null
+                                          ? `Official benchmark is ${r.officialAvg} new Syrian pounds per kilogram${r.updatedDate ? `, last updated ${r.updatedDate}` : ''}`
+                                          : offSeasonNotice,
+                                        r.farmerAvg !== null
+                                          ? `Live farmer average is ${r.farmerAvg} pounds across ${r.farmerCount} offers`
+                                          : '',
+                                      ]
+                                        .filter(Boolean)
+                                        .join('. ');
+
+                                  return (
+                                    <tr
+                                      key={`${group.id}-${r.govId}`}
+                                      onClick={() => setTrendGroupId(group.id)}
+                                      className="hover:bg-emerald-50/40 cursor-pointer transition-colors"
+                                    >
+                                      <td className="py-3 px-4">
+                                        <div className="font-bold text-[#052E1C] flex items-center gap-1.5">
+                                          <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                          <span>{isAr ? r.govNameAr : r.govNameEn}</span>
+                                        </div>
+                                        {r.notes && (
+                                          <div className="text-[11px] text-[#052E1C]/60 ps-5 mt-0.5">
+                                            {r.notes}
+                                          </div>
+                                        )}
+                                      </td>
+
+                                      <td className="py-3 px-4 font-mono-tabular whitespace-nowrap">
+                                        {r.officialAvg !== null ? (
+                                          <div>
+                                            <span className="font-extrabold text-[#052E1C]">
+                                              {formatSypPrice(r.officialAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
+                                            </span>
+                                            {r.officialMin !== null &&
+                                              r.officialMax !== null &&
+                                              r.officialMin !== r.officialMax && (
+                                                <div className="text-[10px] text-[#052E1C]/60">
+                                                  {r.officialMin.toLocaleString('en-US')} – {r.officialMax.toLocaleString('en-US')}
+                                                </div>
+                                              )}
+                                          </div>
+                                        ) : (
+                                          <span className="text-[11px] text-[#052E1C]/45 font-sans">
+                                            {isAr ? 'قيد التحديث الرسمي' : 'Pending update'}
+                                          </span>
+                                        )}
+                                      </td>
+
+                                      <td className="py-3 px-4 font-mono-tabular whitespace-nowrap">
+                                        {r.farmerAvg !== null ? (
+                                          <div>
+                                            <span className="font-extrabold text-emerald-700">
+                                              {formatSypPrice(r.farmerAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
+                                            </span>
+                                            <div className="text-[10px] text-emerald-700/80 font-sans">
+                                              {isAr ? `${r.farmerCount} عرض معتمد` : `${r.farmerCount} offers`}
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <span className="text-[11px] text-[#052E1C]/45 font-sans">
+                                            {isAr ? 'لا عروض بعد' : 'No offers yet'}
+                                          </span>
+                                        )}
+                                      </td>
+
+                                      <td className="py-3 px-4 text-xs font-mono-tabular text-[#052E1C]/70 whitespace-nowrap">
+                                        {r.updatedDate || '—'}
+                                      </td>
+
+                                      <td className="py-3 px-4 whitespace-nowrap">
+                                        {r.diffPct !== null ? (
+                                          <span
+                                            className={`inline-flex items-center gap-1 text-xs font-bold font-mono-tabular ${
+                                              r.diffPct <= 0 ? 'text-emerald-700' : 'text-amber-700'
+                                            }`}
+                                          >
+                                            {r.diffPct <= 0 ? (
+                                              <TrendingDown className="w-3.5 h-3.5" />
+                                            ) : (
+                                              <TrendingUp className="w-3.5 h-3.5" />
+                                            )}
+                                            {r.diffPct > 0 ? `+${r.diffPct}%` : `${r.diffPct}%`}
+                                          </span>
+                                        ) : (
+                                          <span className="text-xs text-[#052E1C]/35">—</span>
+                                        )}
+                                      </td>
+
+                                      <td className="py-3 px-4 text-end">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            speakMarketText(rowSpeechId, rowSpeechText);
+                                          }}
+                                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap border ${
+                                            isSpeakingRow
+                                              ? 'bg-red-600 text-white border-red-600'
+                                              : 'bg-amber-50 hover:bg-amber-100 text-[#052E1C] border-amber-300/80'
+                                          }`}
+                                        >
+                                          {isSpeakingRow ? (
+                                            <>
+                                              <Square className="w-2.5 h-2.5 fill-white shrink-0" />
+                                              <span>{isAr ? 'إيقاف' : 'Stop'}</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Volume2 className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                                              <span>{isAr ? 'استمع' : 'Listen'}</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Table Footer with Admin Sync Info */}
+            <div className="px-4 sm:px-5 py-3 bg-[#052E1C]/[0.03] border-t border-[#052E1C]/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#052E1C]/65">
+              <span>
+                {sheetLastSynced
+                  ? isAr
+                    ? `آخر مزامنة مع Google Sheets: ${sheetLastSynced} · إجمالي الصفوف: ${enrichedSheetRows.length}`
+                    : `Last Google Sheets sync: ${sheetLastSynced} · Rows: ${enrichedSheetRows.length}`
+                  : isAr
+                    ? 'الأسعار الإرشادية تُحدَّث مباشرة من الإدارة العليا وتظهر فوراً في الجدول وبطاقة الإذاعة العلوية.'
+                    : 'Official guide prices update live from Super Admin and sync straight to the top radio bar.'}
+              </span>
+              {priceBoardRows.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPriceModalOpen(true)}
+                  className="font-bold text-[#052E1C] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Lock className="w-3 h-3 shrink-0" />
                   <span>
                     {isAr
-                      ? `يُعرض ${enrichedSheetRows.length} من أصل ${sheetRows.length} صف مباشرة من جدول Google Sheets مع مقارنة فورية بمتوسط عروض المزارعين المعتمدة.`
-                      : `Showing ${enrichedSheetRows.length} of ${sheetRows.length} live rows synced from Google Sheets.`}
+                      ? `تحديث أسعار ${selectedGovLabel}`
+                      : `Update ${selectedGovLabel} Prices`}
                   </span>
-                </div>
-              </>
-            ) : (
-              /* Fallback / Default Hybrid Reference Prices Board from Firestore */
-              <>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="bg-[#052E1C]/5 text-[#052E1C]/80 text-xs font-bold border-b border-[#052E1C]/10">
-                        <th className="py-3 px-4 text-start">{isAr ? 'المحصول الأساسي' : 'Crop'}</th>
-                        <th className="py-3 px-4 text-start">
-                          <span className="inline-flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-[#052E1C]" />
-                            {isAr ? 'السعر الاسترشادي الرسمي (سوق الهال / التجارة الداخلية)' : 'Official Benchmark'}
-                          </span>
-                        </th>
-                        <th className="py-3 px-4 text-start">
-                          <span className="inline-flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-emerald-600" />
-                            {isAr ? 'متوسط أسعار السوق الحية (أدنى / أعلى)' : 'Live Market Avg (Min/Max)'}
-                          </span>
-                        </th>
-                        <th className="py-3 px-4 text-center">{isAr ? 'عدد العروض' : 'Offers'}</th>
-                        <th className="py-3 px-4 text-start">{isAr ? 'الفارق السعري' : 'Spread'}</th>
-                        <th className="py-3 px-4 text-end">{isAr ? 'استماع صوتي' : 'Listen'}</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#052E1C]/8 bg-white">
-                      {priceBoardRows.map((row) => (
-                        <tr
-                          key={row.cropId}
-                          onClick={() => {
-                            setCropFilter(row.cropId);
-                            setActiveTab('offers');
-                          }}
-                          className="cursor-pointer transition-colors hover:bg-emerald-50/50"
-                        >
-                          <td className="py-3.5 px-4 font-bold text-[#052E1C]">
-                            <div className="flex flex-col gap-0.5">
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                                  style={{ backgroundColor: row.meta.accentHex }}
-                                />
-                                <span>{isAr ? row.meta.ar : row.meta.en}</span>
-                              </div>
-                              {row.regions && row.regions.length > 0 && (
-                                <span className="text-[11px] font-semibold text-[#052E1C]/60 ps-4 flex items-center gap-1">
-                                  <MapPin className="w-3 h-3 text-emerald-700 shrink-0" />
-                                  <span>{row.regions.slice(0, 4).join(' · ')}</span>
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 font-mono-tabular">
-                            {row.officialAvg !== null ? (
-                              <div className="flex flex-col gap-0.5">
-                                <span className="font-extrabold text-[#052E1C]">
-                                  {formatSypPrice(row.officialAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
-                                </span>
-                                <span className="text-[11px] text-[#052E1C]/60 font-sans">
-                                  {isAr
-                                    ? 'نشرة سوق الهال / التجارة الداخلية'
-                                    : 'Official Wholesale Bulletin'}
-                                </span>
-                                {row.officialUpdatedDate && (
-                                  <span className="text-[10px] text-[#052E1C]/55">
-                                    {isAr ? `تاريخ آخر تحديث: ${row.officialUpdatedDate}` : `Updated: ${row.officialUpdatedDate}`}
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-xs text-[#052E1C]/45 font-sans">
-                                {isAr ? 'قيد التحديث الرسمي' : 'Pending update'}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 font-mono-tabular">
-                            {row.farmerAvg !== null ? (
-                              <div className="flex flex-col gap-0.5">
-                                <span className="font-extrabold text-emerald-700">
-                                  {formatSypPrice(row.farmerAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
-                                </span>
-                                <span className="text-[11px] text-emerald-700/80 font-sans">
-                                  {isAr ? 'محسوب آلياً من العروض المعتمدة' : 'Auto-calculated'}
-                                </span>
-                                {row.farmerMin !== null && row.farmerMax !== null && (
-                                  <span className="text-[10px] text-[#052E1C]/65">
-                                    {isAr
-                                      ? `الأدنى: ${row.farmerMin.toLocaleString('en-US')} · الأعلى: ${row.farmerMax.toLocaleString('en-US')} ل.س`
-                                      : `Min: ${row.farmerMin.toLocaleString('en-US')} · Max: ${row.farmerMax.toLocaleString('en-US')} SYP`}
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-xs text-[#052E1C]/45 font-sans">
-                                {isAr ? 'لا عروض مسعّرة بعد' : 'No priced offers yet'}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 text-center font-mono-tabular font-bold text-[#052E1C]">
-                            {row.farmerCount}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            {row.diffPct !== null ? (
-                              <span
-                                className={`inline-flex items-center gap-1 text-xs font-bold font-mono-tabular ${
-                                  row.diffPct <= 0 ? 'text-emerald-700' : 'text-amber-700'
-                                }`}
-                              >
-                                {row.diffPct <= 0 ? (
-                                  <TrendingDown className="w-3.5 h-3.5" />
-                                ) : (
-                                  <TrendingUp className="w-3.5 h-3.5" />
-                                )}
-                                {row.diffPct > 0 ? `+${row.diffPct}%` : `${row.diffPct}%`}
-                              </span>
-                            ) : (
-                              <span className="text-xs text-[#052E1C]/40">—</span>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 text-end">
-                            {(() => {
-                              const rowSpeechId = `price-${govFilter}-${row.cropId}`;
-                              const isSpeakingRow = tts.activeId === rowSpeechId;
-                              const govLabel =
-                                govFilter === 'all'
-                                  ? 'متوسط عموم المحافظات السورية'
-                                  : `محافظة ${getGovernorateById(govFilter).nameAr}`;
-                              const rowRegionsText =
-                                row.regions && row.regions.length > 0
-                                  ? `... مناطق الإنتاج: ${row.regions.slice(0, 3).join('، ')}`
-                                  : '';
-                              const rowText = `${[
-                                `سعر محصول ${row.meta.ar} في ${govLabel}${rowRegionsText}`,
-                                row.officialAvg !== null
-                                  ? `السعر الاسترشادي الرسمي ${row.officialAvg} ليرة سورية للكيلوغرام${row.officialUpdatedDate ? `... آخر تحديث بتاريخ ${row.officialUpdatedDate}` : ''}`
-                                  : 'السعر الرسمي قيد التحديث حالياً',
-                                row.farmerAvg !== null
-                                  ? `متوسط أسعار السوق الحية ${row.farmerAvg} ليرة سورية للكيلوغرام... من أصل ${row.farmerCount} عرض${row.farmerMin !== null && row.farmerMax !== null && row.farmerCount > 1 ? `... أدنى سعر ${row.farmerMin} وأعلى سعر ${row.farmerMax} ليرة سورية` : ''}`
-                                  : 'لا توجد عروض مزارعين مسعّرة حالياً لهذا المحصول',
-                              ].join('... ')}.`;
-                              return (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    tts.speak(rowSpeechId, rowText);
-                                  }}
-                                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap border ${
-                                    isSpeakingRow
-                                      ? 'bg-red-600 text-white border-red-600'
-                                      : 'bg-amber-50 hover:bg-amber-100 text-[#052E1C] border-amber-300/80'
-                                  }`}
-                                >
-                                  {isSpeakingRow ? (
-                                    <>
-                                      <Square className="w-2.5 h-2.5 fill-white shrink-0" />
-                                      <span>{isAr ? 'إيقاف' : 'Stop'}</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Volume2 className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                                      <span>{isAr ? '🔊 استمع' : 'Listen'}</span>
-                                    </>
-                                  )}
-                                </button>
-                              );
-                            })()}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="px-4 py-2.5 bg-[#052E1C]/[0.03] border-t border-[#052E1C]/8 text-[11px] text-[#052E1C]/65">
-                  {isAr
-                    ? 'اضغط على أي صف محصول للانتقال مباشرة إلى تبويب «عروض المزارعين (للبيع)» ومشاهدة العروض المتوفرة منه.'
-                    : 'Click any crop row to jump directly to matching Farmer Offers.'}
-                </div>
-              </>
-            )}
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -2420,6 +2664,24 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         defaultGovernorateId={selectedGovId}
         adminWhatsappPhone={adminWhatsappPhone}
         onClose={() => setReportModalOpen(false)}
+      />
+
+      <MarketPriceUpdateModal
+        isOpen={priceModalOpen}
+        lang={lang}
+        isSuperAdmin={isSuperAdmin}
+        defaultGovId={govFilter}
+        defaultCropId={
+          SEASONAL_CROP_GROUPS.find((g) => g.id === trendGroupId)?.defaultCropId || 'citrus'
+        }
+        defaultPrice={activeTrendData.currentPrice}
+        onClose={() => setPriceModalOpen(false)}
+        onSaved={(entry) => {
+          setLocalPriceHistory(appendLocalPriceHistory(entry));
+          if (normalizedCsvUrl) {
+            setSheetRefreshTick((t) => t + 1);
+          }
+        }}
       />
     </section>
   );

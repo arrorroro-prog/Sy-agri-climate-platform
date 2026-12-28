@@ -27,8 +27,12 @@ const AUDIO_CACHE_MAX_ITEMS = 160;
 const NEURAL_TIMEOUT_MS = 14_000;
 
 const AR_PRIMARY_VOICE = 'ar-SA-ZariyahNeural';
+const AR_SYRIAN_FEMALE_VOICE = 'ar-SY-AmanyNeural';
 const AR_SECONDARY_VOICE = 'ar-EG-ShakirNeural';
 const EN_PRIMARY_VOICE = 'en-GB-RyanNeural';
+const EN_FEMALE_PRIMARY_VOICE = 'en-US-AvaMultilingualNeural';
+const EN_FEMALE_BACKUP_VOICE = 'en-US-JennyNeural';
+const EN_FEMALE_UK_VOICE = 'en-GB-SoniaNeural';
 const EN_SECONDARY_VOICE = 'en-US-ChristopherNeural';
 
 const briefingAudioCache = new Map<string, CachedAudioEntry>();
@@ -234,21 +238,55 @@ async function generateBroadcastMp3(
   lang: BroadcastLang;
   engine: string;
 }> {
-  const voicePair =
-    lang === 'en'
-      ? preferredVoice === EN_SECONDARY_VOICE
-        ? [EN_SECONDARY_VOICE, EN_PRIMARY_VOICE]
-        : [EN_PRIMARY_VOICE, EN_SECONDARY_VOICE]
-      : preferredVoice === AR_SECONDARY_VOICE
-        ? [AR_SECONDARY_VOICE, AR_PRIMARY_VOICE]
-        : [AR_PRIMARY_VOICE, AR_SECONDARY_VOICE];
+  let voicePair: string[];
+  if (lang === 'en') {
+    if (
+      preferredVoice === EN_FEMALE_PRIMARY_VOICE ||
+      preferredVoice === EN_FEMALE_BACKUP_VOICE ||
+      preferredVoice === EN_FEMALE_UK_VOICE
+    ) {
+      voicePair = [
+        preferredVoice,
+        ...[EN_FEMALE_PRIMARY_VOICE, EN_FEMALE_UK_VOICE, EN_FEMALE_BACKUP_VOICE].filter(
+          (v) => v !== preferredVoice
+        ),
+      ];
+    } else if (preferredVoice === EN_SECONDARY_VOICE) {
+      voicePair = [EN_SECONDARY_VOICE, EN_PRIMARY_VOICE];
+    } else {
+      voicePair = [EN_PRIMARY_VOICE, EN_SECONDARY_VOICE];
+    }
+  } else if (preferredVoice === AR_SYRIAN_FEMALE_VOICE) {
+    voicePair = [AR_SYRIAN_FEMALE_VOICE, AR_PRIMARY_VOICE];
+  } else if (preferredVoice === AR_PRIMARY_VOICE) {
+    // Market & default female Arabic anchor: prioritize ZariyahNeural with Syrian AmanyNeural backup
+    voicePair = [AR_PRIMARY_VOICE, AR_SYRIAN_FEMALE_VOICE, AR_SECONDARY_VOICE];
+  } else if (preferredVoice === AR_SECONDARY_VOICE) {
+    voicePair = [AR_SECONDARY_VOICE, AR_PRIMARY_VOICE];
+  } else {
+    voicePair = [AR_PRIMARY_VOICE, AR_SYRIAN_FEMALE_VOICE, AR_SECONDARY_VOICE];
+  }
 
   const getProsody = (voice: string) =>
     lang === 'en'
-      ? { rate: '-5%', pitch: '-2Hz', volume: '+4%' }
+      ? {
+          rate: voice === EN_FEMALE_PRIMARY_VOICE ? '-4%' : '-5%',
+          pitch:
+            voice === EN_FEMALE_PRIMARY_VOICE ||
+            voice === EN_FEMALE_BACKUP_VOICE ||
+            voice === EN_FEMALE_UK_VOICE
+              ? '+0Hz'
+              : '-2Hz',
+          volume: '+4%',
+        }
       : {
-          rate: '-8%',
-          pitch: voice === AR_SECONDARY_VOICE ? '-3Hz' : '-2Hz',
+          rate: voice === AR_SYRIAN_FEMALE_VOICE ? '-6%' : '-8%',
+          pitch:
+            voice === AR_SECONDARY_VOICE
+              ? '-3Hz'
+              : voice === AR_SYRIAN_FEMALE_VOICE
+                ? '+0Hz'
+                : '-2Hz',
           volume: '+4%',
         };
 
@@ -363,6 +401,92 @@ async function startServer(): Promise<void> {
         error: 'تعذّر تجهيز البث الصوتي مؤقتاً، يرجى المحاولة بعد لحظات.',
         code: 'TTS_MP3_UNAVAILABLE',
       });
+    }
+  });
+
+  // Server-side proxy for appending a new 8-column Market Price row to Google Sheets
+  // via an optional Google Apps Script Web App URL configured in GOOGLE_SHEETS_WEBHOOK_URL.
+  app.post('/api/market/prices/sheet-append', async (req, res) => {
+    const cleanStr = (val: unknown, maxLen: number): string =>
+      typeof val === 'string'
+        ? val.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen)
+        : '';
+
+    const governorate = cleanStr(req.body?.governorate, 60);
+    const regionOrVariety = cleanStr(req.body?.regionOrVariety, 80);
+    const crop = cleanStr(req.body?.crop, 80);
+    const unit = cleanStr(req.body?.unit, 20) || 'كغ';
+    const qualityNotes = cleanStr(req.body?.qualityNotes, 200);
+    const updatedDate = cleanStr(req.body?.updatedDate, 10);
+    const priceMin = Number(req.body?.priceMin);
+    const priceMax = Number(req.body?.priceMax);
+
+    if (
+      !governorate ||
+      !crop ||
+      !Number.isFinite(priceMin) ||
+      priceMin <= 0 ||
+      priceMin > 100_000_000 ||
+      !Number.isFinite(priceMax) ||
+      priceMax <= 0 ||
+      priceMax > 100_000_000 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(updatedDate)
+    ) {
+      res.status(400).json({ synced: false, reason: 'INVALID_PAYLOAD' });
+      return;
+    }
+
+    const webhookUrl = (process.env.GOOGLE_SHEETS_WEBHOOK_URL || '').trim();
+    if (!webhookUrl) {
+      res.json({ synced: false, reason: 'NOT_CONFIGURED' });
+      return;
+    }
+
+    try {
+      const parsedWebhook = new URL(webhookUrl);
+      if (parsedWebhook.protocol !== 'https:') {
+        res.json({ synced: false, reason: 'NOT_CONFIGURED' });
+        return;
+      }
+
+      const upstream = await fetch(parsedWebhook.toString(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          governorate,
+          regionOrVariety,
+          crop,
+          priceMin: Math.round(Math.min(priceMin, priceMax)),
+          priceMax: Math.round(Math.max(priceMin, priceMax)),
+          unit,
+          qualityNotes,
+          updatedDate,
+          row: [
+            governorate,
+            regionOrVariety,
+            crop,
+            Math.round(Math.min(priceMin, priceMax)),
+            Math.round(Math.max(priceMin, priceMax)),
+            unit,
+            qualityNotes,
+            updatedDate,
+          ],
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (!upstream.ok) {
+        res.json({ synced: false, reason: 'WEBHOOK_ERROR', status: upstream.status });
+        return;
+      }
+
+      res.json({ synced: true });
+    } catch (err) {
+      console.warn(
+        '[api/market/prices/sheet-append] Webhook error:',
+        err instanceof Error ? err.message : err
+      );
+      res.json({ synced: false, reason: 'WEBHOOK_ERROR' });
     }
   });
 

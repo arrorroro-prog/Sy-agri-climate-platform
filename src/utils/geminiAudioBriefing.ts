@@ -17,22 +17,34 @@ export interface GeminiAudioBriefingState {
   activeKey: string | null;
   errorMsg: string;
   servedFromCache: boolean;
-  playBriefing: (text: string, key?: string, lang?: BroadcastLang) => Promise<void>;
+  playBriefing: (
+    text: string,
+    key?: string,
+    lang?: BroadcastLang,
+    preferredVoice?: string
+  ) => Promise<void>;
   playBriefingSequence: (
     items: BriefingSequenceItem[],
     key?: string,
-    lang?: BroadcastLang
+    lang?: BroadcastLang,
+    preferredVoice?: string
   ) => Promise<void>;
   stopBriefing: () => void;
   clearError: () => void;
 }
 
-const SESSION_CACHE_PREFIX = 'elso_radio_mp3_v5:';
+const SESSION_CACHE_PREFIX = 'elso_radio_mp3_v6:';
 const RAPID_CLICK_GUARD_MS = 380;
 
 const VOICE_BY_LANG: Record<BroadcastLang, string> = {
   ar: 'ar-SA-ZariyahNeural',
   en: 'en-GB-RyanNeural',
+};
+
+/** Unified female neural anchor voices strictly for the Market Exchange section */
+export const MARKET_FEMALE_VOICES: Record<BroadcastLang, string> = {
+  ar: 'ar-SA-ZariyahNeural',
+  en: 'en-US-AvaMultilingualNeural',
 };
 
 const memoryAudioCache = new Map<string, string>(); // cacheId -> ObjectURL
@@ -73,10 +85,16 @@ function hashKey(input: string): string {
   return (hash >>> 0).toString(36);
 }
 
-function getCacheIds(spokenText: string, lang: BroadcastLang, scopeKey?: string): string[] {
-  const textId = `t:${lang}:${hashKey(spokenText)}`;
+function getCacheIds(
+  spokenText: string,
+  lang: BroadcastLang,
+  voice: string,
+  scopeKey?: string
+): string[] {
+  const voiceTag = voice || VOICE_BY_LANG[lang];
+  const textId = `t:${lang}:${voiceTag}:${hashKey(spokenText)}`;
   if (scopeKey && scopeKey !== 'default' && scopeKey !== 'sequence') {
-    return [`k:${lang}:${hashKey(`${scopeKey}::${spokenText}`)}`, textId];
+    return [`k:${lang}:${voiceTag}:${hashKey(`${scopeKey}::${spokenText}`)}`, textId];
   }
   return [textId];
 }
@@ -95,9 +113,10 @@ function base64ToBlobUrl(base64: string, mimeType: string): string {
 function readCachedAudioUrl(
   spokenText: string,
   lang: BroadcastLang,
+  voice: string,
   scopeKey?: string
 ): string | null {
-  const ids = getCacheIds(spokenText, lang, scopeKey);
+  const ids = getCacheIds(spokenText, lang, voice, scopeKey);
 
   for (const id of ids) {
     const memHit = memoryAudioCache.get(id);
@@ -125,11 +144,12 @@ function readCachedAudioUrl(
 function saveCachedAudio(
   spokenText: string,
   lang: BroadcastLang,
+  voice: string,
   audioBase64: string,
   mimeType: string,
   scopeKey?: string
 ): string {
-  const ids = getCacheIds(spokenText, lang, scopeKey);
+  const ids = getCacheIds(spokenText, lang, voice, scopeKey);
   const objUrl = base64ToBlobUrl(audioBase64, mimeType || 'audio/mpeg');
   ids.forEach((id) => memoryAudioCache.set(id, objUrl));
 
@@ -158,12 +178,14 @@ const inFlightFetches = new Map<string, Promise<ResolvedAudio | null>>();
 async function resolveBroadcastMp3(
   spokenText: string,
   lang: BroadcastLang,
-  scopeKey?: string
+  scopeKey?: string,
+  preferredVoice?: string
 ): Promise<ResolvedAudio | null> {
-  const cachedUrl = readCachedAudioUrl(spokenText, lang, scopeKey);
+  const resolvedVoice = preferredVoice || VOICE_BY_LANG[lang];
+  const cachedUrl = readCachedAudioUrl(spokenText, lang, resolvedVoice, scopeKey);
   if (cachedUrl) return { url: cachedUrl, fromCache: true };
 
-  const dedupeKey = `${lang}:${hashKey(spokenText)}`;
+  const dedupeKey = `${lang}:${resolvedVoice}:${hashKey(spokenText)}`;
   const existing = inFlightFetches.get(dedupeKey);
   if (existing) return existing;
 
@@ -175,7 +197,7 @@ async function resolveBroadcastMp3(
         body: JSON.stringify({
           text: spokenText,
           lang,
-          voice: VOICE_BY_LANG[lang],
+          voice: resolvedVoice,
         }),
       });
 
@@ -192,6 +214,7 @@ async function resolveBroadcastMp3(
       const url = saveCachedAudio(
         spokenText,
         lang,
+        resolvedVoice,
         payload.audioBase64,
         payload.mimeType || 'audio/mpeg',
         scopeKey
@@ -304,7 +327,7 @@ function isRapidDuplicateClick(key: string): boolean {
 export async function playBroadcastBriefingNow(
   rawText: string,
   key = 'default',
-  options?: { playChime?: boolean; lang?: BroadcastLang }
+  options?: { playChime?: boolean; lang?: BroadcastLang; preferredVoice?: string }
 ): Promise<void> {
   const resolvedLang = detectBroadcastLang(rawText, options?.lang);
   const spokenText = prepareBroadcastText(rawText, resolvedLang);
@@ -325,7 +348,12 @@ export async function playBroadcastBriefingNow(
 
   // Run the 1.2s broadcast opening chime IN PARALLEL with fetching the Neural MP3
   const chimePromise = shouldPlayChime ? playBroadcastIntroChime() : Promise.resolve();
-  const fetchPromise = resolveBroadcastMp3(spokenText, resolvedLang, key);
+  const fetchPromise = resolveBroadcastMp3(
+    spokenText,
+    resolvedLang,
+    key,
+    options?.preferredVoice
+  );
 
   const [resolved] = await Promise.all([fetchPromise, chimePromise]);
   if (myPlayId !== activePlayId) return;
@@ -369,14 +397,28 @@ export function useGeminiAudioBriefing(): GeminiAudioBriefingState {
   }, []);
 
   const playBriefing = useCallback(
-    async (rawText: string, key = 'default', lang?: BroadcastLang) => {
-      await playBroadcastBriefingNow(rawText, key, { playChime: true, lang });
+    async (
+      rawText: string,
+      key = 'default',
+      lang?: BroadcastLang,
+      preferredVoice?: string
+    ) => {
+      await playBroadcastBriefingNow(rawText, key, {
+        playChime: true,
+        lang,
+        preferredVoice,
+      });
     },
     []
   );
 
   const playBriefingSequence = useCallback(
-    async (items: BriefingSequenceItem[], key = 'sequence', defaultLang?: BroadcastLang) => {
+    async (
+      items: BriefingSequenceItem[],
+      key = 'sequence',
+      defaultLang?: BroadcastLang,
+      preferredVoice?: string
+    ) => {
       const cleaned = items
         .map((item) => {
           const itemLang = detectBroadcastLang(item.text, item.lang || defaultLang);
@@ -411,7 +453,8 @@ export function useGeminiAudioBriefing(): GeminiAudioBriefingState {
         const fetchPromise = resolveBroadcastMp3(
           current.text,
           current.lang,
-          current.cacheKey || key
+          current.cacheKey || key,
+          preferredVoice
         );
 
         const [resolved] = await Promise.all([fetchPromise, chimePromise]);
@@ -425,7 +468,8 @@ export function useGeminiAudioBriefing(): GeminiAudioBriefingState {
           void resolveBroadcastMp3(
             cleaned[i + 1].text,
             cleaned[i + 1].lang,
-            cleaned[i + 1].cacheKey || key
+            cleaned[i + 1].cacheKey || key,
+            preferredVoice
           );
         }
 
