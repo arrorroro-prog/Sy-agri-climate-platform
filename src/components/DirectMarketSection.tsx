@@ -2675,9 +2675,11 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           SEASONAL_CROP_GROUPS.find((g) => g.id === trendGroupId)?.defaultCropId || 'citrus'
         }
         defaultPrice={activeTrendData.currentPrice}
+        referencePrices={referencePrices}
+        localPriceHistory={localPriceHistory}
         onClose={() => setPriceModalOpen(false)}
-        onSaved={(entry) => {
-          setLocalPriceHistory(appendLocalPriceHistory(entry));
+        onSaved={(entry, meta) => {
+          setLocalPriceHistory(appendLocalPriceHistory(entry, meta.replacedEntryId));
           if (normalizedCsvUrl) {
             setSheetRefreshTick((t) => t + 1);
           }

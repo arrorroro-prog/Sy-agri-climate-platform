@@ -200,7 +200,12 @@ export const SEASONAL_CROP_GROUPS: SeasonalCropGroupDef[] = [
     offSeasonNoticeEn: 'Off-season — Supply opens September – November.',
     cropMatcher: (raw) => {
       const n = normalizeArabicText(raw);
-      return n.includes('cotton') || n.includes('قطن');
+      return (
+        n.includes('cotton') ||
+        n.includes('قطن') ||
+        n.includes('lentil') ||
+        n.includes('عدس')
+      );
     },
   },
 ];
@@ -242,15 +247,20 @@ export function loadLocalPriceHistory(): MarketPriceHistoryEntry[] {
   }
 }
 
-export function appendLocalPriceHistory(entry: MarketPriceHistoryEntry): MarketPriceHistoryEntry[] {
+export function appendLocalPriceHistory(
+  entry: MarketPriceHistoryEntry,
+  replaceEntryId?: string
+): MarketPriceHistoryEntry[] {
   const existing = loadLocalPriceHistory();
-  // Deduplicate same date + gov + cropId by updating latest entry
+  // Deduplicate by explicit replaced entry id, entry id, or same date + gov + cropId
   const filtered = existing.filter(
     (item) =>
       !(
-        item.updatedDate === entry.updatedDate &&
-        item.governorateId === entry.governorateId &&
-        item.cropId === entry.cropId
+        (replaceEntryId && item.id === replaceEntryId) ||
+        item.id === entry.id ||
+        (item.updatedDate === entry.updatedDate &&
+          item.governorateId === entry.governorateId &&
+          item.cropId === entry.cropId)
       )
   );
   const next = [...filtered, entry]
