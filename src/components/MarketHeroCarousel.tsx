@@ -5,7 +5,6 @@ import {
   Headphones,
   Loader2,
   Plus,
-  Sparkles,
   Square,
   X,
 } from 'lucide-react';
@@ -15,7 +14,6 @@ import {
   MARKET_FEMALE_VOICES,
   useGeminiAudioBriefing,
 } from '../utils/geminiAudioBriefing';
-import { CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG } from '../utils/orderPricing';
 
 export interface MarketGuidePriceSummary {
   pricePerKg: number;
@@ -41,7 +39,6 @@ const SWIPE_THRESHOLD_PX = 42;
 
 export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
   lang,
-  guidePriceSummary,
   onQuickAddQuantity,
   onOpenReportModal,
   onOrderDirectDeal,
@@ -55,16 +52,6 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
   const didMountRef = useRef(false);
   const briefing = useGeminiAudioBriefing();
   const femaleVoice = MARKET_FEMALE_VOICES[lang];
-
-  const liveGuidePrice =
-    guidePriceSummary && guidePriceSummary.pricePerKg > 0
-      ? Math.round(guidePriceSummary.pricePerKg)
-      : CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG;
-  const guideCropAr = guidePriceSummary?.cropLabelAr || 'برتقال أبو صرة أكسترا';
-  const guideCropEn = guidePriceSummary?.cropLabelEn || 'Abu Surra Extra Oranges';
-  const guideGovAr = guidePriceSummary?.govLabelAr || 'اللاذقية';
-  const guideGovEn = guidePriceSummary?.govLabelEn || 'Latakia';
-  const guideDate = guidePriceSummary?.updatedDate || null;
 
   const slideCount = 3;
 
@@ -115,28 +102,15 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
     setIsPaused(false);
   };
 
-  const guideLineSpeechAr = guideDate
-    ? `السعر الإرشادي الحالي لمحصول ${guideCropAr} في محافظة ${guideGovAr} هو ${liveGuidePrice} ليرة سورية جديدة للكيلوغرام، آخر تحديث بتاريخ ${guideDate}.`
-    : `السعر الإرشادي الحالي لمحصول ${guideCropAr} في محافظة ${guideGovAr} هو ${liveGuidePrice} ليرة سورية جديدة للكيلوغرام.`;
-
-  const guideLineSpeechEn = guideDate
-    ? `The current benchmark price for ${guideCropEn} in ${guideGovEn} is ${liveGuidePrice} new Syrian pounds per kilogram, last updated ${guideDate}.`
-    : `The current benchmark price for ${guideCropEn} in ${guideGovEn} is ${liveGuidePrice} new Syrian pounds per kilogram.`;
-
-  const wholesaleSummaryAr =
-    'أسعار إرشادية مدروسة لتداول الجملة • تعكس متوسط أسعار النخب الأول في أسواق المحافظات الـ 14 (تُحدّث دورياً حسب العرض ومواسم الذروة)';
-  const wholesaleSummaryEn =
-    'Carefully researched wholesale benchmark prices • Reflecting average Grade 1 prices across all 14 governorates (updated periodically by supply and peak seasons)';
-
   const slides = [
     {
       id: 'peak_index',
-      badgeAr: 'موسم الذروة الحالي · الحمضيات',
-      badgeEn: 'Current Peak Season · Citrus',
-      titleAr: `ذروة ${guideCropAr} — ${liveGuidePrice} ل.س/كغ`,
-      titleEn: `${guideCropEn} Peak — ${liveGuidePrice} New SYP/kg`,
-      spokenExtraAr: `${wholesaleSummaryAr}. ${guideLineSpeechAr}`,
-      spokenExtraEn: `${wholesaleSummaryEn}. ${guideLineSpeechEn}`,
+      badgeAr: '🌿 مواسم الذروة النشطة — المحافظات السورية',
+      badgeEn: '🌿 Active Peak Seasons — Syrian Governorates',
+      titleAr: 'خارطة الإنتاج ومواسم الحصاد المباشرة',
+      titleEn: 'Live Production Map & Harvest Seasons',
+      spokenExtraAr: 'متابعة مباشرة لمواسم الذروة النشطة وخارطة الإنتاج والحصاد في المحافظات السورية.',
+      spokenExtraEn: 'Live tracking of active peak seasons and the production and harvest map across Syrian governorates.',
       secondaryCtaAr: 'اطلب من موسم الذروة',
       secondaryCtaEn: 'Order Peak Harvest',
       onSecondaryClick: onExplorePeakIndex,
@@ -145,12 +119,12 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
     },
     {
       id: 'direct_supply',
-      badgeAr: 'التوريد المباشر من مراكز الفرز',
-      badgeEn: 'Direct Sorting Center Supply',
+      badgeAr: '🚛 التوريد المباشر من مراكز الفرز',
+      badgeEn: '🚛 Direct Sorting Center Supply',
       titleAr: 'ربط مباشر من مراكز فرز اللاذقية إلى دمشق والمحافظات',
       titleEn: 'Direct Supply from Latakia Sorting Centers to Damascus & All Governorates',
-      spokenExtraAr: `توريد مباشر موثق بدون وسطاء مع فرز وتوضيب وتنسيق النقل. ${wholesaleSummaryAr}`,
-      spokenExtraEn: `Verified direct farm-to-warehouse sourcing with sorting and freight coordination. ${wholesaleSummaryEn}`,
+      spokenExtraAr: 'توريد مباشر موثق بدون وسطاء مع فرز وتوضيب وتنسيق النقل إلى دمشق وكافة المحافظات.',
+      spokenExtraEn: 'Verified direct farm-to-warehouse sourcing with sorting, packing, and freight coordination across Syria.',
       secondaryCtaAr: 'اطلب صفقة الآن',
       secondaryCtaEn: 'Order a Deal Now',
       onSecondaryClick: onOrderDirectDeal,
@@ -159,12 +133,12 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
     },
     {
       id: 'b2b_report',
-      badgeAr: 'التقارير التنبؤية B2B',
-      badgeEn: 'B2B Predictive Reports',
+      badgeAr: '📊 التقارير التنبؤية B2B',
+      badgeEn: '📊 B2B Predictive Reports',
       titleAr: 'تقرير ELSO التنبؤي لموسم الحمضيات (كانون الثاني – آذار 2027)',
       titleEn: 'ELSO Predictive Citrus Season Report (Jan – Mar 2027)',
-      spokenExtraAr: wholesaleSummaryAr,
-      spokenExtraEn: wholesaleSummaryEn,
+      spokenExtraAr: 'رؤية تنبؤية شاملة لموسم الحمضيات وحركة التوريد والتخطيط بين المحافظات.',
+      spokenExtraEn: 'Comprehensive predictive outlook for the citrus season and inter-governorate supply planning.',
       secondaryCtaAr: 'معاينة التقرير الكامل',
       secondaryCtaEn: 'Preview Full Report',
       onSecondaryClick: onOpenReportModal,
@@ -174,8 +148,8 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
   ];
 
   const activeSlide = slides[activeIndex];
-  const FULL_BULLETIN_KEY = `carousel-full-3-${lang}`;
-  const activeSlideAudioKey = `slide-${lang}-${activeSlide.id}-${liveGuidePrice}`;
+  const FULL_BULLETIN_KEY = `carousel-full-3-v3-${lang}`;
+  const activeSlideAudioKey = `slide-${lang}-${activeSlide.id}-v3`;
   const isCurrentSlideLoading =
     briefing.isLoading && briefing.activeKey === activeSlideAudioKey;
   const isCurrentSlidePlaying =
@@ -185,10 +159,12 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
   const isFullBulletinPlaying =
     briefing.isPlaying && briefing.activeKey === FULL_BULLETIN_KEY;
 
+  const stripEmoji = (s: string) => s.replace(/[\u{1F300}-\u{1FAFF}]/gu, '').trim();
+
   const buildSlideSpokenText = (slide: (typeof slides)[number]) =>
     isAr
-      ? `${slide.badgeAr}. ${slide.titleAr}. ${slide.spokenExtraAr}`
-      : `${slide.badgeEn}. ${slide.titleEn}. ${slide.spokenExtraEn}`;
+      ? `${stripEmoji(slide.badgeAr)}. ${slide.titleAr}. ${slide.spokenExtraAr}`
+      : `${stripEmoji(slide.badgeEn)}. ${slide.titleEn}. ${slide.spokenExtraEn}`;
 
   const handleListenCurrentSlide = () => {
     if (isCurrentSlidePlaying || isCurrentSlideLoading) {
@@ -211,7 +187,7 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
     const sequence = slides.map((slide, idx) => ({
       text: buildSlideSpokenText(slide),
       lang,
-      cacheKey: `slide-${lang}-${slide.id}-${liveGuidePrice}`,
+      cacheKey: `slide-${lang}-${slide.id}-v3`,
       onStart: () => setActiveIndex(idx),
     }));
     void briefing.playBriefingSequence(
@@ -252,7 +228,6 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
           <div
             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-extrabold ${activeSlide.accentBadgeClass}`}
           >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span>{isAr ? activeSlide.badgeAr : activeSlide.badgeEn}</span>
           </div>
 
