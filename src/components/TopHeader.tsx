@@ -31,6 +31,10 @@ import {
   SUPER_ADMIN_TITLE_AR,
   SUPER_ADMIN_TITLE_EN,
 } from '../firebase';
+import {
+  NewYear2027HeaderBadge,
+  NewYear2027Ticker,
+} from './NewYear2027Celebration';
 
 interface TopHeaderProps {
   lang: Language;
@@ -266,6 +270,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-[#FBF9F5]/95 backdrop-blur-md border-b border-[#052E1C]/10">
+      <NewYear2027Ticker lang={lang} />
       {/* Compact Live Dual-Timezone Utility Bar (Asia/Damascus + UTC/GMT + Clock Audio + 14-Gov Sync) */}
       <div className="bg-[#052E1C] text-white/90 border-b border-emerald-500/20">
         <div className="max-w-[1400px] mx-auto px-3 sm:px-6 lg:px-8 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] sm:text-xs">
@@ -442,17 +447,20 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       </div>
 
       <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-        {/* Zone 1: Brand Wordmark */}
-        <button
-          type="button"
-          onClick={() => {
-            onSelectTab('overview');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          className="text-start font-extrabold text-base sm:text-lg tracking-tight text-[#052E1C] whitespace-nowrap shrink-0 cursor-pointer hover:text-emerald-700 transition-colors"
-        >
-          {isAr ? 'الزراعة الذكية · سوريا' : 'Syria Smart AgriClimate'}
-        </button>
+        {/* Zone 1: Brand Wordmark + 2027 Celebration Badge */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              onSelectTab('overview');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="text-start font-extrabold text-base sm:text-lg tracking-tight text-[#052E1C] whitespace-nowrap shrink-0 cursor-pointer hover:text-emerald-700 transition-colors"
+          >
+            {isAr ? 'الزراعة الذكية · سوريا' : 'Syria Smart AgriClimate'}
+          </button>
+          <NewYear2027HeaderBadge />
+        </div>
 
         {/* Zone 2: Clean Desktop Navigation Links */}
         <nav

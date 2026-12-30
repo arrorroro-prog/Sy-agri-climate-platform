@@ -196,4 +196,91 @@
   }
 }
 
+/* 2027 New Year Celebration Mode (compositor-only animations) */
+@keyframes elso-ny-marquee-ltr {
+  0% {
+    transform: translate3d(0%, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
 
+@keyframes elso-ny-marquee-rtl {
+  0% {
+    transform: translate3d(0%, 0, 0);
+  }
+  100% {
+    transform: translate3d(50%, 0, 0);
+  }
+}
+
+.elso-ny-ticker-track-ltr {
+  display: flex;
+  width: max-content;
+  animation: elso-ny-marquee-ltr 34s linear infinite;
+  will-change: transform;
+}
+
+.elso-ny-ticker-track-rtl {
+  display: flex;
+  width: max-content;
+  animation: elso-ny-marquee-rtl 34s linear infinite;
+  will-change: transform;
+}
+
+.elso-ny-ticker-wrap:hover .elso-ny-ticker-track-ltr,
+.elso-ny-ticker-wrap:hover .elso-ny-ticker-track-rtl {
+  animation-play-state: paused;
+}
+
+@keyframes elso-ny-gold-glow {
+  0%, 100% {
+    box-shadow: 0 0 8px rgba(251, 191, 36, 0.35), 0 0 18px rgba(245, 158, 11, 0.18);
+  }
+  50% {
+    box-shadow: 0 0 14px rgba(253, 224, 71, 0.65), 0 0 26px rgba(245, 158, 11, 0.34);
+  }
+}
+
+.elso-ny-gold-badge {
+  animation: elso-ny-gold-glow 2.4s ease-in-out infinite;
+}
+
+@keyframes elso-ny-modal-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translate3d(0, 14px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.elso-ny-modal-card {
+  animation: elso-ny-modal-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes elso-ny-border-sheen {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.elso-ny-border-sheen {
+  animation: elso-ny-border-sheen 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .elso-ny-ticker-track-ltr,
+  .elso-ny-ticker-track-rtl,
+  .elso-ny-gold-badge,
+  .elso-ny-border-sheen,
+  .elso-ny-modal-card {
+    animation: none;
+  }
+}

@@ -107,6 +107,7 @@ import {
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TopHeader } from './components/TopHeader';
+import { NewYear2027Celebration } from './components/NewYear2027Celebration';
 import { ClimateForecastHeader } from './components/ClimateForecastHeader';
 import { RegionalProfileSection } from './components/RegionalProfileSection';
 import { SyriaCropMap } from './components/SyriaCropMap';
@@ -3424,6 +3425,7 @@ function MainPlatform() {
           );
         }}
       />
+      <NewYear2027Celebration lang={lang} />
     </div>
   );
 }
