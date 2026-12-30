@@ -12,6 +12,34 @@ import { DailyClimatePoint, GovernorateInfo, Language } from '../types';
 
 type CropKey = 'wheat_barley' | 'potato' | 'olive' | 'citrus' | 'tomato_veg';
 
+const CROP_BACKGROUND_IMAGES: Record<CropKey, { src: string; altAr: string; altEn: string }> = {
+  wheat_barley: {
+    src: '/src/assets/images/crop_bg_wheat_barley_1798661034680.jpg',
+    altAr: 'سنابل قمح وشعير خضراء وذهبية داكنة',
+    altEn: 'Dark green and golden wheat and barley ears',
+  },
+  potato: {
+    src: '/src/assets/images/crop_bg_potato_1798661035068.jpg',
+    altAr: 'أوراق نبات البطاطا الخضراء الكثيفة',
+    altEn: 'Dense lush green potato plant foliage',
+  },
+  olive: {
+    src: '/src/assets/images/crop_bg_olive_1798661036294.jpg',
+    altAr: 'أغصان وأوراق زيتون داكنة',
+    altEn: 'Dark olive branches and leaves',
+  },
+  citrus: {
+    src: '/src/assets/images/crop_bg_citrus_1798661036218.jpg',
+    altAr: 'أوراق شجر حمضيات خضراء داكنة',
+    altEn: 'Dark green citrus tree leaves',
+  },
+  tomato_veg: {
+    src: '/src/assets/images/crop_bg_tomato_veg_1798661035539.jpg',
+    altAr: 'أوراق نباتات البندورة والخضار الزراعية النضرة',
+    altEn: 'Vibrant fresh tomato and vegetable plant leaves',
+  },
+};
+
 interface CropFertilizationProfile {
   id: CropKey;
   nameAr: string;
@@ -362,156 +390,187 @@ export const SmartFertilizationCard: React.FC<SmartFertilizationCardProps> = ({
     };
   }, [forecast, activeDay, selectedGov.nameAr, selectedGov.nameEn]);
 
-  const statusStyles =
+  const statusGlassBorder =
     decision.status === 'frost_delay'
-      ? 'bg-red-50 border-red-300 text-red-950'
+      ? 'border-red-300/55 shadow-[0_8px_30px_rgba(220,38,38,0.18)]'
       : decision.status === 'leach_delay'
-        ? 'bg-amber-50 border-amber-300 text-amber-950'
-        : 'bg-emerald-50 border-emerald-300 text-emerald-950';
+        ? 'border-amber-300/55 shadow-[0_8px_30px_rgba(245,158,11,0.18)]'
+        : 'border-white/20 shadow-[0_8px_30px_rgba(0,0,0,0.2)]';
 
   return (
-    <div className={`${embedded ? '' : 'mt-5 '}bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6`}>
-      {/* Header + Crop Selector */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
-        <div className="flex items-start gap-2.5">
-          <div className="w-9 h-9 rounded-lg gloss-emerald text-white flex items-center justify-center shrink-0">
-            <Sprout className="w-4 h-4" />
-          </div>
-          <div>
-            <h2 className="text-sm sm:text-base font-extrabold text-[#052E1C]">
-              {isAr
-                ? `دليل المحاصيل والتسميد الذكي — ${selectedGov.nameAr}`
-                : `Smart Crop & Fertilization Guide — ${selectedGov.nameEn}`}
-            </h2>
-            <p className="text-[11px] text-[#052E1C]/65 mt-0.5">
-              {isAr
-                ? 'توصيات الأسمدة حسب مرحلة النمو مرتبطة بالحرارة الصغرى، أمطار 48 ساعة، والعجز المائي اليومي'
-                : 'Stage-by-stage fertilizer program synced with 7-day min temp, 48h rainfall, and daily water deficit'}
-            </p>
-          </div>
-        </div>
-
-        {/* 5 Crops Selector */}
-        <div className="flex items-center gap-1.5 flex-wrap bg-[#FBF9F5] p-1.5 rounded-xl border border-[#052E1C]/10">
-          {CROP_FERTILIZATION_PROFILES.map((crop) => {
-            const isSelected = crop.id === activeCrop.id;
-            return (
-              <button
-                key={crop.id}
-                type="button"
-                onClick={() => {
-                  setSelectedCropId(crop.id);
-                  onIrrigationEngaged?.();
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
-                  isSelected
-                    ? 'gloss-emerald text-white shadow-xs'
-                    : 'text-[#052E1C]/75 hover:bg-white hover:text-[#052E1C]'
-                }`}
-              >
-                {isAr ? crop.nameAr : crop.nameEn}
-              </button>
-            );
-          })}
-        </div>
+    <div
+      className={`${
+        embedded ? '' : 'mt-5 '
+      }relative overflow-hidden rounded-2xl border border-white/15 bg-[#0B2217] p-5 sm:p-6 shadow-[0_14px_40px_rgba(5,46,28,0.24)]`}
+    >
+      {/* Dynamic Botanical Crop Background Layer with Smooth Cross-Fade */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-0 overflow-hidden"
+      >
+        {(Object.keys(CROP_BACKGROUND_IMAGES) as CropKey[]).map((key) => {
+          const bg = CROP_BACKGROUND_IMAGES[key];
+          const isCurrent = key === activeCrop.id;
+          return (
+            <img
+              key={key}
+              src={bg.src}
+              alt={isAr ? bg.altAr : bg.altEn}
+              referrerPolicy="no-referrer"
+              className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ease-out ${
+                isCurrent ? 'opacity-100 scale-100' : 'opacity-0 scale-105'
+              }`}
+              style={{ transitionProperty: 'opacity, transform' }}
+            />
+          );
+        })}
+        <div className="absolute inset-0 bg-[#0B2217]/80" />
       </div>
 
-      {/* Automatic "Is Today Suitable for Fertilization?" Status Banner */}
-      <div className={`p-4 rounded-xl border mb-5 ${statusStyles}`}>
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="text-[11px] font-bold uppercase tracking-wide opacity-75">
-              {isAr ? 'هل الوقت مناسب للتسميد اليوم؟' : 'Is Today Suitable for Fertilization?'}
+      {/* Foreground Glass Content */}
+      <div className="relative z-10">
+        {/* Header + Crop Selector */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-5">
+          <div className="flex items-start gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-300 flex items-center justify-center shrink-0 backdrop-blur-sm">
+              <Sprout className="w-4 h-4" />
             </div>
-            <div className="flex items-start sm:items-center gap-2 text-sm sm:text-base font-extrabold">
-              {decision.status === 'frost_delay' ? (
-                <Snowflake className="w-5 h-5 text-red-600 shrink-0 mt-0.5 sm:mt-0" />
-              ) : decision.status === 'leach_delay' ? (
-                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
-              ) : (
-                <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5 sm:mt-0" />
-              )}
-              <span>{isAr ? decision.messageAr : decision.messageEn}</span>
-            </div>
-            <p className="text-xs opacity-85 leading-relaxed">
-              {isAr ? decision.subNoteAr : decision.subNoteEn}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="px-3 py-2 rounded-lg bg-white/85 border border-black/10 text-xs font-mono-tabular">
-              <div className="text-[10px] opacity-65">
-                {isAr ? 'أدنى صغرى (7 أيام)' : '7d Min Temp'}
-              </div>
-              <div className="font-extrabold text-[#052E1C]">
-                {loading || decision.minTemp7d === null ? '—' : `${decision.minTemp7d}°C`}
-              </div>
-            </div>
-            <div className="px-3 py-2 rounded-lg bg-white/85 border border-black/10 text-xs font-mono-tabular">
-              <div className="text-[10px] opacity-65 flex items-center gap-1">
-                <CloudRain className="w-3 h-3 text-emerald-700" />
-                <span>{isAr ? 'مطر 48 ساعة' : '48h Rain'}</span>
-              </div>
-              <div className="font-extrabold text-[#052E1C]">
-                {loading ? '—' : `${decision.rain48h.toFixed(1)} mm`}
-              </div>
-            </div>
-            <div className="px-3 py-2 rounded-lg bg-white/85 border border-black/10 text-xs font-mono-tabular">
-              <div className="text-[10px] opacity-65 flex items-center gap-1">
-                <Droplets className="w-3 h-3 text-sky-700" />
-                <span>{isAr ? 'العجز المائي' : 'Water Deficit'}</span>
-              </div>
-              <div className="font-extrabold text-[#052E1C]">
-                {loading
-                  ? '—'
-                  : `${decision.dailyWaterDeficit > 0 ? '+' : ''}${decision.dailyWaterDeficit.toFixed(2)} mm`}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenAdvisorySection}
-              className="px-3.5 py-2 rounded-lg bg-[#052E1C] hover:bg-[#052E1C]/90 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
-            >
-              {isAr ? 'استشارة الصيدلية الزراعية' : 'Consult Pharmacy'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 5 Fertilization Stages Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-        {activeCrop.stages.map((st) => (
-          <div
-            key={st.stageEn}
-            className="p-3.5 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 flex flex-col justify-between gap-2"
-          >
             <div>
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-extrabold ${st.badgeColor}`}
-              >
-                <Leaf className="w-3 h-3 shrink-0" />
-                <span>{isAr ? st.stageAr : st.stageEn}</span>
-              </span>
-              <p className="mt-2.5 text-xs text-[#052E1C]/85 leading-relaxed font-medium">
-                {isAr ? st.fertilizerAr : st.fertilizerEn}
+              <h2 className="text-sm sm:text-base font-extrabold text-amber-300">
+                {isAr
+                  ? `دليل المحاصيل والتسميد الذكي — ${selectedGov.nameAr}`
+                  : `Smart Crop & Fertilization Guide — ${selectedGov.nameEn}`}
+              </h2>
+              <p className="text-[11px] text-white/80 mt-0.5">
+                {isAr
+                  ? 'توصيات الأسمدة حسب مرحلة النمو مرتبطة بالحرارة الصغرى، أمطار 48 ساعة، والعجز المائي اليومي'
+                  : 'Stage-by-stage fertilizer program synced with 7-day min temp, 48h rainfall, and daily water deficit'}
               </p>
             </div>
           </div>
-        ))}
-      </div>
 
-      {/* Crop-specific Water Deficit & Governorate Pairing Note */}
-      <div className="mt-3 pt-3 border-t border-[#052E1C]/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#052E1C]/70">
-        <span>
-          {isAr
-            ? `${activeCrop.nameAr} (${selectedGov.nameAr}): ${activeCrop.waterNoteAr}`
-            : `${activeCrop.nameEn} (${selectedGov.nameEn}): ${activeCrop.waterNoteEn}`}
-        </span>
-        <span className="font-mono-tabular font-semibold">
-          {isAr
-            ? `متوسط العجز المائي 7 أيام: ${decision.avg7DayDeficit} mm/يوم`
-            : `7d Avg Water Deficit: ${decision.avg7DayDeficit} mm/day`}
-        </span>
+          {/* 5 Crops Selector */}
+          <div className="flex items-center gap-1.5 flex-wrap bg-white/10 backdrop-blur-md p-1.5 rounded-xl border border-white/20">
+            {CROP_FERTILIZATION_PROFILES.map((crop) => {
+              const isSelected = crop.id === activeCrop.id;
+              return (
+                <button
+                  key={crop.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCropId(crop.id);
+                    onIrrigationEngaged?.();
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all whitespace-nowrap ${
+                    isSelected
+                      ? 'bg-gradient-to-l from-amber-300 via-amber-400 to-yellow-300 text-[#0B2217] font-extrabold shadow-sm'
+                      : 'text-white/90 hover:bg-white/15 hover:text-white'
+                  }`}
+                >
+                  {isAr ? crop.nameAr : crop.nameEn}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Automatic "Is Today Suitable for Fertilization?" Frosted Glass Banner */}
+        <div
+          className={`p-4 sm:p-5 bg-white/10 backdrop-blur-md border rounded-2xl mb-5 ${statusGlassBorder}`}
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-extrabold tracking-wide text-amber-300">
+                {isAr ? 'هل الوقت مناسب للتسميد اليوم؟' : 'Is Today Suitable for Fertilization?'}
+              </div>
+              <div className="flex items-start sm:items-center gap-2 text-sm sm:text-base font-extrabold text-white">
+                {decision.status === 'frost_delay' ? (
+                  <Snowflake className="w-5 h-5 text-red-300 shrink-0 mt-0.5 sm:mt-0" />
+                ) : decision.status === 'leach_delay' ? (
+                  <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5 sm:mt-0" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5 sm:mt-0" />
+                )}
+                <span>{isAr ? decision.messageAr : decision.messageEn}</span>
+              </div>
+              <p className="text-xs text-white/85 leading-relaxed">
+                {isAr ? decision.subNoteAr : decision.subNoteEn}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <div className="px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-xs font-mono-tabular backdrop-blur-sm">
+                <div className="text-[10px] text-amber-200/90">
+                  {isAr ? 'أدنى صغرى (7 أيام)' : '7d Min Temp'}
+                </div>
+                <div className="font-extrabold text-white">
+                  {loading || decision.minTemp7d === null ? '—' : `${decision.minTemp7d}°C`}
+                </div>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-xs font-mono-tabular backdrop-blur-sm">
+                <div className="text-[10px] text-amber-200/90 flex items-center gap-1">
+                  <CloudRain className="w-3 h-3 text-emerald-300" />
+                  <span>{isAr ? 'مطر 48 ساعة' : '48h Rain'}</span>
+                </div>
+                <div className="font-extrabold text-white">
+                  {loading ? '—' : `${decision.rain48h.toFixed(1)} mm`}
+                </div>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-xs font-mono-tabular backdrop-blur-sm">
+                <div className="text-[10px] text-amber-200/90 flex items-center gap-1">
+                  <Droplets className="w-3 h-3 text-amber-300" />
+                  <span>{isAr ? 'العجز المائي' : 'Water Deficit'}</span>
+                </div>
+                <div className="font-extrabold text-white">
+                  {loading
+                    ? '—'
+                    : `${decision.dailyWaterDeficit > 0 ? '+' : ''}${decision.dailyWaterDeficit.toFixed(2)} mm`}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenAdvisorySection}
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-l from-amber-300 via-amber-400 to-yellow-300 hover:brightness-105 text-[#0B2217] text-xs font-extrabold cursor-pointer whitespace-nowrap shadow-sm transition-all"
+              >
+                {isAr ? 'استشارة الصيدلية الزراعية' : 'Consult Pharmacy'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Fertilization Stages Frosted Glass Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+          {activeCrop.stages.map((st) => (
+            <div
+              key={st.stageEn}
+              className="p-4 bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl hover:bg-white/15 transition-colors flex flex-col justify-between gap-2.5"
+            >
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-300">
+                  <Leaf className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>{isAr ? st.stageAr : st.stageEn}</span>
+                </div>
+                <p className="mt-2.5 text-xs text-white/95 leading-relaxed font-medium">
+                  {isAr ? st.fertilizerAr : st.fertilizerEn}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Crop-specific Water Deficit & Governorate Pairing Note */}
+        <div className="mt-4 pt-3.5 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/80">
+          <span>
+            {isAr
+              ? `${activeCrop.nameAr} (${selectedGov.nameAr}): ${activeCrop.waterNoteAr}`
+              : `${activeCrop.nameEn} (${selectedGov.nameEn}): ${activeCrop.waterNoteEn}`}
+          </span>
+          <span className="font-mono-tabular font-bold text-amber-300">
+            {isAr
+              ? `متوسط العجز المائي 7 أيام: ${decision.avg7DayDeficit} mm/يوم`
+              : `7d Avg Water Deficit: ${decision.avg7DayDeficit} mm/day`}
+          </span>
+        </div>
       </div>
     </div>
   );

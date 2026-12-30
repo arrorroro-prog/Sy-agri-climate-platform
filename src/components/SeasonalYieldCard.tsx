@@ -17,6 +17,34 @@ import { DailyClimatePoint, GovernorateInfo, Language } from '../types';
 type YieldCropKey = 'wheat_barley' | 'potato' | 'olive' | 'citrus' | 'tomato_veg';
 type FarmingMode = 'rainfed' | 'irrigated';
 
+const CROP_BACKGROUND_IMAGES: Record<YieldCropKey, { src: string; altAr: string; altEn: string }> = {
+  wheat_barley: {
+    src: '/src/assets/images/crop_bg_wheat_barley_1798661034680.jpg',
+    altAr: 'سنابل قمح وشعير خضراء وذهبية داكنة',
+    altEn: 'Dark green and golden wheat and barley ears',
+  },
+  potato: {
+    src: '/src/assets/images/crop_bg_potato_1798661035068.jpg',
+    altAr: 'أوراق نبات البطاطا الخضراء الكثيفة',
+    altEn: 'Dense lush green potato plant foliage',
+  },
+  olive: {
+    src: '/src/assets/images/crop_bg_olive_1798661036294.jpg',
+    altAr: 'أغصان وأوراق زيتون داكنة',
+    altEn: 'Dark olive branches and leaves',
+  },
+  citrus: {
+    src: '/src/assets/images/crop_bg_citrus_1798661036218.jpg',
+    altAr: 'أوراق شجر حمضيات خضراء داكنة',
+    altEn: 'Dark green citrus tree leaves',
+  },
+  tomato_veg: {
+    src: '/src/assets/images/crop_bg_tomato_veg_1798661035539.jpg',
+    altAr: 'أوراق نباتات البندورة والخضار الزراعية النضرة',
+    altEn: 'Vibrant fresh tomato and vegetable plant leaves',
+  },
+};
+
 interface CropYieldDefaults {
   id: YieldCropKey;
   nameAr: string;
@@ -349,12 +377,12 @@ export const SeasonalYieldCard: React.FC<SeasonalYieldCardProps> = ({
       : `Water deficit (${wDef > 0 ? '+' : ''}${wDef} mm/d)`;
   };
 
-  const statusTone =
+  const statusGlassBorder =
     singleResult.weatherFactor < 0.85
-      ? 'bg-red-50 border-red-200 text-red-950'
+      ? 'border-red-300/55 shadow-[0_8px_28px_rgba(220,38,38,0.18)]'
       : singleResult.weatherFactor < 0.98
-        ? 'bg-amber-50 border-amber-200 text-amber-950'
-        : 'bg-emerald-50 border-emerald-200 text-emerald-950';
+        ? 'border-amber-300/55 shadow-[0_8px_28px_rgba(245,158,11,0.18)]'
+        : 'border-white/20 shadow-[0_8px_28px_rgba(0,0,0,0.2)]';
 
   const handleCropChange = (newCropId: YieldCropKey) => {
     setInputs((prev) => ({
@@ -373,366 +401,399 @@ export const SeasonalYieldCard: React.FC<SeasonalYieldCardProps> = ({
   };
 
   return (
-    <div className={`${embedded ? '' : 'mt-5 '}bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6`}>
-      {/* Unified Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
-        <div className="flex items-start gap-2.5">
-          <div className="w-9 h-9 rounded-lg gloss-emerald text-white flex items-center justify-center shrink-0">
-            <BarChart2 className="w-4 h-4" />
-          </div>
-          <div>
-            <h2 className="text-sm sm:text-base font-extrabold text-[#052E1C]">
-              {isAr
-                ? `تقدير الإنتاج الموسمي — ${selectedGov.nameAr}`
-                : `Seasonal Yield Estimator — ${selectedGov.nameEn}`}
-            </h2>
-            <p className="text-[11px] text-[#052E1C]/65 mt-0.5">
-              {isAr
-                ? 'حساب الإنتاج المتوقع بالطن = المساحة × الغلة المرجعية × معامل الطقس (0.40 – 1.15)'
-                : 'Estimated yield (tons) = Area × Reference Yield × Weather Coefficient (0.40 – 1.15)'}
-            </p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() =>
-            setViewMode((prev) => (prev === 'single' ? 'compare14' : 'single'))
-          }
-          className={`px-3.5 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-            viewMode === 'compare14'
-              ? 'gloss-emerald text-white'
-              : 'bg-[#FBF9F5] border border-[#052E1C]/20 text-[#052E1C] hover:border-emerald-600'
-          }`}
-        >
-          <MapPin className="w-3.5 h-3.5" />
-          <span>{isAr ? 'الإنتاج حسب المحافظة' : 'Yield by Governorate'}</span>
-        </button>
-      </div>
-
-      {/* Colored Status Strip */}
-      <div className={`p-3.5 rounded-xl border mb-5 flex flex-wrap items-center justify-between gap-3 ${statusTone}`}>
-        <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold">
-          {singleResult.weatherFactor < 0.85 ? (
-            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-          ) : singleResult.weatherFactor < 0.98 ? (
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-          )}
-          <span>
-            {isAr
-              ? `معامل الطقس الحالي لمحافظة ${selectedGov.nameAr}: ${singleResult.weatherFactor.toFixed(2)}× (${reasonLabel(singleResult.primaryReason, frostDaysCount, effectiveRainDeviation, avg7DayDeficit)})`
-              : `Weather Coefficient for ${selectedGov.nameEn}: ${singleResult.weatherFactor.toFixed(2)}× (${reasonLabel(singleResult.primaryReason, frostDaysCount, effectiveRainDeviation, avg7DayDeficit)})`}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono-tabular font-semibold opacity-85">
-          <span className="flex items-center gap-1">
-            <CloudRain className="w-3.5 h-3.5" />
-            {isAr ? 'انحراف المطر:' : 'Rain dev:'}{' '}
-            {effectiveRainDeviation > 0 ? `+${effectiveRainDeviation}%` : `${effectiveRainDeviation}%`}
-          </span>
-          <span className="flex items-center gap-1">
-            <Droplets className="w-3.5 h-3.5" />
-            {isAr ? 'متوسط العجز:' : 'Avg deficit:'} {avg7DayDeficit} mm/d
-          </span>
-          <span className="flex items-center gap-1">
-            <Snowflake className="w-3.5 h-3.5" />
-            {isAr ? 'أيام الصقيع:' : 'Frost days:'} {frostDaysCount}
-          </span>
-        </div>
-      </div>
-
-      {/* Editable Persisted Inputs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-5 p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10">
-        {/* 1. Crop */}
-        <div>
-          <label
-            htmlFor="yield-crop-select"
-            className="block text-xs font-bold text-[#052E1C] mb-1"
-          >
-            {isAr ? 'المحصول' : 'Crop'}
-          </label>
-          <select
-            id="yield-crop-select"
-            value={inputs.cropId}
-            onChange={(e) => handleCropChange(e.target.value as YieldCropKey)}
-            className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs sm:text-sm font-bold text-[#052E1C]"
-          >
-            {CROP_YIELD_DEFAULTS.map((c) => (
-              <option key={c.id} value={c.id}>
-                {isAr ? c.nameAr : c.nameEn}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* 2. Farming Mode (Rainfed / Irrigated) */}
-        <div>
-          <span className="block text-xs font-bold text-[#052E1C] mb-1">
-            {isAr ? 'نمط الزراعة' : 'Farming System'}
-          </span>
-          <div className="grid grid-cols-2 gap-1.5 h-10 p-1 rounded-lg bg-white border border-[#052E1C]/20">
-            <button
-              type="button"
-              onClick={() => handleModeChange('rainfed')}
-              className={`rounded-md text-xs font-bold cursor-pointer transition-colors ${
-                inputs.farmingMode === 'rainfed'
-                  ? 'gloss-emerald text-white'
-                  : 'text-[#052E1C]/75 hover:text-[#052E1C]'
+    <div
+      className={`${
+        embedded ? '' : 'mt-5 '
+      }relative overflow-hidden rounded-2xl border border-white/15 bg-[#0B2217] p-5 sm:p-6 shadow-[0_14px_40px_rgba(5,46,28,0.24)]`}
+    >
+      {/* Dynamic Botanical Crop Background Layer with Smooth Cross-Fade */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute inset-0 overflow-hidden"
+      >
+        {(Object.keys(CROP_BACKGROUND_IMAGES) as YieldCropKey[]).map((key) => {
+          const bg = CROP_BACKGROUND_IMAGES[key];
+          const isCurrent = key === inputs.cropId;
+          return (
+            <img
+              key={key}
+              src={bg.src}
+              alt={isAr ? bg.altAr : bg.altEn}
+              referrerPolicy="no-referrer"
+              className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ease-out ${
+                isCurrent ? 'opacity-100 scale-100' : 'opacity-0 scale-105'
               }`}
-            >
-              {isAr ? 'بعلي' : 'Rainfed'}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleModeChange('irrigated')}
-              className={`rounded-md text-xs font-bold cursor-pointer transition-colors ${
-                inputs.farmingMode === 'irrigated'
-                  ? 'gloss-emerald text-white'
-                  : 'text-[#052E1C]/75 hover:text-[#052E1C]'
-              }`}
-            >
-              {isAr ? 'مروي' : 'Irrigated'}
-            </button>
-          </div>
-        </div>
-
-        {/* 3. Area (Hectares, default 10) */}
-        <div>
-          <label
-            htmlFor="yield-area-input"
-            className="block text-xs font-bold text-[#052E1C] mb-1"
-          >
-            {isAr ? 'المساحة (هكتار)' : 'Area (Hectares)'}
-          </label>
-          <input
-            id="yield-area-input"
-            type="number"
-            min={0}
-            step="0.5"
-            value={inputs.areaHa}
-            onChange={(e) => {
-              const val = Math.max(0, Number(e.target.value) || 0);
-              setInputs((prev) => ({ ...prev, areaHa: val }));
-            }}
-            className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs sm:text-sm font-mono-tabular font-bold text-[#052E1C]"
-          />
-        </div>
-
-        {/* 4. Reference Yield (ton/ha) with "تقديرية" tag */}
-        <div>
-          <div className="flex items-center justify-between gap-1 mb-1">
-            <label
-              htmlFor="yield-ref-input"
-              className="text-xs font-bold text-[#052E1C] flex items-center gap-1.5"
-            >
-              <span>{isAr ? 'الغلة المرجعية (طن/هـ)' : 'Ref. Yield (t/ha)'}</span>
-              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-extrabold">
-                {isAr ? 'تقديرية' : 'Estimated'}
-              </span>
-            </label>
-            <button
-              type="button"
-              title={isAr ? 'استعادة القيمة التقديرية الافتراضية' : 'Reset estimated default'}
-              onClick={() =>
-                setInputs((prev) => ({
-                  ...prev,
-                  referenceYieldPerHa: getDefaultYield(prev.cropId, prev.farmingMode),
-                }))
-              }
-              className="text-[10px] font-bold text-emerald-700 hover:underline flex items-center gap-0.5 cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>{isAr ? 'افتراضي' : 'Reset'}</span>
-            </button>
-          </div>
-          <input
-            id="yield-ref-input"
-            type="number"
-            min={0}
-            step="0.1"
-            value={inputs.referenceYieldPerHa}
-            onChange={(e) => {
-              const val = Math.max(0, Number(e.target.value) || 0);
-              setInputs((prev) => ({ ...prev, referenceYieldPerHa: val }));
-            }}
-            className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-white text-xs sm:text-sm font-mono-tabular font-bold text-[#052E1C]"
-          />
-        </div>
+              style={{ transitionProperty: 'opacity, transform' }}
+            />
+          );
+        })}
+        <div className="absolute inset-0 bg-[#0B2217]/80" />
       </div>
 
-      {/* Mode 1: Single Selected Governorate (grid-cols-2 Results) */}
-      {viewMode === 'single' ? (
-        <div className="grid grid-cols-2 gap-4">
-          {/* Box 1: Estimated Production in Tons */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-[#FBF9F5] border border-[#052E1C]/10 flex flex-col justify-between">
+      {/* Foreground Glass Content */}
+      <div className="relative z-10">
+        {/* Unified Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+          <div className="flex items-start gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-300 flex items-center justify-center shrink-0 backdrop-blur-sm">
+              <BarChart2 className="w-4 h-4" />
+            </div>
             <div>
-              <div className="text-xs font-bold text-emerald-800">
-                {isAr ? 'الإنتاج التقديري المتوقع' : 'Estimated Seasonal Output'}
-              </div>
-              <div className="mt-2 flex items-baseline gap-2 flex-wrap">
-                <span className="text-2xl sm:text-3xl font-extrabold text-[#052E1C] font-mono-tabular">
-                  {loading ? '—' : singleResult.estimatedProductionTons.toLocaleString('en-US')}
-                </span>
-                <span className="text-xs sm:text-sm font-bold text-[#052E1C]/70">
-                  {isAr ? 'طن' : 'tons'}
-                </span>
-              </div>
-            </div>
-            <p className="mt-2.5 text-[11px] text-[#052E1C]/70 font-mono-tabular leading-relaxed">
-              {isAr
-                ? `${inputs.areaHa} هـ × ${inputs.referenceYieldPerHa} طن/هـ × ${singleResult.weatherFactor.toFixed(2)} (المرجع: ${singleResult.baseProductionTons} طن)`
-                : `${inputs.areaHa} ha × ${inputs.referenceYieldPerHa} t/ha × ${singleResult.weatherFactor.toFixed(2)} (Base: ${singleResult.baseProductionTons} t)`}
-            </p>
-          </div>
-
-          {/* Box 2: % Change vs Reference Yield + Weather Reason */}
-          <div className="p-4 sm:p-5 rounded-2xl bg-[#FBF9F5] border border-[#052E1C]/10 flex flex-col justify-between">
-            <div>
-              <div className="text-xs font-bold text-[#052E1C]/80 flex items-center gap-1.5">
-                {singleResult.changePct >= 0 ? (
-                  <TrendingUp className="w-4 h-4 text-emerald-700" />
-                ) : (
-                  <TrendingDown className="w-4 h-4 text-red-600" />
-                )}
-                <span>
-                  {isAr ? 'التغيّر عن الغلة المرجعية' : 'Change vs Reference Yield'}
-                </span>
-              </div>
-              <div className="mt-2 flex items-baseline gap-2 flex-wrap">
-                <span
-                  className={`text-2xl sm:text-3xl font-extrabold font-mono-tabular ${
-                    singleResult.changePct > 0
-                      ? 'text-emerald-700'
-                      : singleResult.changePct < 0
-                        ? 'text-red-700'
-                        : 'text-[#052E1C]'
-                  }`}
-                >
-                  {loading
-                    ? '—'
-                    : `${singleResult.changePct > 0 ? '+' : ''}${singleResult.changePct}%`}
-                </span>
-              </div>
-            </div>
-            <div className="mt-2.5 text-[11px] text-[#052E1C]/75 leading-relaxed">
-              <span className="font-bold">
-                {isAr ? 'سبب التأثير الرئيسي:' : 'Primary driver:'}
-              </span>{' '}
-              <span className="font-semibold">
-                {reasonLabel(
-                  singleResult.primaryReason,
-                  frostDaysCount,
-                  effectiveRainDeviation,
-                  avg7DayDeficit
-                )}
-              </span>
-            </div>
-          </div>
-        </div>
-      ) : (
-        /* Mode 2: Quick 14-Governorate Comparison */
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
-            <div className="p-4 rounded-2xl bg-[#FBF9F5] border border-[#052E1C]/10">
-              <div className="text-xs font-bold text-emerald-800">
+              <h2 className="text-sm sm:text-base font-extrabold text-amber-300">
                 {isAr
-                  ? `المحافظة المختارة (${selectedGov.nameAr})`
-                  : `Active Governorate (${selectedGov.nameEn})`}
-              </div>
-              <div className="mt-1.5 text-xl sm:text-2xl font-extrabold text-[#052E1C] font-mono-tabular">
-                {singleResult.estimatedProductionTons.toLocaleString('en-US')}{' '}
-                <span className="text-xs font-bold">{isAr ? 'طن' : 'tons'}</span>
-              </div>
-            </div>
-            <div className="p-4 rounded-2xl bg-[#FBF9F5] border border-[#052E1C]/10">
-              <div className="text-xs font-bold text-[#052E1C]/80">
-                {isAr ? 'متوسط المحافظات الـ 14 (نفس المساحة)' : '14-Gov Average (Same Area)'}
-              </div>
-              <div className="mt-1.5 text-xl sm:text-2xl font-extrabold text-emerald-700 font-mono-tabular">
-                {(
-                  allGovComparison.reduce((s, r) => s + r.estimatedProductionTons, 0) /
-                  allGovComparison.length
-                ).toFixed(1)}{' '}
-                <span className="text-xs font-bold text-[#052E1C]/70">{isAr ? 'طن' : 'tons'}</span>
-              </div>
+                  ? `تقدير الإنتاج الموسمي — ${selectedGov.nameAr}`
+                  : `Seasonal Yield Estimator — ${selectedGov.nameEn}`}
+              </h2>
+              <p className="text-[11px] text-white/80 mt-0.5">
+                {isAr
+                  ? 'حساب الإنتاج المتوقع بالطن = المساحة × الغلة المرجعية × معامل الطقس (0.40 – 1.15)'
+                  : 'Estimated yield (tons) = Area × Reference Yield × Weather Coefficient (0.40 – 1.15)'}
+              </p>
             </div>
           </div>
 
-          <div className="max-h-72 overflow-y-auto border border-[#052E1C]/10 rounded-xl">
-            <table className="w-full text-start border-collapse text-xs sm:text-sm">
-              <thead className="sticky top-0 bg-[#FBF9F5] border-b border-[#052E1C]/15 text-[#052E1C]/75">
-                <tr>
-                  <th className="py-2.5 px-3 text-start font-bold">
-                    {isAr ? 'المحافظة' : 'Governorate'}
-                  </th>
-                  <th className="py-2.5 px-3 text-end font-bold">
-                    {isAr ? 'معامل الطقس' : 'Weather Factor'}
-                  </th>
-                  <th className="py-2.5 px-3 text-end font-bold">
-                    {isAr ? 'الإنتاج المتوقع (طن)' : 'Est. Yield (t)'}
-                  </th>
-                  <th className="py-2.5 px-3 text-end font-bold">
-                    {isAr ? 'التغيّر %' : 'Change %'}
-                  </th>
-                  <th className="py-2.5 px-3 text-start font-bold">
-                    {isAr ? 'سبب التأثير' : 'Primary Driver'}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#052E1C]/10">
-                {allGovComparison.map((row) => (
-                  <tr
-                    key={row.gov.id}
-                    onClick={() => onSelectGov(row.gov.id)}
-                    className={`cursor-pointer transition-colors ${
-                      row.isLiveSelected
-                        ? 'bg-emerald-50/90 font-semibold'
-                        : 'hover:bg-[#FBF9F5]'
+          <button
+            type="button"
+            onClick={() =>
+              setViewMode((prev) => (prev === 'single' ? 'compare14' : 'single'))
+            }
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap shrink-0 backdrop-blur-md ${
+              viewMode === 'compare14'
+                ? 'bg-gradient-to-l from-amber-300 via-amber-400 to-yellow-300 text-[#0B2217] shadow-sm'
+                : 'bg-white/10 border border-white/25 text-white hover:bg-white/20'
+            }`}
+          >
+            <MapPin className="w-3.5 h-3.5" />
+            <span>{isAr ? 'الإنتاج حسب المحافظة' : 'Yield by Governorate'}</span>
+          </button>
+        </div>
+
+        {/* Frosted Glass Status Strip */}
+        <div
+          className={`p-4 bg-white/10 backdrop-blur-md border rounded-2xl mb-5 flex flex-wrap items-center justify-between gap-3 ${statusGlassBorder}`}
+        >
+          <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-white">
+            {singleResult.weatherFactor < 0.85 ? (
+              <AlertTriangle className="w-4 h-4 text-red-300 shrink-0" />
+            ) : singleResult.weatherFactor < 0.98 ? (
+              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+            )}
+            <span>
+              {isAr
+                ? `معامل الطقس الحالي لمحافظة ${selectedGov.nameAr}: ${singleResult.weatherFactor.toFixed(2)}× (${reasonLabel(singleResult.primaryReason, frostDaysCount, effectiveRainDeviation, avg7DayDeficit)})`
+                : `Weather Coefficient for ${selectedGov.nameEn}: ${singleResult.weatherFactor.toFixed(2)}× (${reasonLabel(singleResult.primaryReason, frostDaysCount, effectiveRainDeviation, avg7DayDeficit)})`}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono-tabular font-semibold text-amber-200">
+            <span className="flex items-center gap-1">
+              <CloudRain className="w-3.5 h-3.5 text-emerald-300" />
+              {isAr ? 'انحراف المطر:' : 'Rain dev:'}{' '}
+              <span className="text-white">
+                {effectiveRainDeviation > 0 ? `+${effectiveRainDeviation}%` : `${effectiveRainDeviation}%`}
+              </span>
+            </span>
+            <span className="flex items-center gap-1">
+              <Droplets className="w-3.5 h-3.5 text-amber-300" />
+              {isAr ? 'متوسط العجز:' : 'Avg deficit:'}{' '}
+              <span className="text-white">{avg7DayDeficit} mm/d</span>
+            </span>
+            <span className="flex items-center gap-1">
+              <Snowflake className="w-3.5 h-3.5 text-sky-300" />
+              {isAr ? 'أيام الصقيع:' : 'Frost days:'}{' '}
+              <span className="text-white">{frostDaysCount}</span>
+            </span>
+          </div>
+        </div>
+
+        {/* Editable Persisted Inputs — Frosted Glass Controls */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 mb-5 p-4 sm:p-5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20">
+          {/* 1. Crop */}
+          <div>
+            <label
+              htmlFor="yield-crop-select"
+              className="block text-xs font-extrabold text-amber-200 mb-1.5"
+            >
+              {isAr ? 'المحصول' : 'Crop'}
+            </label>
+            <select
+              id="yield-crop-select"
+              value={inputs.cropId}
+              onChange={(e) => handleCropChange(e.target.value as YieldCropKey)}
+              className="w-full h-10 px-3 rounded-xl border border-white/25 bg-white/10 hover:bg-white/15 focus:border-amber-300 focus:outline-none text-xs sm:text-sm font-bold text-white backdrop-blur-sm cursor-pointer transition-colors"
+            >
+              {CROP_YIELD_DEFAULTS.map((c) => (
+                <option key={c.id} value={c.id} className="bg-[#0B2217] text-white">
+                  {isAr ? c.nameAr : c.nameEn}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 2. Farming Mode (Rainfed / Irrigated) */}
+          <div>
+            <span className="block text-xs font-extrabold text-amber-200 mb-1.5">
+              {isAr ? 'نمط الزراعة' : 'Farming System'}
+            </span>
+            <div className="grid grid-cols-2 gap-1.5 h-10 p-1 rounded-xl bg-white/10 border border-white/25 backdrop-blur-sm">
+              <button
+                type="button"
+                onClick={() => handleModeChange('rainfed')}
+                className={`rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                  inputs.farmingMode === 'rainfed'
+                    ? 'bg-gradient-to-l from-amber-300 via-amber-400 to-yellow-300 text-[#0B2217] font-extrabold shadow-xs'
+                    : 'text-white/85 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                {isAr ? 'بعلي' : 'Rainfed'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleModeChange('irrigated')}
+                className={`rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                  inputs.farmingMode === 'irrigated'
+                    ? 'bg-gradient-to-l from-amber-300 via-amber-400 to-yellow-300 text-[#0B2217] font-extrabold shadow-xs'
+                    : 'text-white/85 hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                {isAr ? 'مروي' : 'Irrigated'}
+              </button>
+            </div>
+          </div>
+
+          {/* 3. Area (Hectares, default 10) */}
+          <div>
+            <label
+              htmlFor="yield-area-input"
+              className="block text-xs font-extrabold text-amber-200 mb-1.5"
+            >
+              {isAr ? 'المساحة (هكتار)' : 'Area (Hectares)'}
+            </label>
+            <input
+              id="yield-area-input"
+              type="number"
+              min={0}
+              step="0.5"
+              value={inputs.areaHa}
+              onChange={(e) => {
+                const val = Math.max(0, Number(e.target.value) || 0);
+                setInputs((prev) => ({ ...prev, areaHa: val }));
+              }}
+              className="w-full h-10 px-3 rounded-xl border border-white/25 bg-white/10 hover:bg-white/15 focus:border-amber-300 focus:outline-none text-xs sm:text-sm font-mono-tabular font-bold text-white backdrop-blur-sm transition-colors"
+            />
+          </div>
+
+          {/* 4. Reference Yield (ton/ha) with "تقديرية" tag */}
+          <div>
+            <div className="flex items-center justify-between gap-1 mb-1.5">
+              <label
+                htmlFor="yield-ref-input"
+                className="text-xs font-extrabold text-amber-200 flex items-center gap-1.5"
+              >
+                <span>{isAr ? 'الغلة المرجعية (طن/هـ)' : 'Ref. Yield (t/ha)'}</span>
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-300/20 text-amber-200 border border-amber-300/40 text-[10px] font-extrabold">
+                  {isAr ? 'تقديرية' : 'Estimated'}
+                </span>
+              </label>
+              <button
+                type="button"
+                title={isAr ? 'استعادة القيمة التقديرية الافتراضية' : 'Reset estimated default'}
+                onClick={() =>
+                  setInputs((prev) => ({
+                    ...prev,
+                    referenceYieldPerHa: getDefaultYield(prev.cropId, prev.farmingMode),
+                  }))
+                }
+                className="text-[10px] font-bold text-emerald-300 hover:text-amber-300 hover:underline flex items-center gap-0.5 cursor-pointer transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{isAr ? 'افتراضي' : 'Reset'}</span>
+              </button>
+            </div>
+            <input
+              id="yield-ref-input"
+              type="number"
+              min={0}
+              step="0.1"
+              value={inputs.referenceYieldPerHa}
+              onChange={(e) => {
+                const val = Math.max(0, Number(e.target.value) || 0);
+                setInputs((prev) => ({ ...prev, referenceYieldPerHa: val }));
+              }}
+              className="w-full h-10 px-3 rounded-xl border border-white/25 bg-white/10 hover:bg-white/15 focus:border-amber-300 focus:outline-none text-xs sm:text-sm font-mono-tabular font-bold text-white backdrop-blur-sm transition-colors"
+            />
+          </div>
+        </div>
+
+        {/* Mode 1: Single Selected Governorate (grid-cols-2 Frosted Glass Results) */}
+        {viewMode === 'single' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Box 1: Estimated Production in Tons */}
+            <div className="p-5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 hover:bg-white/15 transition-colors flex flex-col justify-between">
+              <div>
+                <div className="text-xs font-extrabold text-white/90">
+                  {isAr ? 'الإنتاج التقديري المتوقع' : 'Estimated Seasonal Output'}
+                </div>
+                <div className="mt-2.5 flex items-baseline gap-2 flex-wrap">
+                  <span className="text-3xl sm:text-4xl font-extrabold text-amber-300 font-mono-tabular leading-none">
+                    {loading ? '—' : singleResult.estimatedProductionTons.toLocaleString('en-US')}
+                  </span>
+                  <span className="text-sm font-bold text-white/85">
+                    {isAr ? 'طن' : 'tons'}
+                  </span>
+                </div>
+              </div>
+              <p className="mt-3 pt-2.5 border-t border-white/15 text-[11px] text-white/80 font-mono-tabular leading-relaxed">
+                {isAr
+                  ? `${inputs.areaHa} هـ × ${inputs.referenceYieldPerHa} طن/هـ × ${singleResult.weatherFactor.toFixed(2)} (المرجع: ${singleResult.baseProductionTons} طن)`
+                  : `${inputs.areaHa} ha × ${inputs.referenceYieldPerHa} t/ha × ${singleResult.weatherFactor.toFixed(2)} (Base: ${singleResult.baseProductionTons} t)`}
+              </p>
+            </div>
+
+            {/* Box 2: % Change vs Reference Yield + Weather Reason */}
+            <div className="p-5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 hover:bg-white/15 transition-colors flex flex-col justify-between">
+              <div>
+                <div className="text-xs font-extrabold text-white/90 flex items-center gap-1.5">
+                  {singleResult.changePct >= 0 ? (
+                    <TrendingUp className="w-4 h-4 text-amber-300" />
+                  ) : (
+                    <TrendingDown className="w-4 h-4 text-red-300" />
+                  )}
+                  <span>
+                    {isAr ? 'التغيّر عن الغلة المرجعية' : 'Change vs Reference Yield'}
+                  </span>
+                </div>
+                <div className="mt-2.5 flex items-baseline gap-2 flex-wrap">
+                  <span
+                    className={`text-3xl sm:text-4xl font-extrabold font-mono-tabular leading-none ${
+                      singleResult.changePct < 0 ? 'text-red-300' : 'text-amber-300'
                     }`}
                   >
-                    <td className="py-2 px-3 font-bold text-[#052E1C] whitespace-nowrap">
-                      <span>{isAr ? row.gov.nameAr : row.gov.nameEn}</span>
-                      {row.isLiveSelected && (
-                        <span className="ms-1.5 text-[10px] font-bold text-emerald-700">
-                          ● {isAr ? 'حالية' : 'Active'}
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2 px-3 text-end font-mono-tabular">
-                      {row.weatherFactor.toFixed(2)}×
-                    </td>
-                    <td className="py-2 px-3 text-end font-mono-tabular font-extrabold text-[#052E1C]">
-                      {row.estimatedProductionTons.toLocaleString('en-US')}
-                    </td>
-                    <td
-                      className={`py-2 px-3 text-end font-mono-tabular font-bold ${
-                        row.changePct > 0
-                          ? 'text-emerald-700'
-                          : row.changePct < 0
-                            ? 'text-red-700'
-                            : 'text-[#052E1C]'
+                    {loading
+                      ? '—'
+                      : `${singleResult.changePct > 0 ? '+' : ''}${singleResult.changePct}%`}
+                  </span>
+                </div>
+              </div>
+              <div className="mt-3 pt-2.5 border-t border-white/15 text-[11px] text-white/85 leading-relaxed">
+                <span className="font-bold text-amber-200">
+                  {isAr ? 'سبب التأثير الرئيسي:' : 'Primary driver:'}
+                </span>{' '}
+                <span className="font-semibold text-white">
+                  {reasonLabel(
+                    singleResult.primaryReason,
+                    frostDaysCount,
+                    effectiveRainDeviation,
+                    avg7DayDeficit
+                  )}
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* Mode 2: Quick 14-Governorate Comparison — Frosted Glass Table */
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="p-5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20">
+                <div className="text-xs font-extrabold text-white/90">
+                  {isAr
+                    ? `المحافظة المختارة (${selectedGov.nameAr})`
+                    : `Active Governorate (${selectedGov.nameEn})`}
+                </div>
+                <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-amber-300 font-mono-tabular leading-none">
+                  {singleResult.estimatedProductionTons.toLocaleString('en-US')}{' '}
+                  <span className="text-xs font-bold text-white/85">{isAr ? 'طن' : 'tons'}</span>
+                </div>
+              </div>
+              <div className="p-5 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20">
+                <div className="text-xs font-extrabold text-white/90">
+                  {isAr ? 'متوسط المحافظات الـ 14 (نفس المساحة)' : '14-Gov Average (Same Area)'}
+                </div>
+                <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-amber-300 font-mono-tabular leading-none">
+                  {(
+                    allGovComparison.reduce((s, r) => s + r.estimatedProductionTons, 0) /
+                    allGovComparison.length
+                  ).toFixed(1)}{' '}
+                  <span className="text-xs font-bold text-white/85">{isAr ? 'طن' : 'tons'}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="max-h-72 overflow-y-auto bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl">
+              <table className="w-full text-start border-collapse text-xs sm:text-sm">
+                <thead className="sticky top-0 bg-[#0B2217]/95 border-b border-white/15 text-amber-200">
+                  <tr>
+                    <th className="py-2.5 px-3 text-start font-bold">
+                      {isAr ? 'المحافظة' : 'Governorate'}
+                    </th>
+                    <th className="py-2.5 px-3 text-end font-bold">
+                      {isAr ? 'معامل الطقس' : 'Weather Factor'}
+                    </th>
+                    <th className="py-2.5 px-3 text-end font-bold">
+                      {isAr ? 'الإنتاج المتوقع (طن)' : 'Est. Yield (t)'}
+                    </th>
+                    <th className="py-2.5 px-3 text-end font-bold">
+                      {isAr ? 'التغيّر %' : 'Change %'}
+                    </th>
+                    <th className="py-2.5 px-3 text-start font-bold">
+                      {isAr ? 'سبب التأثير' : 'Primary Driver'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10 text-white">
+                  {allGovComparison.map((row) => (
+                    <tr
+                      key={row.gov.id}
+                      onClick={() => onSelectGov(row.gov.id)}
+                      className={`cursor-pointer transition-colors ${
+                        row.isLiveSelected
+                          ? 'bg-amber-300/15 font-semibold'
+                          : 'hover:bg-white/10'
                       }`}
                     >
-                      {row.changePct > 0 ? `+${row.changePct}%` : `${row.changePct}%`}
-                    </td>
-                    <td className="py-2 px-3 text-[11px] text-[#052E1C]/75 whitespace-nowrap">
-                      {reasonLabel(
-                        row.primaryReason,
-                        row.frostDays,
-                        row.rainDev,
-                        row.avgDeficit
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      <td className="py-2 px-3 font-bold text-white whitespace-nowrap">
+                        <span>{isAr ? row.gov.nameAr : row.gov.nameEn}</span>
+                        {row.isLiveSelected && (
+                          <span className="ms-1.5 text-[10px] font-bold text-amber-300">
+                            ● {isAr ? 'حالية' : 'Active'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-end font-mono-tabular text-white/90">
+                        {row.weatherFactor.toFixed(2)}×
+                      </td>
+                      <td className="py-2 px-3 text-end font-mono-tabular font-extrabold text-amber-300">
+                        {row.estimatedProductionTons.toLocaleString('en-US')}
+                      </td>
+                      <td
+                        className={`py-2 px-3 text-end font-mono-tabular font-bold ${
+                          row.changePct > 0
+                            ? 'text-emerald-300'
+                            : row.changePct < 0
+                              ? 'text-red-300'
+                              : 'text-white'
+                        }`}
+                      >
+                        {row.changePct > 0 ? `+${row.changePct}%` : `${row.changePct}%`}
+                      </td>
+                      <td className="py-2 px-3 text-[11px] text-white/80 whitespace-nowrap">
+                        {reasonLabel(
+                          row.primaryReason,
+                          row.frostDays,
+                          row.rainDev,
+                          row.avgDeficit
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };

@@ -1844,6 +1844,7 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
 
       const historyEntry: MarketPriceHistoryEntry = {
         id: replacedEntryId || `${priceDocId}-${cleanDate}`,
+        priceDocId,
         governorateId: govId,
         cropId,
         cropLabelAr: cropMeta.ar,
@@ -1853,6 +1854,7 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
         regionName: cleanRegion || undefined,
         qualityNotes: cleanNotes || undefined,
         updatedDate: cleanDate,
+        updatedAtMs: Date.now(),
         source: 'admin',
       };
 

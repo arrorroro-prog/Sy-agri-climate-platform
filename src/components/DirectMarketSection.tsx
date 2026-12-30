@@ -85,14 +85,20 @@ import {
   parseMarketPricesCsv,
 } from '../utils/marketPricesCsv';
 import {
+  ALL_SEASONAL_CROP_GROUPS,
   MarketPriceHistoryEntry,
+  OTHER_OFFICIAL_GROUP_DEF,
   PriceTrendRange,
   SEASONAL_CROP_GROUPS,
   SeasonalCropGroupId,
   appendLocalPriceHistory,
   buildMarketPriceTrendSeries,
+  getRefPriceTimestampMs,
   isGroupInHarvestSeason,
   loadLocalPriceHistory,
+  matchSeasonalGroup,
+  matchesCropGroupWithMeta,
+  normalizeMarketGovId,
 } from '../utils/marketSeasonalConfig';
 
 type ExchangeTabId = 'prices' | 'offers' | 'merchants';
@@ -182,7 +188,8 @@ function getSeasonStatusBadgeMeta(
     groupId === 'olives' ||
     isRifDimashqWinterPeak ||
     groupId === 'vegetables' ||
-    groupId === 'potatoes'
+    groupId === 'potatoes' ||
+    groupId === 'fruits'
   ) {
     return {
       label: isAr ? 'ذروة الإنتاج' : 'Peak Production',
@@ -698,56 +705,108 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     };
 
     const now = new Date();
+    const normalizedFilterGov = govFilter === 'all' ? 'all' : normalizeMarketGovId(govFilter);
 
-    return SEASONAL_CROP_GROUPS.map((group) => {
+    // Build list of groups: always show all 9 seasonal groups, plus "other_official" if any unmatched record exists
+    const hasOtherOfficialRecords =
+      referencePrices.some(
+        (rp) =>
+          rp.officialPriceSypKg > 0 &&
+          matchesCropGroupWithMeta(OTHER_OFFICIAL_GROUP_DEF, rp.crop, getExchangeCropMeta(rp.crop).ar)
+      ) ||
+      localPriceHistory.some(
+        (h) =>
+          h.priceAvg > 0 &&
+          matchesCropGroupWithMeta(OTHER_OFFICIAL_GROUP_DEF, h.cropId, h.cropLabelAr)
+      ) ||
+      sheetRows.some((sr) => matchesCropGroupWithMeta(OTHER_OFFICIAL_GROUP_DEF, sr.cropRaw));
+
+    const groupsToRender = hasOtherOfficialRecords
+      ? ALL_SEASONAL_CROP_GROUPS
+      : SEASONAL_CROP_GROUPS;
+
+    return groupsToRender.map((group) => {
       const inSeason = isGroupInHarvestSeason(group, now);
+
+      // Union default producing governorates with EVERY governorate that actually has a saved price/listing for this crop group
+      const groupGovIdSet = new Set<string>(group.producingGovIds);
+      referencePrices.forEach((rp) => {
+        if (rp.officialPriceSypKg <= 0) return;
+        if (matchesCropGroupWithMeta(group, rp.crop, getExchangeCropMeta(rp.crop).ar)) {
+          const normGov = normalizeMarketGovId(rp.governorateId);
+          if (normGov) groupGovIdSet.add(normGov);
+        }
+      });
+      sheetRows.forEach((sr) => {
+        if (sr.governorateId && matchesCropGroupWithMeta(group, sr.cropRaw)) {
+          const normGov = normalizeMarketGovId(sr.governorateId);
+          if (normGov) groupGovIdSet.add(normGov);
+        }
+      });
+      localPriceHistory.forEach((h) => {
+        if (h.priceAvg > 0 && matchesCropGroupWithMeta(group, h.cropId, h.cropLabelAr)) {
+          const normGov = normalizeMarketGovId(h.governorateId);
+          if (normGov) groupGovIdSet.add(normGov);
+        }
+      });
+
+      const allGroupGovIds = Array.from(groupGovIdSet);
       const targetGovIds =
-        govFilter === 'all'
-          ? group.producingGovIds
-          : group.producingGovIds.includes(govFilter)
-            ? [govFilter]
+        normalizedFilterGov === 'all'
+          ? allGroupGovIds
+          : allGroupGovIds.includes(normalizedFilterGov)
+            ? [normalizedFilterGov]
             : [];
 
       const rows = targetGovIds.map((gId) => {
         const govMeta = getGovernorateById(gId);
 
-        // 1) Official Firestore referencePrices matching this group & governorate
+        // 1) Official Firestore referencePrices matching this group & governorate (single live shared source)
         const matchingOfficial = referencePrices.filter((rp) => {
-          if (rp.governorateId !== gId || rp.officialPriceSypKg <= 0) return false;
-          return (
-            group.cropMatcher(rp.crop) ||
-            group.cropMatcher(getExchangeCropMeta(rp.crop).ar)
-          );
+          if (normalizeMarketGovId(rp.governorateId) !== gId || rp.officialPriceSypKg <= 0) {
+            return false;
+          }
+          return matchesCropGroupWithMeta(group, rp.crop, getExchangeCropMeta(rp.crop).ar);
         });
 
         // 2) Live Google Sheets rows matching this group & governorate
         const matchingSheet = sheetRows.filter(
-          (sr) => sr.governorateId === gId && group.cropMatcher(sr.cropRaw)
+          (sr) =>
+            sr.governorateId &&
+            normalizeMarketGovId(sr.governorateId) === gId &&
+            matchesCropGroupWithMeta(group, sr.cropRaw)
         );
 
-        // 3) Local Admin quick-update history entries for immediate feedback
+        // 3) Local Admin quick-update history entries (instant optimistic fallback & min/max bounds)
         const matchingHistory = localPriceHistory.filter(
           (h) =>
-            h.governorateId === gId &&
-            (group.cropMatcher(h.cropId) || group.cropMatcher(h.cropLabelAr))
+            normalizeMarketGovId(h.governorateId) === gId &&
+            matchesCropGroupWithMeta(group, h.cropId, h.cropLabelAr)
         );
 
-        // Resolve latest official benchmark price & date
+        // Resolve latest official benchmark price & date using (date DESC, updatedAtMs DESC)
         let officialAvg: number | null = null;
         let officialMin: number | null = null;
         let officialMax: number | null = null;
         let updatedDate: string | null = null;
+        let updatedTsMs = 0;
         let notes = '';
         let qualityNotes = '';
 
-        const latestOfficial = [...matchingOfficial].sort((a, b) =>
-          (resolveDateStr(b) || '').localeCompare(resolveDateStr(a) || '')
-        )[0];
+        const latestOfficial = [...matchingOfficial].sort((a, b) => {
+          const dateCmp = (resolveDateStr(b) || '').localeCompare(resolveDateStr(a) || '');
+          if (dateCmp !== 0) return dateCmp;
+          return getRefPriceTimestampMs(b) - getRefPriceTimestampMs(a);
+        })[0];
 
         if (latestOfficial) {
+          const officialCropLabel = getExchangeCropMeta(latestOfficial.crop).ar;
           officialAvg = Math.round(latestOfficial.officialPriceSypKg);
           updatedDate = resolveDateStr(latestOfficial);
-          if (latestOfficial.regionName) notes = latestOfficial.regionName;
+          updatedTsMs = getRefPriceTimestampMs(latestOfficial);
+          notes = latestOfficial.regionName?.trim()
+            ? latestOfficial.regionName.trim()
+            : officialCropLabel;
           if (latestOfficial.qualityNotes) qualityNotes = latestOfficial.qualityNotes;
         }
 
@@ -765,26 +824,57 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                 : sMax !== null
                   ? Math.round(sMax)
                   : null;
-          if (sAvg !== null && (!updatedDate || (latestSheet.updatedDate || '') >= updatedDate)) {
+          // Only override Firestore with Google Sheets when sheet date is strictly newer (or no Firestore entry exists)
+          if (
+            sAvg !== null &&
+            (!updatedDate || (latestSheet.updatedDate || '') > updatedDate)
+          ) {
             officialAvg = sAvg;
             officialMin = sMin;
             officialMax = sMax;
             updatedDate = latestSheet.updatedDate || updatedDate;
-            notes = latestSheet.regionOrVariety || latestSheet.qualityNotes || notes;
+            notes =
+              latestSheet.regionOrVariety ||
+              latestSheet.cropRaw ||
+              notes;
             if (latestSheet.qualityNotes) qualityNotes = latestSheet.qualityNotes;
           }
         }
 
         if (matchingHistory.length > 0) {
-          const latestHist = [...matchingHistory].sort((a, b) =>
-            b.updatedDate.localeCompare(a.updatedDate)
-          )[0];
-          if (!updatedDate || latestHist.updatedDate >= updatedDate) {
+          const latestHist = [...matchingHistory].sort((a, b) => {
+            const dateCmp = b.updatedDate.localeCompare(a.updatedDate);
+            if (dateCmp !== 0) return dateCmp;
+            return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
+          })[0];
+
+          const histTs = latestHist.updatedAtMs || 0;
+          const isStrictlyNewerThanOfficial =
+            !latestOfficial ||
+            !updatedDate ||
+            latestHist.updatedDate > updatedDate ||
+            (latestHist.updatedDate === updatedDate && histTs > updatedTsMs);
+
+          const isSameDocBounds =
+            latestOfficial &&
+            latestHist.priceDocId === latestOfficial.id &&
+            latestHist.updatedDate === updatedDate &&
+            latestHist.priceMin !== latestHist.priceMax;
+
+          if (isSameDocBounds) {
+            officialMin = latestHist.priceMin;
+            officialMax = latestHist.priceMax;
+          } else if (isStrictlyNewerThanOfficial) {
             officialAvg = latestHist.priceAvg;
-            officialMin = latestHist.priceMin !== latestHist.priceMax ? latestHist.priceMin : officialMin;
-            officialMax = latestHist.priceMin !== latestHist.priceMax ? latestHist.priceMax : officialMax;
+            officialMin =
+              latestHist.priceMin !== latestHist.priceMax ? latestHist.priceMin : officialMin;
+            officialMax =
+              latestHist.priceMin !== latestHist.priceMax ? latestHist.priceMax : officialMax;
             updatedDate = latestHist.updatedDate;
-            if (latestHist.regionName) notes = latestHist.regionName;
+            updatedTsMs = histTs;
+            notes = latestHist.regionName?.trim()
+              ? latestHist.regionName.trim()
+              : latestHist.cropLabelAr || notes;
             if (latestHist.qualityNotes) qualityNotes = latestHist.qualityNotes;
           }
         }
@@ -799,12 +889,9 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
 
         // 4) Live approved farmer offers average for comparison
         const matchingFarmers = approvedSupply.filter((l) => {
-          if (l.governorateId !== gId) return false;
+          if (normalizeMarketGovId(l.governorateId) !== gId) return false;
           if (typeof l.pricePerKgSyp !== 'number' || l.pricePerKgSyp <= 0) return false;
-          return (
-            group.cropMatcher(l.crop) ||
-            group.cropMatcher(getExchangeCropMeta(l.crop).ar)
-          );
+          return matchesCropGroupWithMeta(group, l.crop, getExchangeCropMeta(l.crop).ar);
         });
         const fPrices = matchingFarmers.map((l) => l.pricePerKgSyp || 0);
         const farmerAvg =
@@ -2297,6 +2384,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
               onChangeRange={setTrendRange}
               trend={activeTrendData}
               onSelectGroup={setTrendGroupId}
+              availableGroups={seasonalGroupsData.map((d) => d.group)}
             />
 
             {/* Seasonal Collapsible Crop Accordions */}
@@ -2797,7 +2885,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         isSuperAdmin={isSuperAdmin}
         defaultGovId={govFilter}
         defaultCropId={
-          SEASONAL_CROP_GROUPS.find((g) => g.id === trendGroupId)?.defaultCropId || 'citrus'
+          ALL_SEASONAL_CROP_GROUPS.find((g) => g.id === trendGroupId)?.defaultCropId || 'citrus'
         }
         defaultPrice={activeTrendData.currentPrice}
         referencePrices={referencePrices}
@@ -2805,6 +2893,16 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         onClose={() => setPriceModalOpen(false)}
         onSaved={(entry, meta) => {
           setLocalPriceHistory(appendLocalPriceHistory(entry, meta.replacedEntryId));
+          const matchedGroup =
+            matchSeasonalGroup(entry.cropId) ||
+            matchSeasonalGroup(entry.cropLabelAr) ||
+            OTHER_OFFICIAL_GROUP_DEF;
+          setTrendGroupId(matchedGroup.id);
+          setExpandedGroups((prev) => ({ ...prev, [matchedGroup.id]: true }));
+          const savedGovId = normalizeMarketGovId(entry.governorateId);
+          if (govFilter !== 'all' && savedGovId && govFilter !== savedGovId) {
+            setGovFilter(savedGovId);
+          }
           if (normalizedCsvUrl) {
             setSheetRefreshTick((t) => t + 1);
           }

@@ -75,6 +75,24 @@ interface ClimateForecastHeaderProps {
   alertsUnlocked?: boolean;
 }
 
+function roundedBarPath(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+  roundTop: boolean = true
+): string {
+  const r = Math.max(0, Math.min(radius, width / 2, height));
+  if (r === 0) {
+    return `M ${x} ${y} H ${x + width} V ${y + height} H ${x} Z`;
+  }
+  if (roundTop) {
+    return `M ${x} ${y + height} V ${y + r} Q ${x} ${y} ${x + r} ${y} H ${x + width - r} Q ${x + width} ${y} ${x + width} ${y + r} V ${y + height} Z`;
+  }
+  return `M ${x} ${y} H ${x + width} V ${y + height - r} Q ${x + width} ${y + height} ${x + width - r} ${y + height} H ${x + r} Q ${x} ${y + height} ${x} ${y + height - r} Z`;
+}
+
 export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
   lang,
   userRole,
@@ -1356,9 +1374,9 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
           </div>
         )}
         {viewScope === 'climate' && (
-          <div className="mb-4 rounded-2xl bg-white border border-[#052E1C]/12 p-3.5 sm:p-4 shadow-xs space-y-2.5">
+          <div className="mb-5 rounded-2xl bg-white/95 backdrop-blur-xs border border-[#1B3B2B]/10 p-4 sm:p-5 shadow-[0_6px_22px_rgba(27,59,43,0.06)] space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-extrabold text-[#052E1C]">
+              <span className="font-extrabold text-[#1B3B2B]">
                 {isAr
                   ? `ملخص التقرير المناخي المتكامل — ${selectedGov.nameAr} (متطابق مع الموجز الصوتي)`
                   : `Dual Climate Advisory Summary — ${selectedGov.nameEn} (Synced with Audio Briefing)`}
@@ -1403,19 +1421,19 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
           <div
             className={`${
               isTabbedMode ? 'md:col-span-6' : 'lg:col-span-4'
-            } bg-white border border-[#052E1C]/10 rounded-2xl p-5 flex flex-col justify-between`}
+            } bg-white border border-[#1B3B2B]/10 rounded-2xl p-5 sm:p-6 shadow-[0_6px_24px_rgba(27,59,43,0.06)] hover:shadow-[0_10px_30px_rgba(27,59,43,0.09)] transition-shadow flex flex-col justify-between`}
           >
             <div className="flex items-start justify-between gap-3 mb-4">
               <div>
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-700">
-                  <Sun className="w-4 h-4" />
+                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-700">
+                  <Sun className="w-4 h-4 text-amber-600" />
                   <span>{isAr ? 'التنبؤ اليومي · الشعاع الشمسي' : 'Daily Solar Irradiance'}</span>
                 </div>
-                <div className="mt-1 flex items-baseline gap-2 flex-wrap">
-                  <span className="text-2xl font-extrabold text-[#052E1C] font-mono-tabular">
+                <div className="mt-1.5 flex items-baseline gap-2 flex-wrap">
+                  <span className="text-3xl font-extrabold text-[#1B3B2B] font-mono-tabular leading-none">
                     {loading ? '—' : activeDay?.solarKwh.toFixed(2)}
                   </span>
-                  <span className="text-xs font-semibold text-[#052E1C]/60 font-mono-tabular">
+                  <span className="text-xs font-semibold text-[#1B3B2B]/60 font-mono-tabular">
                     kWh/m²
                   </span>
                   <span className="text-xs font-bold text-amber-700 font-mono-tabular">
@@ -1423,12 +1441,12 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                   </span>
                 </div>
               </div>
-              <span className="text-xs text-[#052E1C]/60 font-semibold whitespace-nowrap">
+              <span className="text-xs text-[#1B3B2B]/65 font-bold whitespace-nowrap">
                 {activeDay ? (isAr ? activeDay.dayLabelAr : activeDay.dayLabelEn) : ''}
               </span>
             </div>
 
-            <div className="grid grid-cols-7 gap-2 items-end h-28 pt-2">
+            <div className="grid grid-cols-7 gap-2.5 items-end h-32 pt-2">
               {forecast.map((pt, idx) => {
                 const heightPct = Math.max(14, Math.round((pt.solarKwh / maxSolar) * 100));
                 const isActive = idx === hoveredIdx;
@@ -1440,22 +1458,22 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                     onClick={() => setHoveredIdx(idx)}
                     className="flex flex-col items-center justify-end h-full gap-1.5 group cursor-pointer focus:outline-none"
                   >
-                    <span className="text-[10px] font-mono-tabular text-[#052E1C]/70 group-hover:text-[#052E1C]">
+                    <span className={`text-[10px] font-mono-tabular ${isActive ? 'font-extrabold text-[#1B3B2B]' : 'text-[#1B3B2B]/70 group-hover:text-[#1B3B2B]'}`}>
                       {pt.solarKwh.toFixed(1)}
                     </span>
                     <div className="w-full flex-1 flex items-end">
                       <div
                         style={{ height: `${heightPct}%` }}
-                        className={`w-full rounded-t-md transition-all ${
+                        className={`w-full rounded-t-lg transition-all ${
                           isActive
-                            ? 'bg-gradient-to-t from-amber-600 to-amber-400 shadow-sm'
-                            : 'bg-amber-500/35 group-hover:bg-amber-500/60'
+                            ? 'bg-gradient-to-t from-[#B45309] via-[#D97706] to-[#FBBF24] shadow-[0_4px_12px_rgba(217,119,6,0.28)]'
+                            : 'bg-gradient-to-t from-amber-600/40 to-amber-400/55 group-hover:from-amber-600/65 group-hover:to-amber-400/80'
                         }`}
                       />
                     </div>
                     <span
                       className={`text-[10px] whitespace-nowrap ${
-                        isActive ? 'font-bold text-[#052E1C]' : 'text-[#052E1C]/60'
+                        isActive ? 'font-extrabold text-[#1B3B2B]' : 'text-[#1B3B2B]/60'
                       }`}
                     >
                       {isAr ? pt.dayLabelAr : pt.dayLabelEn}
@@ -1470,32 +1488,32 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
           <div
             className={`${
               isTabbedMode ? 'md:col-span-6' : 'lg:col-span-4'
-            } bg-white border border-[#052E1C]/10 rounded-2xl p-5 flex flex-col justify-between`}
+            } bg-white border border-[#1B3B2B]/10 rounded-2xl p-5 sm:p-6 shadow-[0_6px_24px_rgba(27,59,43,0.06)] hover:shadow-[0_10px_30px_rgba(27,59,43,0.09)] transition-shadow flex flex-col justify-between`}
           >
             <div className="flex items-start justify-between gap-3 mb-4">
               <div>
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-                  <CloudRain className="w-4 h-4" />
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
+                  <CloudRain className="w-4 h-4 text-emerald-700" />
                   <span>{isAr ? 'التنبؤ اليومي · معدل الهطول المطري' : 'Daily Rainfall Forecast'}</span>
                 </div>
-                <div className="mt-1 flex items-baseline gap-2">
-                  <span className="text-2xl font-extrabold text-[#052E1C] font-mono-tabular">
+                <div className="mt-1.5 flex items-baseline gap-2 flex-wrap">
+                  <span className="text-3xl font-extrabold text-[#1B3B2B] font-mono-tabular leading-none">
                     {loading ? '—' : activeDay?.rainMm.toFixed(1)}
                   </span>
-                  <span className="text-xs font-semibold text-[#052E1C]/60 font-mono-tabular">
+                  <span className="text-xs font-semibold text-[#1B3B2B]/60 font-mono-tabular">
                     mm
                   </span>
-                  <span className="text-xs text-[#052E1C]/60 font-mono-tabular">
+                  <span className="text-xs text-[#1B3B2B]/65 font-semibold font-mono-tabular">
                     · {activeDay?.humidity ?? '--'}% RH
                   </span>
                 </div>
               </div>
-              <span className="text-xs text-[#052E1C]/60 font-semibold font-mono-tabular whitespace-nowrap">
+              <span className="text-xs text-[#1B3B2B]/65 font-bold font-mono-tabular whitespace-nowrap">
                 {activeDay ? `${activeDay.tempMin}° / ${activeDay.tempMax}°C` : ''}
               </span>
             </div>
 
-            <div className="grid grid-cols-7 gap-2 items-end h-28 pt-2">
+            <div className="grid grid-cols-7 gap-2.5 items-end h-32 pt-2">
               {forecast.map((pt, idx) => {
                 const heightPct = Math.max(10, Math.round((pt.rainMm / maxRain) * 100));
                 const isActive = idx === hoveredIdx;
@@ -1507,22 +1525,22 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                     onClick={() => setHoveredIdx(idx)}
                     className="flex flex-col items-center justify-end h-full gap-1.5 group cursor-pointer focus:outline-none"
                   >
-                    <span className="text-[10px] font-mono-tabular text-[#052E1C]/70 group-hover:text-[#052E1C]">
+                    <span className={`text-[10px] font-mono-tabular ${isActive ? 'font-extrabold text-[#1B3B2B]' : 'text-[#1B3B2B]/70 group-hover:text-[#1B3B2B]'}`}>
                       {pt.rainMm.toFixed(1)}
                     </span>
                     <div className="w-full flex-1 flex items-end">
                       <div
                         style={{ height: `${heightPct}%` }}
-                        className={`w-full rounded-t-md transition-all ${
+                        className={`w-full rounded-t-lg transition-all ${
                           isActive
-                            ? 'gloss-emerald shadow-sm'
-                            : 'bg-emerald-600/35 group-hover:bg-emerald-600/60'
+                            ? 'bg-gradient-to-t from-[#1B3B2B] via-[#047857] to-[#10B981] shadow-[0_4px_12px_rgba(27,59,43,0.28)]'
+                            : 'bg-gradient-to-t from-[#1B3B2B]/35 to-emerald-500/45 group-hover:from-[#1B3B2B]/60 group-hover:to-emerald-500/75'
                         }`}
                       />
                     </div>
                     <span
                       className={`text-[10px] whitespace-nowrap ${
-                        isActive ? 'font-bold text-[#052E1C]' : 'text-[#052E1C]/60'
+                        isActive ? 'font-extrabold text-[#1B3B2B]' : 'text-[#1B3B2B]/60'
                       }`}
                     >
                       {isAr ? pt.dayLabelAr : pt.dayLabelEn}
@@ -1600,26 +1618,26 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
         </div>
 
         {/* Syria Agricultural Risk Indicators Card */}
-        <div className="mt-5 bg-white border border-[#052E1C]/12 rounded-2xl p-5 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg gloss-emerald text-white flex items-center justify-center shrink-0">
+        <div className="mt-6 bg-white/85 backdrop-blur-xs border border-[#1B3B2B]/10 rounded-2xl p-5 sm:p-6 shadow-[0_8px_28px_rgba(27,59,43,0.06)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl gloss-emerald text-white flex items-center justify-center shrink-0 shadow-xs">
                 <ShieldAlert className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-sm sm:text-base font-extrabold text-[#052E1C]">
+                <h2 className="text-sm sm:text-base font-extrabold text-[#1B3B2B]">
                   {isAr
                     ? `مؤشرات المخاطر الزراعية لسوريا — ${selectedGov.nameAr}`
                     : `Syria Agricultural Risk Indicators — ${selectedGov.nameEn}`}
                 </h2>
-                <p className="text-[11px] text-[#052E1C]/65">
+                <p className="text-[11px] text-[#1B3B2B]/65">
                   {isAr
                     ? `حساب تلقائي للعجز المائي (ET₀ - الهطول)، انحراف الأمطار التراكمي، تنبيهات الصقيع/الحرارة، وطاقة الضخ لليوم (${activeDay?.date || '—'})`
                     : `Live computation of water deficit (ET₀ - Precip), cumulative rain anomaly, frost/heat alerts, and solar pumping yield (${activeDay?.date || '—'})`}
                 </p>
               </div>
             </div>
-            <span className="text-[11px] font-mono-tabular font-semibold text-[#052E1C]/70">
+            <span className="text-[11px] font-mono-tabular font-bold text-[#1B3B2B]/75">
               {activeDay
                 ? `ET₀: ${activeDay.et0Mm.toFixed(2)} mm · Rain: ${activeDay.rainMm.toFixed(1)} mm`
                 : ''}
@@ -1628,36 +1646,30 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
 
           <div
             className={`grid grid-cols-1 sm:grid-cols-2 ${
-              isTabbedMode ? 'xl:grid-cols-4' : 'lg:grid-cols-4'
-            } gap-4`}
+              isTabbedMode ? 'gap-4 sm:gap-5' : 'lg:grid-cols-4 gap-4'
+            } items-stretch`}
           >
             {/* 1. Daily Water Deficit = et0_fao_evapotranspiration - precipitation_sum */}
-            <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 flex flex-col justify-between">
+            <div className="p-5 rounded-2xl bg-white border border-[#1B3B2B]/10 shadow-[0_6px_22px_rgba(27,59,43,0.06)] hover:shadow-[0_10px_28px_rgba(27,59,43,0.09)] transition-shadow flex flex-col justify-between">
               <div>
-                <div className="flex items-center justify-between gap-2 text-xs font-bold text-sky-800">
+                <div className="flex items-center justify-between gap-2 text-xs font-bold text-amber-800">
                   <span className="flex items-center gap-1.5">
-                    <Droplets className="w-4 h-4 text-sky-600" />
+                    <Droplets className="w-4 h-4 text-amber-600" />
                     {isAr ? 'العجز المائي اليومي' : 'Daily Water Deficit'}
                   </span>
                 </div>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span
-                    className={`text-2xl font-extrabold font-mono-tabular ${
-                      agriRiskIndicators.dailyWaterDeficit > 0
-                        ? 'text-amber-700'
-                        : 'text-emerald-700'
-                    }`}
-                  >
+                <div className="mt-3 flex items-baseline gap-1.5">
+                  <span className="text-3xl font-extrabold font-mono-tabular text-[#1B3B2B] leading-none">
                     {loading
                       ? '—'
                       : `${agriRiskIndicators.dailyWaterDeficit > 0 ? '+' : ''}${agriRiskIndicators.dailyWaterDeficit.toFixed(2)}`}
                   </span>
-                  <span className="text-xs font-semibold text-[#052E1C]/65">
+                  <span className="text-xs font-semibold text-[#1B3B2B]/65">
                     {isAr ? 'mm/يوم' : 'mm/day'}
                   </span>
                 </div>
               </div>
-              <p className="mt-2 text-[11px] text-[#052E1C]/70 leading-relaxed">
+              <p className="mt-3 pt-2.5 border-t border-[#1B3B2B]/8 text-[11px] text-[#1B3B2B]/70 leading-relaxed">
                 {agriRiskIndicators.dailyWaterDeficit > 0
                   ? isAr
                     ? `عجز يتطلب تعويض ري · متوسط 7 أيام: ${agriRiskIndicators.avg7DayDeficit} mm/يوم`
@@ -1669,7 +1681,7 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
             </div>
 
             {/* 2. Cumulative Rainfall Deviation % vs Saved Supabase Years */}
-            <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 flex flex-col justify-between">
+            <div className="p-5 rounded-2xl bg-white border border-[#1B3B2B]/10 shadow-[0_6px_22px_rgba(27,59,43,0.06)] hover:shadow-[0_10px_28px_rgba(27,59,43,0.09)] transition-shadow flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between gap-2 text-xs font-bold text-emerald-800">
                   <span className="flex items-center gap-1.5">
@@ -1677,16 +1689,8 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                     {isAr ? 'انحراف الأمطار التراكمية' : 'Cumulative Rain Deviation'}
                   </span>
                 </div>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span
-                    className={`text-2xl font-extrabold font-mono-tabular ${
-                      agriRiskIndicators.rainDeviationPct === null
-                        ? 'text-[#052E1C]/50'
-                        : agriRiskIndicators.rainDeviationPct >= 0
-                          ? 'text-emerald-700'
-                          : 'text-red-700'
-                    }`}
-                  >
+                <div className="mt-3 flex items-baseline gap-1.5">
+                  <span className="text-3xl font-extrabold font-mono-tabular text-[#1B3B2B] leading-none">
                     {rainBaselineLoading
                       ? '...'
                       : agriRiskIndicators.rainDeviationPct !== null
@@ -1696,11 +1700,11 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                 </div>
               </div>
               {rainBaselineError ? (
-                <p className="mt-2 text-[11px] text-red-700 font-semibold break-words">
+                <p className="mt-3 pt-2.5 border-t border-[#1B3B2B]/8 text-[11px] text-red-700 font-semibold break-words">
                   {rainBaselineError.code}: {rainBaselineError.message}
                 </p>
               ) : (
-                <p className="mt-2 text-[11px] text-[#052E1C]/70 leading-relaxed font-mono-tabular">
+                <p className="mt-3 pt-2.5 border-t border-[#1B3B2B]/8 text-[11px] text-[#1B3B2B]/70 leading-relaxed font-mono-tabular">
                   {agriRiskIndicators.baselineCumulativeRain !== null
                     ? isAr
                       ? `7 أيام: ${agriRiskIndicators.cumulativeForecastRain} mm مقابل متوسط ${agriRiskIndicators.baselineCumulativeRain} mm (${agriRiskIndicators.matchedYearsList.join('، ')})`
@@ -1714,11 +1718,11 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
 
             {/* 3. Automatic Frost (<= 2C) & Heat Stress (>= 35C) Alerts */}
             <div
-              className={`p-4 rounded-xl border flex flex-col justify-between ${
+              className={`p-5 rounded-2xl border shadow-[0_6px_22px_rgba(27,59,43,0.06)] hover:shadow-[0_10px_28px_rgba(27,59,43,0.09)] transition-shadow flex flex-col justify-between ${
                 agriRiskIndicators.frostDays.length > 0 ||
                 agriRiskIndicators.heatDays.length > 0
-                  ? 'bg-red-50/70 border-red-300'
-                  : 'bg-[#FBF9F5] border-[#052E1C]/10'
+                  ? 'bg-red-50/60 border-red-200/85'
+                  : 'bg-white border-[#1B3B2B]/10'
               }`}
             >
               <div>
@@ -2009,7 +2013,7 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
             </div>
 
             {/* 4. Solar Energy Available for Pumping = shortwave_radiation_sum * 0.2778 */}
-            <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 flex flex-col justify-between">
+            <div className="p-5 rounded-2xl bg-white border border-[#1B3B2B]/10 shadow-[0_6px_22px_rgba(27,59,43,0.06)] hover:shadow-[0_10px_28px_rgba(27,59,43,0.09)] transition-shadow flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between gap-2 text-xs font-bold text-amber-800">
                   <span className="flex items-center gap-1.5">
@@ -2017,16 +2021,16 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                     {isAr ? 'الطاقة الشمسية المتاحة للضخ' : 'Available Solar Pumping'}
                   </span>
                 </div>
-                <div className="mt-2 flex items-baseline gap-1.5">
-                  <span className="text-2xl font-extrabold text-amber-700 font-mono-tabular">
+                <div className="mt-3 flex items-baseline gap-1.5">
+                  <span className="text-3xl font-extrabold text-[#1B3B2B] font-mono-tabular leading-none">
                     {loading ? '—' : agriRiskIndicators.dailyPumpingKwh.toFixed(2)}
                   </span>
-                  <span className="text-xs font-semibold text-[#052E1C]/65 font-mono-tabular">
+                  <span className="text-xs font-semibold text-[#1B3B2B]/65 font-mono-tabular">
                     kWh/m²
                   </span>
                 </div>
               </div>
-              <p className="mt-2 text-[11px] text-[#052E1C]/70 leading-relaxed font-mono-tabular">
+              <p className="mt-3 pt-2.5 border-t border-[#1B3B2B]/8 text-[11px] text-[#1B3B2B]/70 leading-relaxed font-mono-tabular">
                 {activeDay
                   ? `${activeDay.solarMj.toFixed(1)} MJ/m² × 0.2778 · ${isAr ? 'متوسط 7 أيام' : '7d avg'}: ${agriRiskIndicators.avg7DayPumpingKwh.toFixed(2)} kWh/m²`
                   : ''}
@@ -2063,18 +2067,18 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                   : 'bg-red-600';
 
             return (
-              <div className={`mt-4 p-4 rounded-xl border ${tierCardClass}`}>
+              <div className={`mt-5 p-5 rounded-2xl border shadow-[0_6px_22px_rgba(27,59,43,0.06)] ${tierCardClass}`}>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <CloudRain className="w-4 h-4 text-emerald-700 shrink-0" />
-                      <h3 className="text-xs sm:text-sm font-extrabold text-[#052E1C]">
+                      <h3 className="text-xs sm:text-sm font-extrabold text-[#1B3B2B]">
                         {isAr
                           ? 'توازن المطر والعجز المائي (7 أيام)'
                           : 'Rain & Water Deficit Balance (7 Days)'}
                       </h3>
                       <span
-                        className={`text-[11px] font-mono-tabular font-extrabold px-2 py-0.5 rounded-md ${tierBadgeClass}`}
+                        className={`text-[11px] font-mono-tabular font-extrabold px-2.5 py-0.5 rounded-lg ${tierBadgeClass}`}
                       >
                         {loading ? '—' : `${bal.coveragePct}%`}
                       </span>
@@ -2084,19 +2088,19 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                     </p>
                   </div>
 
-                  <div className="sm:text-end font-mono-tabular text-xs text-[#052E1C]/80 shrink-0">
+                  <div className="sm:text-end font-mono-tabular text-xs text-[#1B3B2B]/85 shrink-0">
                     <div className="font-bold">
                       {isAr ? 'الهطول التراكمي:' : '7d Rain:'}{' '}
                       {loading ? '—' : `${agriRiskIndicators.cumulativeForecastRain} mm`}
                     </div>
-                    <div className="text-[11px] text-[#052E1C]/65">
+                    <div className="text-[11px] text-[#1B3B2B]/65">
                       {isAr ? 'الاحتياج التبخري ET₀:' : '7d ET₀:'}{' '}
                       {loading ? '—' : `${agriRiskIndicators.cumulativeForecastEt0} mm`}
                     </div>
                   </div>
                 </div>
 
-                <div className="mt-3 h-2 w-full rounded-full bg-white/80 border border-[#052E1C]/10 overflow-hidden">
+                <div className="mt-3.5 h-2.5 w-full rounded-full bg-white border border-[#1B3B2B]/10 overflow-hidden">
                   <div
                     style={{ width: `${Math.min(100, loading ? 0 : bal.coveragePct)}%` }}
                     className={`h-full rounded-full transition-all ${tierBarClass}`}
@@ -2108,16 +2112,16 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
 
           {/* Always-Visible Vertical Bar Charts inside Syria Agricultural Risk Indicators Card */}
           <div
-            className={`mt-5 pt-5 border-t border-[#052E1C]/10 grid grid-cols-1 ${
+            className={`mt-5 pt-5 border-t border-[#1B3B2B]/10 grid grid-cols-1 ${
               isTabbedMode ? 'xl:grid-cols-2' : 'lg:grid-cols-3'
             } gap-5`}
           >
             {/* Bar Chart 1: 7-Day Daily Water Deficit (ET0 - Precip, mm/day) */}
-            <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 flex flex-col justify-between">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="p-5 rounded-2xl bg-white border border-[#1B3B2B]/10 shadow-[0_6px_22px_rgba(27,59,43,0.06)] hover:shadow-[0_10px_28px_rgba(27,59,43,0.09)] transition-shadow flex flex-col justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                 <div>
-                  <h3 className="text-xs sm:text-sm font-extrabold text-[#052E1C] flex items-center gap-1.5">
-                    <Droplets className="w-4 h-4 text-sky-600 shrink-0" />
+                  <h3 className="text-xs sm:text-sm font-extrabold text-[#1B3B2B] flex items-center gap-1.5">
+                    <Droplets className="w-4 h-4 text-amber-600 shrink-0" />
                     <span>
                       {isAr
                         ? 'العجز المائي اليومي للأيام السبعة القادمة (ET₀ − الهطول)'
@@ -2204,8 +2208,8 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                             ? '#B45309'
                             : '#D97706'
                           : isActive
-                            ? '#047857'
-                            : '#10B981';
+                            ? '#1B3B2B'
+                            : '#059669';
                         const valueLabelY = isPos
                           ? Math.max(11, yTop - 5)
                           : Math.min(padT + plotH + 12, yZero + barH + 11);
@@ -2217,14 +2221,10 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                             onClick={() => setHoveredIdx(i)}
                             className="cursor-pointer"
                           >
-                            <rect
-                              x={cx - barW / 2}
-                              y={yTop}
-                              width={barW}
-                              height={barH}
-                              rx={3}
+                            <path
+                              d={roundedBarPath(cx - barW / 2, yTop, barW, barH, 6, isPos)}
                               fill={fill}
-                              fillOpacity={isActive ? 1 : 0.8}
+                              fillOpacity={isActive ? 1 : 0.88}
                             />
                             <text
                               x={cx}
@@ -2232,7 +2232,7 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                               textAnchor="middle"
                               fontSize="9.5"
                               fontWeight="700"
-                              fill={isPos ? '#92400E' : '#065F46'}
+                              fill={isPos ? '#92400E' : '#1B3B2B'}
                             >
                               {b.deficit > 0 ? `+${b.deficit.toFixed(1)}` : b.deficit.toFixed(1)}
                             </text>
@@ -2265,10 +2265,10 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
             </div>
 
             {/* Bar Chart 2: Period Rainfall Total (Dec 12-18) 2021..2025 vs 2026 Current */}
-            <div className="p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 flex flex-col justify-between">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="p-5 rounded-2xl bg-white border border-[#1B3B2B]/10 shadow-[0_6px_22px_rgba(27,59,43,0.06)] hover:shadow-[0_10px_28px_rgba(27,59,43,0.09)] transition-shadow flex flex-col justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                 <div>
-                  <h3 className="text-xs sm:text-sm font-extrabold text-[#052E1C] flex items-center gap-1.5">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-[#1B3B2B] flex items-center gap-1.5">
                     <CloudRain className="w-4 h-4 text-emerald-700 shrink-0" />
                     <span>
                       {isAr
@@ -2365,20 +2365,17 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                             : 3;
                         const yTop = yBase - barH;
                         const fill = b.isCurrent
-                          ? '#059669'
+                          ? '#1B3B2B'
                           : b.hasData
-                            ? '#0284C7'
-                            : 'rgba(5, 46, 28, 0.22)';
+                            ? '#D97706'
+                            : 'rgba(27, 59, 43, 0.16)';
 
                         return (
                           <g key={`dec-yr-${b.year}`}>
-                            <rect
-                              x={cx - barW / 2}
-                              y={yTop}
-                              width={barW}
-                              height={barH}
-                              rx={3}
+                            <path
+                              d={roundedBarPath(cx - barW / 2, yTop, barW, barH, 6, true)}
                               fill={fill}
+                              fillOpacity={b.isCurrent ? 1 : b.hasData ? 0.88 : 1}
                             />
                             <text
                               x={cx}
@@ -2388,10 +2385,10 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                               fontWeight="700"
                               fill={
                                 b.isCurrent
-                                  ? '#065F46'
+                                  ? '#1B3B2B'
                                   : b.hasData
-                                    ? '#0369A1'
-                                    : 'rgba(5, 46, 28, 0.55)'
+                                    ? '#92400E'
+                                    : 'rgba(27, 59, 43, 0.55)'
                               }
                             >
                               {b.rainMm.toFixed(1)}
@@ -2402,7 +2399,7 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                               textAnchor="middle"
                               fontSize="10"
                               fontWeight="700"
-                              fill={b.isCurrent ? '#065F46' : '#052E1C'}
+                              fill="#1B3B2B"
                             >
                               {b.year}
                             </text>
@@ -2416,8 +2413,8 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                                 b.isCurrent
                                   ? '#059669'
                                   : b.hasData
-                                    ? '#0284C7'
-                                    : 'rgba(5, 46, 28, 0.45)'
+                                    ? '#B45309'
+                                    : 'rgba(27, 59, 43, 0.45)'
                               }
                             >
                               {b.isCurrent
@@ -2445,11 +2442,11 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
             <div
               className={`${
                 isTabbedMode ? 'xl:col-span-2' : ''
-              } p-4 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 flex flex-col justify-between`}
+              } p-5 rounded-2xl bg-white border border-[#1B3B2B]/10 shadow-[0_6px_22px_rgba(27,59,43,0.06)] hover:shadow-[0_10px_28px_rgba(27,59,43,0.09)] transition-shadow flex flex-col justify-between`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                 <div>
-                  <h3 className="text-xs sm:text-sm font-extrabold text-[#052E1C] flex items-center gap-1.5">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-[#1B3B2B] flex items-center gap-1.5">
                     <Snowflake className="w-4 h-4 text-red-600 shrink-0" />
                     <span>
                       {isAr
@@ -2550,16 +2547,16 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                             : '#DC2626'
                           : isCaution
                             ? isActive
-                              ? '#C2410C'
-                              : '#F97316'
+                              ? '#B45309'
+                              : '#D97706'
                             : isActive
-                              ? '#047857'
-                              : '#10B981';
+                              ? '#1B3B2B'
+                              : '#059669';
                         const labelColor = isFrost
                           ? '#991B1B'
                           : isCaution
-                            ? '#C2410C'
-                            : '#065F46';
+                            ? '#92400E'
+                            : '#1B3B2B';
                         const valueLabelY = isPos
                           ? Math.max(11, yTop - 5)
                           : Math.min(padT + plotH + 12, yZero + barH + 11);
@@ -2571,14 +2568,10 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
                             onClick={() => setHoveredIdx(i)}
                             className="cursor-pointer"
                           >
-                            <rect
-                              x={cx - barW / 2}
-                              y={yTop}
-                              width={barW}
-                              height={barH}
-                              rx={3}
+                            <path
+                              d={roundedBarPath(cx - barW / 2, yTop, barW, barH, 6, isPos)}
                               fill={fill}
-                              fillOpacity={isActive ? 1 : 0.85}
+                              fillOpacity={isActive ? 1 : 0.88}
                             />
                             <text
                               x={cx}

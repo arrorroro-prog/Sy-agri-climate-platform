@@ -2,9 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { TrendingDown, TrendingUp, Minus } from 'lucide-react';
 import { Language } from '../types';
 import {
+  ALL_SEASONAL_CROP_GROUPS,
   PriceTrendRange,
   PriceTrendResult,
   SEASONAL_CROP_GROUPS,
+  SeasonalCropGroupDef,
   SeasonalCropGroupId,
   getGovDisplayName,
 } from '../utils/marketSeasonalConfig';
@@ -17,6 +19,7 @@ interface MarketPriceTrendChartProps {
   onChangeRange: (next: PriceTrendRange) => void;
   trend: PriceTrendResult;
   onSelectGroup?: (id: SeasonalCropGroupId) => void;
+  availableGroups?: SeasonalCropGroupDef[];
 }
 
 export const MarketPriceTrendChart: React.FC<MarketPriceTrendChartProps> = ({
@@ -27,13 +30,19 @@ export const MarketPriceTrendChart: React.FC<MarketPriceTrendChartProps> = ({
   onChangeRange,
   trend,
   onSelectGroup,
+  availableGroups,
 }) => {
   const isAr = lang === 'ar';
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const groupOptions =
+    availableGroups && availableGroups.length > 0 ? availableGroups : SEASONAL_CROP_GROUPS;
 
   const activeGroup = useMemo(
-    () => SEASONAL_CROP_GROUPS.find((g) => g.id === selectedGroupId) || SEASONAL_CROP_GROUPS[0],
-    [selectedGroupId]
+    () =>
+      groupOptions.find((g) => g.id === selectedGroupId) ||
+      ALL_SEASONAL_CROP_GROUPS.find((g) => g.id === selectedGroupId) ||
+      groupOptions[0],
+    [groupOptions, selectedGroupId]
   );
 
   const svgW = 720;
@@ -143,7 +152,7 @@ export const MarketPriceTrendChart: React.FC<MarketPriceTrendChartProps> = ({
               aria-label={isAr ? 'اختيار المحصول للرسم البياني' : 'Select crop for chart'}
               className="h-7 px-2 rounded-lg border border-[#052E1C]/15 bg-white text-[11px] font-bold text-[#052E1C]"
             >
-              {SEASONAL_CROP_GROUPS.map((g) => (
+              {groupOptions.map((g) => (
                 <option key={g.id} value={g.id}>
                   {isAr ? g.titleAr.split('(')[0].trim() : g.titleEn.split('(')[0].trim()}
                 </option>
