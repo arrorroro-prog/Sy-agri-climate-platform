@@ -99,6 +99,8 @@ import {
   OperationType,
   SUPER_ADMIN_TITLE_AR,
   SUPER_ADMIN_TITLE_EN,
+  SUPER_ADMIN_UID,
+  auth,
   db,
   handleFirestoreError,
   resolveAccountDisplayName,
@@ -1297,8 +1299,13 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
 
     const existingRole = approvedRoleByUid.get(reg.ownerUid);
     const isStaffEnteredSelf =
+      reg.id.startsWith('merchant_proxy_') ||
+      reg.ownerUid === SUPER_ADMIN_UID ||
       (Boolean(reg.enteredByUid) && reg.enteredByUid === reg.ownerUid) ||
-      existingRole?.role === 'data_entry';
+      (Boolean(auth.currentUser?.uid) && reg.ownerUid === auth.currentUser?.uid) ||
+      existingRole?.role === 'data_entry' ||
+      existingRole?.role === 'agronomy_lead' ||
+      existingRole?.role === 'marketing';
 
     setSavingGeoRegId(reg.id);
     try {
@@ -1429,7 +1436,10 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     const notifRef = doc(collection(db, 'notifications'));
     const existingRole = approvedRoleByUid.get(reg.ownerUid);
     const isStaffEnteredSelf =
+      reg.id.startsWith('merchant_proxy_') ||
+      reg.ownerUid === SUPER_ADMIN_UID ||
       (Boolean(reg.enteredByUid) && reg.enteredByUid === reg.ownerUid) ||
+      (Boolean(auth.currentUser?.uid) && reg.ownerUid === auth.currentUser?.uid) ||
       existingRole?.role === 'data_entry' ||
       existingRole?.role === 'agronomy_lead' ||
       existingRole?.role === 'marketing';
@@ -1679,7 +1689,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
     u: UserProfileRecord,
     nextRole: StaffTeamRole | ''
   ) => {
-    if (u.email.toLowerCase() === 'a.r.r.orroro@gmail.com') return;
+    if (u.uid === SUPER_ADMIN_UID) return;
     setStaffUpdatingUid(u.uid);
     try {
       const roleRef = doc(db, 'approvedRoles', u.uid);
@@ -1897,8 +1907,8 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
               <ShieldCheck className="w-4 h-4" />
               <span>
                 {isAr
-                  ? `لوحة الإدارة العليا المحمية · ${SUPER_ADMIN_TITLE_AR} · a.r.r.orroro@gmail.com`
-                  : `Protected Super Admin Console · ${SUPER_ADMIN_TITLE_EN} · a.r.r.orroro@gmail.com`}
+                  ? `لوحة الإدارة العليا المحمية · ${SUPER_ADMIN_TITLE_AR}`
+                  : `Protected Super Admin Console · ${SUPER_ADMIN_TITLE_EN}`}
               </span>
             </div>
             <h2 className="text-2xl font-extrabold text-white">
@@ -3493,7 +3503,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                   </thead>
                   <tbody className="divide-y divide-white/10">
                     {sortedRegisteredUsers.map((u) => {
-                      const isAdminEmail = u.email.toLowerCase() === 'a.r.r.orroro@gmail.com';
+                      const isAdminAccount = u.uid === SUPER_ADMIN_UID;
                       const currentRole = approvedRoleByUid.get(u.uid)?.role;
                       const staffRoleValue: StaffTeamRole | '' =
                         currentRole === 'data_entry' ||
@@ -3505,17 +3515,23 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                       return (
                         <tr key={u.id} className="hover:bg-white/5 transition-colors">
                           <td className="py-3 px-3 font-mono-tabular text-white/95 whitespace-nowrap">
-                            {u.email}
+                            {isAdminAccount
+                              ? isAr
+                                ? 'حساب المشرفة العليا (مخفي للأمان)'
+                                : 'Super Admin Account (Protected)'
+                              : u.email}
                           </td>
                           <td className="py-3 px-3 font-bold text-white whitespace-nowrap">
-                            {approvedRoleByUid.get(u.uid)?.displayName?.trim() ||
-                              resolveAccountDisplayName(u.email, u.displayName)}
+                            {isAdminAccount
+                              ? resolveAccountDisplayName(u.email, u.displayName, u.uid)
+                              : approvedRoleByUid.get(u.uid)?.displayName?.trim() ||
+                                resolveAccountDisplayName(u.email, u.displayName, u.uid)}
                           </td>
                           <td className="py-3 px-3 font-mono-tabular text-xs text-white/75 whitespace-nowrap">
                             {formatDamascusDateTime(u.lastLoginAt, isAr)}
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap">
-                            {isAdminEmail ? (
+                            {isAdminAccount ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/25 border border-emerald-300/50 text-emerald-100 text-[11px] font-bold">
                                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                                 <span>{isAr ? 'إدارة عليا' : 'Super Admin'}</span>
@@ -3552,7 +3568,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                             )}
                           </td>
                           <td className="py-3 px-3 text-end whitespace-nowrap">
-                            {isAdminEmail ? (
+                            {isAdminAccount ? (
                               <span className="text-[11px] text-white/50">—</span>
                             ) : (
                               <select

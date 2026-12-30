@@ -29,6 +29,7 @@ import {
 } from '../data/partnerCategories';
 import {
   OperationType,
+  auth,
   db,
   handleFirestoreError,
   sanitizeText,
@@ -205,9 +206,14 @@ export const AdminEditRegistrationModal: React.FC<
 
     const safeArea = Number(parsedArea.toFixed(2));
     const isStaffEnteredSelf =
+      registration.id.startsWith('merchant_proxy_') ||
       (Boolean(registration.enteredByUid) &&
         registration.enteredByUid === registration.ownerUid) ||
-      existingRole?.role === 'data_entry';
+      (Boolean(auth.currentUser?.uid) &&
+        registration.ownerUid === auth.currentUser?.uid) ||
+      existingRole?.role === 'data_entry' ||
+      existingRole?.role === 'agronomy_lead' ||
+      existingRole?.role === 'marketing';
 
     setSaving(true);
     try {

@@ -677,8 +677,8 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
               <span>
                 {isAr
-                  ? 'قسم سري محمي · حصراً لحساب المشرفة العليا (a.r.r.orroro@gmail.com)'
-                  : 'Confidential · Restricted to Super Admin (a.r.r.orroro@gmail.com)'}
+                  ? 'قسم سري محمي · حصراً لحساب المشرفة العليا'
+                  : 'Confidential · Restricted to Super Admin'}
               </span>
             </div>
             <h3 className="text-base sm:text-lg font-extrabold text-white">

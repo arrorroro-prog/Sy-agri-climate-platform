@@ -825,14 +825,16 @@ const RIF_DIMASHQ_STRATEGIC_CROPS: StrategicCropOption[] = [
       'Darayya',
     ],
     gradingSuggestionsAr: [
-      'نخب أول قطاف يومي طازج',
-      'سوق الهال (ربطات/صناديق)',
-      'فرزة ثانية',
+      'نخب أول - سقاية نظيفة (قطاف اليوم)',
+      'توضيب ربطات قياسية (سوق الهال)',
+      'فرز ممتاز (تصدير ومطاعم)',
+      'فرز ثانٍ (استهلاك محلي)',
     ],
     gradingSuggestionsEn: [
-      'Grade 1 Fresh Daily Harvest',
-      'Wholesale Market (Bundles / Crates)',
-      'Grade 2',
+      'Grade 1 - Clean Irrigation (Fresh Today)',
+      'Standard Bundle Packing (Wholesale Market)',
+      'Premium Sort (Export & Restaurants)',
+      'Grade 2 (Local Consumption)',
     ],
   },
   {
@@ -1060,14 +1062,16 @@ const QUNEITRA_STRATEGIC_CROPS: StrategicCropOption[] = [
       'Central Sector - Olives',
     ],
     gradingSuggestionsAr: [
-      'نخب أول بكر (أسيد 4-6 شخوط)',
-      'نخب أول مائدة',
-      'درجة ثانية',
+      'زيت بكر ممتاز (أسيد 0.4)',
+      'زيت زيتون بكر (درجة أولى)',
+      'زيتون مائدة نخب أول',
+      'زيتون درجة ثانية',
     ],
     gradingSuggestionsEn: [
-      'Grade 1 Extra Virgin (4-6 acid lines)',
-      'Grade 1 Table',
-      'Grade 2',
+      'Extra Virgin Olive Oil (0.4 acidity)',
+      'Virgin Olive Oil (Grade 1)',
+      'Grade 1 Table Olives',
+      'Grade 2 Olives',
     ],
   },
   {
@@ -1733,7 +1737,8 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
       const resolvedRegion =
         latestOfficial?.regionName || latestHistory?.regionName || '';
 
-      const resolvedNotes = latestHistory?.qualityNotes || '';
+      const resolvedNotes =
+        latestOfficial?.qualityNotes || latestHistory?.qualityNotes || '';
 
       const useHistoryBounds =
         latestHistory &&
@@ -1805,6 +1810,7 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
         officialPriceSypKg: Math.round(numPrice),
         priceDate: cleanDate,
         regionName: cleanRegion,
+        qualityNotes: cleanNotes,
         updatedAt: serverTimestamp(),
       });
 

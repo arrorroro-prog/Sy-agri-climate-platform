@@ -17,8 +17,7 @@ service cloud.firestore {
 
     function isSuperAdmin() {
       return isVerified()
-        && request.auth.token.email != null
-        && request.auth.token.email.lower() == 'a.r.r.orroro@gmail.com';
+        && request.auth.uid == 'dnSWsFNBZOMV3N4lgMTOOg84kRn1';
     }
 
     function isValidId(id) {
@@ -212,7 +211,7 @@ service cloud.firestore {
 
     function isValidReferencePrice(data) {
       return data.keys().hasAll(['governorateId', 'crop', 'officialPriceSypKg', 'updatedAt'])
-        && data.keys().hasOnly(['governorateId', 'crop', 'officialPriceSypKg', 'priceDate', 'regionName', 'updatedAt'])
+        && data.keys().hasOnly(['governorateId', 'crop', 'officialPriceSypKg', 'priceDate', 'regionName', 'qualityNotes', 'updatedAt'])
         && data.governorateId is string
         && data.governorateId in [
           'damascus', 'rif_dimashq', 'aleppo', 'homs', 'hama', 'latakia', 'tartus',
@@ -223,6 +222,7 @@ service cloud.firestore {
         && data.officialPriceSypKg >= 0 && data.officialPriceSypKg <= 100000000
         && (!('priceDate' in data) || (data.priceDate is string && data.priceDate.size() == 10 && data.priceDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
         && (!('regionName' in data) || (data.regionName is string && data.regionName.size() <= 80))
+        && (!('qualityNotes' in data) || (data.qualityNotes is string && data.qualityNotes.size() <= 180))
         && data.updatedAt is timestamp;
     }
 

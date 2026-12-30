@@ -243,6 +243,7 @@ export interface ReferencePriceRecord {
   officialPriceSypKg: number;
   priceDate?: string;
   regionName?: string;
+  qualityNotes?: string;
   updatedAt?: unknown;
 }
 

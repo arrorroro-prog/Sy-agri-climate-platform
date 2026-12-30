@@ -200,6 +200,7 @@
         "officialPriceSypKg": { "type": "number", "minimum": 0 },
         "priceDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "regionName": { "type": "string", "maxLength": 80 },
+        "qualityNotes": { "type": "string", "maxLength": 180 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["governorateId", "crop", "officialPriceSypKg", "updatedAt"]

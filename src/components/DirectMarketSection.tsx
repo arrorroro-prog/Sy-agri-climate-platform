@@ -119,6 +119,85 @@ interface DirectMarketSectionProps {
 
 const PLATFORM_SHARE_URL = 'https://sy-agri-climate-platform.pages.dev';
 
+function getQualityBadgeClass(label: string): string {
+  const normalized = label.toLowerCase();
+  if (
+    label.includes('نخب أول') ||
+    label.includes('سقاية نظيفة') ||
+    label.includes('ممتاز') ||
+    label.includes('أكسترا') ||
+    normalized.includes('grade 1') ||
+    normalized.includes('premium') ||
+    normalized.includes('extra')
+  ) {
+    return 'bg-emerald-50 border-emerald-300 text-emerald-800';
+  }
+  if (
+    label.includes('توضيب') ||
+    label.includes('ربطات') ||
+    label.includes('سوق الهال') ||
+    label.includes('تصدير') ||
+    label.includes('معتمد') ||
+    label.includes('صوامع') ||
+    normalized.includes('bundle') ||
+    normalized.includes('export')
+  ) {
+    return 'bg-sky-50 border-sky-300 text-sky-800';
+  }
+  if (
+    label.includes('فرز ثان') ||
+    label.includes('فرزة ثانية') ||
+    label.includes('ثانية') ||
+    label.includes('استهلاك محلي') ||
+    label.includes('تصنيع') ||
+    label.includes('علف') ||
+    normalized.includes('grade 2')
+  ) {
+    return 'bg-amber-50 border-amber-300 text-amber-800';
+  }
+  return 'bg-stone-50 border-stone-300 text-[#052E1C]/80';
+}
+
+function getSeasonStatusBadgeMeta(
+  groupId: SeasonalCropGroupId,
+  govId: string,
+  inSeason: boolean,
+  isAr: boolean
+): { label: string; className: string; isPeak: boolean } {
+  if (!inSeason) {
+    return {
+      label: isAr ? 'خارج الموسم' : 'Off-Season',
+      className: 'bg-stone-100 border-stone-300 text-stone-700',
+      isPeak: false,
+    };
+  }
+  const month = new Date().getMonth() + 1;
+  const isRifDimashqWinterPeak =
+    groupId === 'vegetables' &&
+    govId === 'rif_dimashq' &&
+    [11, 12, 1, 2, 3].includes(month);
+
+  if (
+    groupId === 'citrus' ||
+    groupId === 'olives' ||
+    isRifDimashqWinterPeak ||
+    groupId === 'vegetables' ||
+    groupId === 'potatoes'
+  ) {
+    return {
+      label: isAr ? 'ذروة الإنتاج' : 'Peak Production',
+      className: 'bg-emerald-100 border-emerald-400 text-emerald-900',
+      isPeak: true,
+    };
+  }
+
+  return {
+    label: isAr ? 'في الموسم' : 'In Season',
+    className: 'bg-emerald-50 border-emerald-300 text-emerald-800',
+    isPeak: false,
+  };
+}
+
 function parseQuantityToTons(label: string): number {
   const numeric = Number((label || '').replace(/[^\d.]/g, ''));
   if (!Number.isFinite(numeric) || numeric <= 0) return 1;
@@ -659,6 +738,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         let officialMax: number | null = null;
         let updatedDate: string | null = null;
         let notes = '';
+        let qualityNotes = '';
 
         const latestOfficial = [...matchingOfficial].sort((a, b) =>
           (resolveDateStr(b) || '').localeCompare(resolveDateStr(a) || '')
@@ -668,6 +748,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           officialAvg = Math.round(latestOfficial.officialPriceSypKg);
           updatedDate = resolveDateStr(latestOfficial);
           if (latestOfficial.regionName) notes = latestOfficial.regionName;
+          if (latestOfficial.qualityNotes) qualityNotes = latestOfficial.qualityNotes;
         }
 
         if (matchingSheet.length > 0) {
@@ -690,6 +771,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
             officialMax = sMax;
             updatedDate = latestSheet.updatedDate || updatedDate;
             notes = latestSheet.regionOrVariety || latestSheet.qualityNotes || notes;
+            if (latestSheet.qualityNotes) qualityNotes = latestSheet.qualityNotes;
           }
         }
 
@@ -703,6 +785,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
             officialMax = latestHist.priceMin !== latestHist.priceMax ? latestHist.priceMax : officialMax;
             updatedDate = latestHist.updatedDate;
             if (latestHist.regionName) notes = latestHist.regionName;
+            if (latestHist.qualityNotes) qualityNotes = latestHist.qualityNotes;
           }
         }
 
@@ -743,6 +826,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           officialMax,
           updatedDate,
           notes,
+          qualityNotes,
           farmerAvg,
           farmerCount: matchingFarmers.length,
           diffPct,
@@ -2177,8 +2261,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                   <Lock className="w-3.5 h-3.5 shrink-0" />
                   <span>
                     {isAr
-                      ? `تحديث أسعار ${selectedGovLabel}`
-                      : `Update ${selectedGovLabel} Prices`}
+                      ? 'تحديث أسعار المحاصيل في المحافظات'
+                      : 'Update Crop Prices Across Governorates'}
                   </span>
                 </button>
               </div>
@@ -2320,10 +2404,12 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                           </div>
                         ) : (
                           <div className="overflow-x-auto">
-                            <table className="w-full text-xs sm:text-sm min-w-[680px]">
+                            <table className="w-full text-xs sm:text-sm min-w-[920px]">
                               <thead>
                                 <tr className="bg-[#052E1C]/[0.03] text-[#052E1C]/75 text-[11px] font-extrabold border-b border-[#052E1C]/8">
                                   <th className="py-2.5 px-4 text-start">{isAr ? 'المحافظة المنتجة' : 'Governorate'}</th>
+                                  <th className="py-2.5 px-4 text-start">{isAr ? 'درجة الفرز والجودة' : 'Quality & Grade'}</th>
+                                  <th className="py-2.5 px-4 text-start">{isAr ? 'حالة الموسم' : 'Season Status'}</th>
                                   <th className="py-2.5 px-4 text-start">{isAr ? 'السعر الإرشادي الرسمي' : 'Official Guide Price'}</th>
                                   <th className="py-2.5 px-4 text-start">{isAr ? 'متوسط عروض المزارعين' : 'Live Farmer Avg'}</th>
                                   <th className="py-2.5 px-4 text-start">{isAr ? 'تاريخ التحديث' : 'Updated'}</th>
@@ -2337,10 +2423,19 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                                   const isSpeakingRow =
                                     (marketBriefing.isPlaying || marketBriefing.isLoading) &&
                                     marketBriefing.activeKey === rowSpeechId;
+                                  const seasonBadge = getSeasonStatusBadgeMeta(
+                                    group.id,
+                                    r.govId,
+                                    inSeason,
+                                    isAr
+                                  );
+                                  const qualityText = r.qualityNotes.trim();
                                   const rowSpeechText = isAr
                                     ? [
                                         `نشرة أسعار السوق لمحصول ${group.titleAr.split('(')[0].trim()} في محافظة ${r.govNameAr}`,
                                         r.notes ? `المنطقة أو الصنف ${r.notes}` : '',
+                                        qualityText ? `درجة الفرز والجودة ${qualityText}` : '',
+                                        `حالة الموسم ${seasonBadge.label}`,
                                         r.officialAvg !== null
                                           ? `السعر الإرشادي الرسمي ${r.officialAvg} ليرة سورية جديدة للكيلوغرام${r.updatedDate ? `، آخر تحديث بتاريخ ${r.updatedDate}` : ''}`
                                           : offSeasonNotice,
@@ -2352,6 +2447,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                                         .join('. ')
                                     : [
                                         `Market price update for ${group.titleEn.split('(')[0].trim()} in ${r.govNameEn}`,
+                                        qualityText ? `Grade ${qualityText}` : '',
+                                        `Season status ${seasonBadge.label}`,
                                         r.officialAvg !== null
                                           ? `Official benchmark is ${r.officialAvg} new Syrian pounds per kilogram${r.updatedDate ? `, last updated ${r.updatedDate}` : ''}`
                                           : offSeasonNotice,
@@ -2378,6 +2475,34 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                                             {r.notes}
                                           </div>
                                         )}
+                                      </td>
+
+                                      <td className="py-3 px-4">
+                                        {qualityText ? (
+                                          <span
+                                            className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-[11px] font-bold leading-snug max-w-[230px] ${getQualityBadgeClass(qualityText)}`}
+                                          >
+                                            {qualityText}
+                                          </span>
+                                        ) : (
+                                          <span className="text-[11px] text-[#052E1C]/40">
+                                            {isAr ? '— غير محدد' : '—'}
+                                          </span>
+                                        )}
+                                      </td>
+
+                                      <td className="py-3 px-4 whitespace-nowrap">
+                                        <span
+                                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-extrabold ${seasonBadge.className}`}
+                                        >
+                                          {seasonBadge.isPeak && (
+                                            <span
+                                              className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0"
+                                              aria-hidden="true"
+                                            />
+                                          )}
+                                          <span>{seasonBadge.label}</span>
+                                        </span>
                                       </td>
 
                                       <td className="py-3 px-4 font-mono-tabular whitespace-nowrap">

@@ -31,7 +31,7 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const SUPER_ADMIN_EMAIL = 'a.r.r.orroro@gmail.com';
+export const SUPER_ADMIN_UID = 'dnSWsFNBZOMV3N4lgMTOOg84kRn1';
 export const SUPER_ADMIN_TITLE_AR =
   'المهندسة ربا عشي — مؤسسة المنظومة الذكية ومشرفة معتمدة';
 export const SUPER_ADMIN_TITLE_EN =
@@ -39,9 +39,10 @@ export const SUPER_ADMIN_TITLE_EN =
 
 export function resolveAccountDisplayName(
   email?: string | null,
-  fallbackName?: string | null
+  fallbackName?: string | null,
+  uid?: string | null
 ): string {
-  if (email && email.toLowerCase() === SUPER_ADMIN_EMAIL) {
+  if (uid && uid === SUPER_ADMIN_UID) {
     return SUPER_ADMIN_TITLE_AR;
   }
   const clean = fallbackName?.trim();
@@ -51,8 +52,8 @@ export function resolveAccountDisplayName(
 }
 
 export function isSuperAdminUser(user: User | null): boolean {
-  if (!user || !user.email || !user.emailVerified) return false;
-  return user.email.toLowerCase() === SUPER_ADMIN_EMAIL;
+  if (!user || !user.emailVerified) return false;
+  return user.uid === SUPER_ADMIN_UID;
 }
 
 export enum OperationType {

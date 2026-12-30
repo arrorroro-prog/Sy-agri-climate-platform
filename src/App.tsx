@@ -1189,7 +1189,7 @@ function MainPlatform() {
     const userRef = doc(db, 'users', currentUser.uid);
     const safeEmail = sanitizeText(currentUser.email, 160);
     const safeName = sanitizeText(
-      resolveAccountDisplayName(safeEmail, currentUser.displayName),
+      resolveAccountDisplayName(safeEmail, currentUser.displayName, currentUser.uid),
       120
     );
     try {
@@ -1241,7 +1241,7 @@ function MainPlatform() {
     const userRef = doc(db, 'users', activeUid);
     const safeEmail = sanitizeText(user.email, 160);
     const safeName = sanitizeText(
-      resolveAccountDisplayName(safeEmail, user.displayName),
+      resolveAccountDisplayName(safeEmail, user.displayName, user.uid),
       120
     );
 
@@ -1298,7 +1298,7 @@ function MainPlatform() {
 
   // Background External Visitor Radar Beacon:
   // Strictly logs genuine external visitors on sy-agri-climate-platform.pages.dev,
-  // excluding Admin (a.r.r.orroro@gmail.com) and Google AI Studio preview iframe sessions.
+  // excluding the Super Admin UID and Google AI Studio preview iframe sessions.
   useEffect(() => {
     if (firestoreOnline !== true) return;
     if (!isGenuineExternalVisitor(user, authReady)) return;
@@ -2565,8 +2565,8 @@ function MainPlatform() {
                 <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
                 <span>
                   {lang === 'ar'
-                    ? `وضع الإدارة العليا (Super Admin) — ${SUPER_ADMIN_TITLE_AR} · ${user?.email}`
-                    : `Super Admin Mode — ${SUPER_ADMIN_TITLE_EN} · ${user?.email}`}
+                    ? `وضع الإدارة العليا (Super Admin) — ${SUPER_ADMIN_TITLE_AR}`
+                    : `Super Admin Mode — ${SUPER_ADMIN_TITLE_EN}`}
                 </span>
               </div>
               <button

@@ -776,7 +776,7 @@ export const EcosystemSection: React.FC<EcosystemSectionProps> = ({
         authorUid: user.uid,
         authorName: sanitizeText(
           approvedRole?.displayName?.trim() ||
-            resolveAccountDisplayName(user.email, user.displayName),
+            resolveAccountDisplayName(user.email, user.displayName, user.uid),
           120
         ),
         governorateId: sanitizeText(governorateId, 40),

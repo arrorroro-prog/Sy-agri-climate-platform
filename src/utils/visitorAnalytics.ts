@@ -1,5 +1,5 @@
 import { User } from 'firebase/auth';
-import { SAFE_ID_REGEX, SUPER_ADMIN_EMAIL, sanitizeText } from '../firebase';
+import { SAFE_ID_REGEX, SUPER_ADMIN_UID, sanitizeText } from '../firebase';
 import { VisitorActionType, VisitorTrafficSource } from '../types';
 
 export const LIVE_DEPLOYED_HOSTNAME = 'sy-agri-climate-platform.pages.dev';
@@ -90,7 +90,7 @@ export function isGenuineExternalVisitor(
   if (typeof window === 'undefined') return false;
 
   // Exclude the admin account even on production
-  if (user?.email && user.email.toLowerCase() === SUPER_ADMIN_EMAIL) {
+  if (user?.uid && user.uid === SUPER_ADMIN_UID) {
     return false;
   }
 

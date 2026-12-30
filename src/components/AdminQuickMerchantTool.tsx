@@ -14,7 +14,7 @@ import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import { EXCHANGE_CROPS, getExchangeCropMeta } from '../data/marketCrops';
 import {
   OperationType,
-  SUPER_ADMIN_EMAIL,
+  SUPER_ADMIN_TITLE_AR,
   auth,
   db,
   handleFirestoreError,
@@ -89,8 +89,8 @@ export const AdminQuickMerchantTool: React.FC<AdminQuickMerchantToolProps> = ({
     if (!isSuperAdminUser(currentUser) || !currentUser) {
       setErrorMsg(
         isAr
-          ? `هذه الأداة محمية للمشرفة العليا (${SUPER_ADMIN_EMAIL}) فقط.`
-          : `This tool is restricted strictly to Super Admin (${SUPER_ADMIN_EMAIL}).`
+          ? 'هذه الأداة محمية ومحصورة بحساب المشرفة العليا فقط.'
+          : 'This tool is restricted strictly to the verified Super Admin account.'
       );
       return;
     }
@@ -200,6 +200,9 @@ export const AdminQuickMerchantTool: React.FC<AdminQuickMerchantToolProps> = ({
         lat: safeLat,
         lng: safeLng,
         status: 'approved',
+        enteredByUid: currentUser.uid,
+        enteredByName: sanitizeText(SUPER_ADMIN_TITLE_AR, 120),
+        enteredAt: serverTimestamp(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -318,8 +321,8 @@ export const AdminQuickMerchantTool: React.FC<AdminQuickMerchantToolProps> = ({
             <ShieldCheck className="w-4 h-4 shrink-0" />
             <span>
               {isAr
-                ? `أداة سريعة محمية للمشرفة العليا فقط · ${SUPER_ADMIN_EMAIL}`
-                : `Super Admin Protected Quick Tool · ${SUPER_ADMIN_EMAIL}`}
+                ? 'أداة سريعة محمية للمشرفة العليا فقط'
+                : 'Super Admin Protected Quick Tool'}
             </span>
           </div>
           <h3 className="text-lg sm:text-xl font-extrabold text-white flex items-center gap-2">
