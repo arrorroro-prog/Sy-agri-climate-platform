@@ -59,8 +59,8 @@ export const StudiesProtectedModal: React.FC<StudiesProtectedModalProps> = ({
           >
             <span>
               {isAr
-                ? 'قسم محمي ومخصص للشركاء والإدارة'
-                : 'Protected Section for Partners & Admin'}
+                ? 'قسم محمي ومخصص للإدارة العليا والإدارة المالية'
+                : 'Protected Section for Admin & Financial Management'}
             </span>
           </h2>
         </div>
@@ -71,8 +71,8 @@ export const StudiesProtectedModal: React.FC<StudiesProtectedModalProps> = ({
             <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
             <p>
               {isAr
-                ? 'المحتوى البحثي والاقتصادي لمنظومة ELSO محمي بحقوق الملكية الفكرية، وهو مخصص حصرياً للإدارة العليا والشركاء المعتمدين. لا يتم تحميل أي بيانات من هذا القسم للمستخدمين غير المخولين.'
-                : 'ELSO research and economic studies are protected by intellectual property rights and reserved exclusively for Super Admin and approved partners. No study data is loaded for unauthorized users.'}
+                ? 'محتوى قسم «الدراسات والنموذج المالي» مخصص حصرياً للإدارة العليا ومسؤولي الإدارة المالية لإدارة المحاسبة، متابعة العمولات، رسوم الاعتماد، وإدخال الإيرادات والمصاريف.'
+                : 'Studies & Financial Model content is reserved exclusively for Senior Admin and Financial Management for accounting, commissions, accreditation fees, and ledger entry.'}
             </p>
           </div>
 
@@ -106,8 +106,8 @@ export const StudiesProtectedModal: React.FC<StudiesProtectedModalProps> = ({
                 <LogIn className="w-3.5 h-3.5 shrink-0" />
                 <span>
                   {isAr
-                    ? 'هل أنت شريك معتمد أو من فريق الإدارة؟ سجل الدخول'
-                    : 'Approved partner or admin? Sign in'}
+                    ? 'مسؤول إدارة مالية أو من الإدارة العليا؟ سجل الدخول برمز الصلاحية'
+                    : 'Financial Management or Senior Admin? Sign in with access code'}
                 </span>
               </button>
             </div>

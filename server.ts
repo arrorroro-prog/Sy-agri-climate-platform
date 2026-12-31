@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -8,6 +8,10 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Load .env first, then .env.local (without overriding already injected runtime secrets)
+dotenv.config({ path: path.resolve(__dirname, '.env'), override: false });
+dotenv.config({ path: path.resolve(__dirname, '.env.local'), override: false });
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -150,6 +154,151 @@ function verifyPortalToken(
   } catch {
     return null;
   }
+}
+
+interface FinancialModelEntry {
+  id: string;
+  recordType: 'income' | 'expense';
+  category:
+    | 'pharmacy_subscription'
+    | 'merchant_subscription'
+    | 'solar_commission'
+    | 'irrigation_commission'
+    | 'accreditation_fee'
+    | 'operating_expense'
+    | 'marketer_allowance'
+    | 'other_income'
+    | 'other_expense';
+  title: string;
+  amount: number;
+  currency: 'USD' | 'SYP';
+  recordDate: string;
+  notes: string;
+  createdByCategory: 'admin' | 'studies_partner';
+  createdAt: string;
+}
+
+interface BaseCommissionRates {
+  merchantPct: number;
+  solarPct: number;
+  irrigationPct: number;
+  pharmacyPct: number;
+  accreditationFeeUsd: number;
+  updatedAt: string;
+  updatedByCategory: 'admin' | 'system';
+}
+
+interface FinancialModelStore {
+  entries: FinancialModelEntry[];
+  baseCommissions: BaseCommissionRates;
+}
+
+const FINANCIAL_STORE_DIR = path.resolve(__dirname, '.data');
+const FINANCIAL_STORE_PATH = path.join(FINANCIAL_STORE_DIR, 'financial-model.json');
+
+const ALLOWED_FINANCIAL_CATEGORIES = new Set<FinancialModelEntry['category']>([
+  'pharmacy_subscription',
+  'merchant_subscription',
+  'solar_commission',
+  'irrigation_commission',
+  'accreditation_fee',
+  'operating_expense',
+  'marketer_allowance',
+  'other_income',
+  'other_expense',
+]);
+
+function defaultFinancialStore(): FinancialModelStore {
+  return {
+    entries: [],
+    baseCommissions: {
+      merchantPct: 3,
+      solarPct: 4,
+      irrigationPct: 4,
+      pharmacyPct: 5,
+      accreditationFeeUsd: 25,
+      updatedAt: new Date().toISOString(),
+      updatedByCategory: 'system',
+    },
+  };
+}
+
+function readFinancialStore(): FinancialModelStore {
+  try {
+    if (!fs.existsSync(FINANCIAL_STORE_PATH)) {
+      return defaultFinancialStore();
+    }
+    const raw = fs.readFileSync(FINANCIAL_STORE_PATH, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<FinancialModelStore>;
+    const defaults = defaultFinancialStore();
+    return {
+      entries: Array.isArray(parsed.entries) ? parsed.entries : [],
+      baseCommissions: {
+        ...defaults.baseCommissions,
+        ...(parsed.baseCommissions || {}),
+      },
+    };
+  } catch {
+    return defaultFinancialStore();
+  }
+}
+
+function writeFinancialStore(store: FinancialModelStore): void {
+  if (!fs.existsSync(FINANCIAL_STORE_DIR)) {
+    fs.mkdirSync(FINANCIAL_STORE_DIR, { recursive: true });
+  }
+  const tmpPath = `${FINANCIAL_STORE_PATH}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+  fs.renameSync(tmpPath, FINANCIAL_STORE_PATH);
+}
+
+function extractPortalAuth(req: express.Request) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) return null;
+  return verifyPortalToken(token);
+}
+
+function cleanEnvValue(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+// Preview/development-only fallback codes (strictly disabled when NODE_ENV === 'production')
+const PREVIEW_FALLBACK_CODES: Record<PortalCategory, string> = {
+  admin: 'ELSO-ADMIN-2027-SY',
+  climate_analyst: 'ELSO-DATA-901',
+  agronomy_specialist: 'ELSO-AGRI-902',
+  solar_specialist: 'ELSO-SOLAR-903',
+  studies_partner: 'ELSO-STUDY-904',
+};
+
+function getEnvAdminCode(): string {
+  return cleanEnvValue(process.env.ELSO_ADMIN_ACCESS_CODE);
+}
+
+function getExpectedAdminCode(): string {
+  const envCode = getEnvAdminCode();
+  if (envCode) return envCode;
+  if (!IS_PROD) return PREVIEW_FALLBACK_CODES.admin;
+  return '';
+}
+
+function getExpectedSpecialistCode(category: Exclude<PortalCategory, 'admin'>): string {
+  const envCode =
+    category === 'studies_partner'
+      ? cleanEnvValue(process.env.ELSO_FINANCIAL_ACCESS_CODE) ||
+        cleanEnvValue(process.env.ELSO_CLAIM_CODE_STUDIES)
+      : cleanEnvValue(process.env[CATEGORY_ENV_MAP[category]]);
+  if (envCode) return envCode;
+  if (!IS_PROD) return PREVIEW_FALLBACK_CODES[category];
+  return '';
 }
 
 type BroadcastLang = 'ar' | 'en';
@@ -633,28 +782,26 @@ async function startServer(): Promise<void> {
 
   // Authorized Admin & Accredited Specialist Portal API
   app.get('/api/access-portal/status', (_req, res) => {
-    const envAdminSet = Boolean((process.env.ELSO_ADMIN_ACCESS_CODE || '').trim());
-    const adminConfigured = envAdminSet || Boolean(bootstrappedAdminHash);
+    const adminConfigured = Boolean(getExpectedAdminCode()) || Boolean(bootstrappedAdminHash);
     res.json({
       adminConfigured,
       specialistCodesConfigured: {
-        climate_analyst: Boolean((process.env.ELSO_CLAIM_CODE_CLIMATE || '').trim()),
-        agronomy_specialist: Boolean((process.env.ELSO_CLAIM_CODE_AGRONOMY || '').trim()),
-        solar_specialist: Boolean((process.env.ELSO_CLAIM_CODE_SOLAR || '').trim()),
-        studies_partner: Boolean((process.env.ELSO_CLAIM_CODE_STUDIES || '').trim()),
+        climate_analyst: Boolean(getExpectedSpecialistCode('climate_analyst')),
+        agronomy_specialist: Boolean(getExpectedSpecialistCode('agronomy_specialist')),
+        solar_specialist: Boolean(getExpectedSpecialistCode('solar_specialist')),
+        studies_partner: Boolean(getExpectedSpecialistCode('studies_partner')),
       },
     });
   });
 
-  // One-time first-run setup for Admin Access Code ONLY when ELSO_ADMIN_ACCESS_CODE is unset
+  // One-time first-run setup for Admin Access Code ONLY when no env/preview code is active
   app.post('/api/access-portal/bootstrap-admin', (req, res) => {
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
     if (isPortalRateLimited(ip)) {
       res.status(429).json({ ok: false, reason: 'RATE_LIMITED' });
       return;
     }
-    const envAdminCode = (process.env.ELSO_ADMIN_ACCESS_CODE || '').trim();
-    if (envAdminCode || bootstrappedAdminHash) {
+    if (getExpectedAdminCode() || bootstrappedAdminHash) {
       res.status(409).json({ ok: false, reason: 'ALREADY_CONFIGURED' });
       return;
     }
@@ -687,15 +834,20 @@ async function startServer(): Promise<void> {
     }
 
     if (category === 'admin') {
-      const envAdminCode = (process.env.ELSO_ADMIN_ACCESS_CODE || '').trim();
+      const envAdminCode = getEnvAdminCode();
+      const expectedAdminCode = getExpectedAdminCode();
       const matched = envAdminCode
         ? safeCompareStrings(rawCode, envAdminCode)
-        : verifyBootstrappedAdmin(rawCode);
+        : bootstrappedAdminHash
+          ? verifyBootstrappedAdmin(rawCode)
+          : expectedAdminCode
+            ? safeCompareStrings(rawCode, expectedAdminCode)
+            : false;
       if (!matched) {
         recordPortalFailure(ip);
         res.status(401).json({
           ok: false,
-          reason: envAdminCode || bootstrappedAdminHash ? 'INVALID_CODE' : 'NOT_CONFIGURED',
+          reason: expectedAdminCode || bootstrappedAdminHash ? 'INVALID_CODE' : 'NOT_CONFIGURED',
         });
         return;
       }
@@ -705,8 +857,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const envKey = CATEGORY_ENV_MAP[category];
-    const expectedCode = (process.env[envKey] || '').trim();
+    const expectedCode = getExpectedSpecialistCode(category);
     if (!expectedCode) {
       res.status(503).json({ ok: false, reason: 'CLAIM_CODE_NOT_CONFIGURED' });
       return;
@@ -722,14 +873,148 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/access-portal/session-check', (req, res) => {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const verified = verifyPortalToken(token);
+    const verified = extractPortalAuth(req);
     if (!verified) {
       res.status(401).json({ ok: false });
       return;
     }
     res.json({ ok: true, ...verified });
+  });
+
+  // Financial Model Operations API (Strictly gated to admin & studies_partner/Financial Management)
+  app.get('/api/financial-model/state', (req, res) => {
+    const verified = extractPortalAuth(req);
+    if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
+      res.status(403).json({ ok: false, reason: 'FORBIDDEN' });
+      return;
+    }
+    const store = readFinancialStore();
+    res.json({
+      ok: true,
+      entries: store.entries,
+      baseCommissions: store.baseCommissions,
+      canEditBaseCommissions: verified.category === 'admin',
+    });
+  });
+
+  app.post('/api/financial-model/entries', (req, res) => {
+    const verified = extractPortalAuth(req);
+    if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
+      res.status(403).json({ ok: false, reason: 'FORBIDDEN' });
+      return;
+    }
+
+    const recordType = req.body?.recordType;
+    const category = req.body?.category;
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 160) : '';
+    const amount = Number(req.body?.amount);
+    const currency = req.body?.currency;
+    const recordDate =
+      typeof req.body?.recordDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.recordDate.trim())
+        ? req.body.recordDate.trim()
+        : new Date().toISOString().slice(0, 10);
+    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 400) : '';
+
+    if (
+      (recordType !== 'income' && recordType !== 'expense') ||
+      !ALLOWED_FINANCIAL_CATEGORIES.has(category) ||
+      title.length < 2 ||
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      amount > 100_000_000 ||
+      (currency !== 'USD' && currency !== 'SYP')
+    ) {
+      res.status(400).json({ ok: false, reason: 'INVALID_ENTRY' });
+      return;
+    }
+
+    const store = readFinancialStore();
+    const newEntry: FinancialModelEntry = {
+      id: `fm_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+      recordType,
+      category,
+      title,
+      amount: Math.round(amount * 100) / 100,
+      currency,
+      recordDate,
+      notes,
+      createdByCategory: verified.category,
+      createdAt: new Date().toISOString(),
+    };
+    store.entries.unshift(newEntry);
+    if (store.entries.length > 1000) {
+      store.entries = store.entries.slice(0, 1000);
+    }
+    writeFinancialStore(store);
+    res.status(201).json({ ok: true, entry: newEntry });
+  });
+
+  app.delete('/api/financial-model/entries/:id', (req, res) => {
+    const verified = extractPortalAuth(req);
+    if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
+      res.status(403).json({ ok: false, reason: 'FORBIDDEN' });
+      return;
+    }
+    const targetId = String(req.params.id || '').trim();
+    if (!targetId) {
+      res.status(400).json({ ok: false, reason: 'INVALID_ID' });
+      return;
+    }
+    const store = readFinancialStore();
+    const target = store.entries.find((e) => e.id === targetId);
+    if (!target) {
+      res.status(404).json({ ok: false, reason: 'NOT_FOUND' });
+      return;
+    }
+    if (verified.category === 'studies_partner' && target.createdByCategory === 'admin') {
+      res.status(403).json({ ok: false, reason: 'ADMIN_ENTRY_LOCKED' });
+      return;
+    }
+    store.entries = store.entries.filter((e) => e.id !== targetId);
+    writeFinancialStore(store);
+    res.json({ ok: true, deletedId: targetId });
+  });
+
+  // Base Commission Rates: STRICTLY Senior Admin ONLY
+  app.put('/api/financial-model/commissions', (req, res) => {
+    const verified = extractPortalAuth(req);
+    if (!verified || verified.category !== 'admin') {
+      res.status(403).json({ ok: false, reason: 'SUPER_ADMIN_ONLY' });
+      return;
+    }
+
+    const merchantPct = Number(req.body?.merchantPct);
+    const solarPct = Number(req.body?.solarPct);
+    const irrigationPct = Number(req.body?.irrigationPct);
+    const pharmacyPct = Number(req.body?.pharmacyPct);
+    const accreditationFeeUsd = Number(req.body?.accreditationFeeUsd);
+
+    const isValidPct = (n: number) => Number.isFinite(n) && n >= 0 && n <= 50;
+    if (
+      !isValidPct(merchantPct) ||
+      !isValidPct(solarPct) ||
+      !isValidPct(irrigationPct) ||
+      !isValidPct(pharmacyPct) ||
+      !Number.isFinite(accreditationFeeUsd) ||
+      accreditationFeeUsd < 0 ||
+      accreditationFeeUsd > 50_000
+    ) {
+      res.status(400).json({ ok: false, reason: 'INVALID_RATES' });
+      return;
+    }
+
+    const store = readFinancialStore();
+    store.baseCommissions = {
+      merchantPct: Math.round(merchantPct * 100) / 100,
+      solarPct: Math.round(solarPct * 100) / 100,
+      irrigationPct: Math.round(irrigationPct * 100) / 100,
+      pharmacyPct: Math.round(pharmacyPct * 100) / 100,
+      accreditationFeeUsd: Math.round(accreditationFeeUsd * 100) / 100,
+      updatedAt: new Date().toISOString(),
+      updatedByCategory: 'admin',
+    };
+    writeFinancialStore(store);
+    res.json({ ok: true, baseCommissions: store.baseCommissions });
   });
 
   if (IS_PROD) {

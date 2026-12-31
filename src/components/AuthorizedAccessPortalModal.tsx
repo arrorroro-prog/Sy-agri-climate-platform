@@ -80,10 +80,12 @@ export const PORTAL_CATEGORY_OPTIONS: CategoryOption[] = [
   },
   {
     value: 'studies_partner',
-    labelAr: 'شريك دراسات',
-    labelEn: 'Studies Partner',
-    unlockSummaryAr: 'تفتح قسم الدراسات فقط',
-    unlockSummaryEn: 'Unlocks Studies only',
+    labelAr: 'الإدارة المالية (Financial Management)',
+    labelEn: 'Financial Management',
+    unlockSummaryAr:
+      'إدارة النموذج المالي، المحاسبة، متابعة العمولات ورسوم الاعتماد — يفتح قسم «الدراسات والنموذج المالي» تلقائياً',
+    unlockSummaryEn:
+      'Manage financial model, accounting, commission tracking, and accreditation fees — opens Studies & Financial Model',
   },
 ];
 
@@ -168,6 +170,8 @@ export const AuthorizedAccessPortalModal: React.FC<AuthorizedAccessPortalModalPr
   if (!isOpen) return null;
 
   const isAdminCategory = category === 'admin';
+  const isFinancialCategory = category === 'studies_partner';
+  const usesAccessCodeLabel = isAdminCategory || isFinancialCategory;
   const needsAdminBootstrap = isAdminCategory && portalStatus !== null && !portalStatus.adminConfigured;
   const selectedOption =
     PORTAL_CATEGORY_OPTIONS.find((opt) => opt.value === category) || PORTAL_CATEGORY_OPTIONS[0];
@@ -254,7 +258,7 @@ export const AuthorizedAccessPortalModal: React.FC<AuthorizedAccessPortalModalPr
 
     if (trimmed.length < 4) {
       setErrorMsg(
-        isAdminCategory
+        usesAccessCodeLabel
           ? isAr
             ? 'يرجى إدخال رمز الصلاحية بشكل صحيح.'
             : 'Please enter a valid access code.'
@@ -306,9 +310,13 @@ export const AuthorizedAccessPortalModal: React.FC<AuthorizedAccessPortalModalPr
               ? isAr
                 ? 'رمز الصلاحية غير صحيح. يرجى التحقق والمحاولة مجدداً.'
                 : 'Invalid admin access code. Please try again.'
-              : isAr
-                ? 'رمز اعتماد المطالبة غير صحيح أو لا يطابق الفئة المختارة.'
-                : 'Invalid claim code for the selected category.'
+              : isFinancialCategory
+                ? isAr
+                  ? 'رمز صلاحية الإدارة المالية غير صحيح. يرجى التحقق والمحاولة مجدداً.'
+                  : 'Invalid Financial Management access code.'
+                : isAr
+                  ? 'رمز اعتماد المطالبة غير صحيح أو لا يطابق الفئة المختارة.'
+                  : 'Invalid claim code for the selected category.'
           );
         }
         return;
@@ -467,7 +475,7 @@ export const AuthorizedAccessPortalModal: React.FC<AuthorizedAccessPortalModalPr
                 htmlFor="portal-access-code"
                 className="block text-xs font-extrabold text-[#052E1C]"
               >
-                {isAdminCategory
+                {usesAccessCodeLabel
                   ? needsAdminBootstrap
                     ? isAr
                       ? 'تعيين رمز الصلاحية الأولي'
@@ -495,9 +503,13 @@ export const AuthorizedAccessPortalModal: React.FC<AuthorizedAccessPortalModalPr
                       ? isAr
                         ? 'أدخل رمز صلاحية الإدارة العليا'
                         : 'Enter senior admin access code'
-                      : isAr
-                        ? 'أدخل رمز اعتماد المطالبة المعتمد'
-                        : 'Enter your accredited claim code'
+                      : isFinancialCategory
+                        ? isAr
+                          ? 'أدخل رمز صلاحية الإدارة المالية'
+                          : 'Enter Financial Management access code'
+                        : isAr
+                          ? 'أدخل رمز اعتماد المطالبة المعتمد'
+                          : 'Enter your accredited claim code'
                   }
                   className="w-full h-11 rounded-xl border border-[#052E1C]/20 bg-white ps-10 pe-10 text-sm font-semibold text-[#052E1C] focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
                 />
@@ -512,7 +524,7 @@ export const AuthorizedAccessPortalModal: React.FC<AuthorizedAccessPortalModalPr
               </div>
 
               {/* Exact Required Helper Note for Specialist Claim Code */}
-              {!isAdminCategory && (
+              {!usesAccessCodeLabel && (
                 <p className="text-[11px] font-semibold text-[#052E1C]/75 leading-relaxed pt-0.5">
                   يُصدر رمز اعتماد المطالبة تلقائياً بعد إتمام رسوم الاعتماد وتوثيق الملف
                 </p>

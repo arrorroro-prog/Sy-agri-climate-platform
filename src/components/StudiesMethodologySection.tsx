@@ -19,11 +19,17 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import { Language } from '../types';
+import { FinancialRecord, Language } from '../types';
+import { PortalAccessGrant } from './AuthorizedAccessPortalModal';
+import { FinancialModelOperationsPanel } from './FinancialModelOperationsPanel';
 
 interface StudiesMethodologySectionProps {
   lang: Language;
   onBackToHome?: () => void;
+  portalGrant?: PortalAccessGrant | null;
+  isSuperAdmin?: boolean;
+  firestoreFinancialRecords?: FinancialRecord[];
+  onRequestAdminPortal?: () => void;
 }
 
 type PillarId = 'agile' | 'governance' | 'costs' | 'quality' | 'roadmap';
@@ -31,6 +37,10 @@ type PillarId = 'agile' | 'governance' | 'costs' | 'quality' | 'roadmap';
 export const StudiesMethodologySection: React.FC<StudiesMethodologySectionProps> = ({
   lang,
   onBackToHome,
+  portalGrant = null,
+  isSuperAdmin = false,
+  firestoreFinancialRecords = [],
+  onRequestAdminPortal,
 }) => {
   const isAr = lang === 'ar';
 
@@ -367,8 +377,8 @@ export const StudiesMethodologySection: React.FC<StudiesMethodologySectionProps>
             <BookOpen className="w-3.5 h-3.5 shrink-0" />
             <span>
               {isAr
-                ? 'الدراسات والمنهجية المتقدمة · إطار العمل العلمي والمالي'
-                : 'Studies & Methodology · Scientific & Financial Framework'}
+                ? 'الدراسات والنموذج المالي · إطار العمل العلمي والمحاسبي'
+                : 'Studies & Financial Model · Scientific & Accounting Framework'}
             </span>
           </div>
 
@@ -449,6 +459,15 @@ export const StudiesMethodologySection: React.FC<StudiesMethodologySectionProps>
           </div>
         </div>
       </div>
+
+      {/* Interactive Financial Operations & Base Commission Control Panel */}
+      <FinancialModelOperationsPanel
+        lang={lang}
+        portalGrant={portalGrant}
+        isSuperAdmin={isSuperAdmin}
+        firestoreFinancialRecords={firestoreFinancialRecords}
+        onRequestAdminPortal={onRequestAdminPortal}
+      />
 
       {/* 3 Core Scientific & Economic Classification Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

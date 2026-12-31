@@ -2315,8 +2315,8 @@ function MainPlatform() {
       },
       {
         id: 'studies',
-        labelAr: 'الدراسات',
-        labelEn: 'Studies',
+        labelAr: 'الدراسات والنموذج المالي',
+        labelEn: 'Studies & Financial Model',
         icon: canAccessStudies ? (
           <BookOpen className="w-4 h-4 shrink-0" />
         ) : (
@@ -2793,8 +2793,8 @@ function MainPlatform() {
                               : 'Solar ELSO (protected for admin, solar companies & accredited engineers)'
                             : isLockedStudiesTab
                               ? lang === 'ar'
-                                ? 'الدراسات (قسم محمي ومخصص للشركاء والإدارة)'
-                                : 'Studies (protected section for partners & admin)'
+                                ? 'الدراسات والنموذج المالي (قسم محمي ومخصص للإدارة العليا والإدارة المالية)'
+                                : 'Studies & Financial Model (protected for Senior Admin & Financial Management)'
                               : undefined
                     }
                     onClick={() => navigateToTab(tab.id)}
@@ -3246,6 +3246,14 @@ function MainPlatform() {
                 >
                   <StudiesMethodologySection
                     lang={lang}
+                    portalGrant={portalGrant && portalGrant.expiresAt > Date.now() ? portalGrant : null}
+                    isSuperAdmin={isSuperAdmin}
+                    firestoreFinancialRecords={financialRecords}
+                    onRequestAdminPortal={() => {
+                      portalRequestedTabRef.current = 'studies';
+                      setPortalDefaultCategory('admin');
+                      setPortalModalOpen(true);
+                    }}
                     onBackToHome={() => {
                       navigateToTab('overview');
                       window.scrollTo({ top: 0, behavior: 'smooth' });
