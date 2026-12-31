@@ -120,6 +120,14 @@ import { HomeAudioBriefingCard } from './components/HomeAudioBriefingCard';
 import { FeaturedPartnerBanner } from './components/FeaturedPartnerBanner';
 import { B2BSupplyCard } from './components/B2BSupplyCard';
 import { StudiesProtectedModal } from './components/StudiesProtectedModal';
+import { ClimateProtectedModal } from './components/ClimateProtectedModal';
+import { AgronomyProtectedModal } from './components/AgronomyProtectedModal';
+import { SolarProtectedModal } from './components/SolarProtectedModal';
+import {
+  AuthorizedAccessPortalModal,
+  PortalAccessGrant,
+  PortalCategory,
+} from './components/AuthorizedAccessPortalModal';
 const StudiesMethodologySection = React.lazy(() =>
   import('./components/StudiesMethodologySection').then((m) => ({
     default: m.StudiesMethodologySection,
@@ -353,6 +361,15 @@ function MainPlatform() {
   const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
   const [partnerPackagesOpen, setPartnerPackagesOpen] = useState(false);
   const [studiesBlockedModalOpen, setStudiesBlockedModalOpen] = useState(false);
+  const [climateBlockedModalOpen, setClimateBlockedModalOpen] = useState(false);
+  const [agronomyBlockedModalOpen, setAgronomyBlockedModalOpen] = useState(false);
+  const [solarBlockedModalOpen, setSolarBlockedModalOpen] = useState(false);
+  const [portalModalOpen, setPortalModalOpen] = useState(false);
+  const [portalDefaultCategory, setPortalDefaultCategory] = useState<PortalCategory>('admin');
+  const [portalGrant, setPortalGrant] = useState<PortalAccessGrant | null>(null);
+  const portalRequestedTabRef = useRef<'climate' | 'agronomy' | 'solar' | 'studies' | null>(null);
+  const pendingAgronomyOpenRef = useRef(false);
+  const pendingSolarOpenRef = useRef(false);
   const [chatPrefillTopic, setChatPrefillTopic] = useState<'agronomy' | 'market' | 'support'>(
     'agronomy'
   );
@@ -397,20 +414,44 @@ function MainPlatform() {
 
   const hasApprovedEngineerOrPharmacy =
     approvedRole?.role === 'engineer' || approvedRole?.role === 'pharmacy';
+  const hasApprovedSolarOrEngineer =
+    approvedRole?.role === 'solar_provider' || approvedRole?.role === 'engineer';
   const isDataEntryRole = approvedRole?.role === 'data_entry';
   const isAgronomyLeadRole = approvedRole?.role === 'agronomy_lead';
   const isMarketingRole = approvedRole?.role === 'marketing';
   const isInternalStaffRole =
     isDataEntryRole || isAgronomyLeadRole || isMarketingRole;
 
+  const hasPortalClimate = Boolean(
+    portalGrant && portalGrant.expiresAt > Date.now() && portalGrant.grantedTabs.includes('climate')
+  );
+  const hasPortalAgronomy = Boolean(
+    portalGrant && portalGrant.expiresAt > Date.now() && portalGrant.grantedTabs.includes('agronomy')
+  );
+  const hasPortalSolar = Boolean(
+    portalGrant && portalGrant.expiresAt > Date.now() && portalGrant.grantedTabs.includes('solar')
+  );
+  const hasPortalStudies = Boolean(
+    portalGrant && portalGrant.expiresAt > Date.now() && portalGrant.grantedTabs.includes('studies')
+  );
+
+  const canAccessClimate = hasPortalClimate || (Boolean(user) && isSuperAdmin);
+
+  const canAccessAgronomy =
+    hasPortalAgronomy || (Boolean(user) && (isSuperAdmin || hasApprovedEngineerOrPharmacy));
+
+  const canAccessSolar =
+    hasPortalSolar || (Boolean(user) && (isSuperAdmin || hasApprovedSolarOrEngineer));
+
   const canAccessStudies =
-    Boolean(user) &&
-    (isSuperAdmin ||
-      Boolean(
-        approvedRole &&
-          approvedRole.role !== 'farmer' &&
-          approvedRole.role !== 'farmland'
-      ));
+    hasPortalStudies ||
+    (Boolean(user) &&
+      (isSuperAdmin ||
+        Boolean(
+          approvedRole &&
+            approvedRole.role !== 'farmer' &&
+            approvedRole.role !== 'farmland'
+        )));
 
   const activeRole: PlatformRole = useMemo(() => {
     if (!user) return 'farmer';
@@ -1942,20 +1983,21 @@ function MainPlatform() {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const clearStudiesFromUrl = () => {
+  const clearTabFromUrl = (tabSlug: 'studies' | 'climate' | 'agronomy' | 'solar') => {
     try {
       const url = new URL(window.location.href);
       let changed = false;
-      if (url.searchParams.get('tab') === 'studies') {
+      if (url.searchParams.get('tab') === tabSlug) {
         url.searchParams.delete('tab');
         changed = true;
       }
-      if (url.hash.toLowerCase() === '#studies') {
+      if (url.hash.toLowerCase() === `#${tabSlug}`) {
         url.hash = '';
         changed = true;
       }
-      if (/\/studies\/?$/i.test(url.pathname)) {
-        url.pathname = url.pathname.replace(/\/studies\/?$/i, '/') || '/';
+      const slugRegex = new RegExp(`\\/${tabSlug}\\/?$`, 'i');
+      if (slugRegex.test(url.pathname)) {
+        url.pathname = url.pathname.replace(slugRegex, '/') || '/';
         changed = true;
       }
       if (changed) {
@@ -1971,8 +2013,29 @@ function MainPlatform() {
       setActiveMainTab('overview');
       return;
     }
+    if (tab === 'climate' && !canAccessClimate) {
+      clearTabFromUrl('climate');
+      setActiveMainTab('overview');
+      setClimateBlockedModalOpen(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (tab === 'agronomy' && !canAccessAgronomy) {
+      clearTabFromUrl('agronomy');
+      setActiveMainTab('overview');
+      setAgronomyBlockedModalOpen(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (tab === 'solar' && !canAccessSolar) {
+      clearTabFromUrl('solar');
+      setActiveMainTab('overview');
+      setSolarBlockedModalOpen(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (tab === 'studies' && !canAccessStudies) {
-      clearStudiesFromUrl();
+      clearTabFromUrl('studies');
       setActiveMainTab('overview');
       setStudiesBlockedModalOpen(true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2102,6 +2165,8 @@ function MainPlatform() {
     setMyRegsLoadedUid(null);
     setApprovedRoleLoadedUid(null);
     setChatOpen(false);
+    setPortalGrant(null);
+    portalRequestedTabRef.current = null;
     await logoutUser();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -2210,19 +2275,31 @@ function MainPlatform() {
         id: 'climate',
         labelAr: 'التحليل المناخي والأمطار',
         labelEn: 'Climate & Rain',
-        icon: <CloudRain className="w-4 h-4 shrink-0" />,
+        icon: canAccessClimate ? (
+          <CloudRain className="w-4 h-4 shrink-0" />
+        ) : (
+          <Lock className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+        ),
       },
       {
         id: 'agronomy',
         labelAr: 'الزراعة والتسميد والصيدلية',
         labelEn: 'Agronomy, Fertilizer & Pharmacy',
-        icon: <Sprout className="w-4 h-4 shrink-0" />,
+        icon: canAccessAgronomy ? (
+          <Sprout className="w-4 h-4 shrink-0" />
+        ) : (
+          <Lock className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+        ),
       },
       {
         id: 'solar',
         labelAr: 'الطاقة الشمسية ELSO',
         labelEn: 'Solar ELSO',
-        icon: <Sun className="w-4 h-4 shrink-0" />,
+        icon: canAccessSolar ? (
+          <Sun className="w-4 h-4 shrink-0" />
+        ) : (
+          <Lock className="w-3.5 h-3.5 shrink-0 text-amber-700" />
+        ),
       },
       {
         id: 'exchange',
@@ -2270,7 +2347,7 @@ function MainPlatform() {
     return activeRole === 'farmer' || activeRole === 'data_entry'
       ? allTabs.filter((tab) => tab.id !== 'data_admin')
       : allTabs;
-  }, [activeRole, isSuperAdmin, canAccessStudies]);
+  }, [activeRole, isSuperAdmin, canAccessStudies, canAccessClimate, canAccessAgronomy, canAccessSolar]);
 
   useEffect(() => {
     if (
@@ -2279,8 +2356,35 @@ function MainPlatform() {
     ) {
       setActiveMainTab(activeRole === 'data_entry' ? 'market' : 'overview');
     }
+    if (activeMainTab === 'climate' && !canAccessClimate) {
+      setActiveMainTab('overview');
+    }
+    if (activeMainTab === 'agronomy' && !canAccessAgronomy) {
+      setActiveMainTab('overview');
+    }
+    if (activeMainTab === 'solar' && !canAccessSolar) {
+      setActiveMainTab('overview');
+    }
     if (activeMainTab === 'studies' && !canAccessStudies) {
       setActiveMainTab('overview');
+    }
+    if (pendingAgronomyOpenRef.current && authReady && user) {
+      if (canAccessAgronomy && !requiresMandatoryRegistration) {
+        pendingAgronomyOpenRef.current = false;
+        setAgronomyBlockedModalOpen(false);
+        setActiveMainTab('agronomy');
+      } else if (isSuperAdmin || firestoreOnline !== true || approvedRoleLoadedUid === user.uid) {
+        pendingAgronomyOpenRef.current = false;
+      }
+    }
+    if (pendingSolarOpenRef.current && authReady && user) {
+      if (canAccessSolar && !requiresMandatoryRegistration) {
+        pendingSolarOpenRef.current = false;
+        setSolarBlockedModalOpen(false);
+        setActiveMainTab('solar');
+      } else if (isSuperAdmin || firestoreOnline !== true || approvedRoleLoadedUid === user.uid) {
+        pendingSolarOpenRef.current = false;
+      }
     }
     if (requiresMandatoryRegistration) {
       if (activeMainTab !== 'overview') {
@@ -2290,18 +2394,77 @@ function MainPlatform() {
         setChatOpen(false);
       }
     }
-  }, [activeRole, activeMainTab, canAccessStudies, requiresMandatoryRegistration, chatOpen]);
+  }, [
+    activeRole,
+    activeMainTab,
+    canAccessStudies,
+    canAccessClimate,
+    canAccessAgronomy,
+    canAccessSolar,
+    requiresMandatoryRegistration,
+    chatOpen,
+    authReady,
+    user,
+    isSuperAdmin,
+    firestoreOnline,
+    approvedRoleLoadedUid,
+  ]);
 
-  // Guard direct URL access (?tab=studies, #studies, or /studies) once auth & role state settle
+  // Guard direct URL access for protected tabs (climate, agronomy, solar, studies) once auth & role state settle
   useEffect(() => {
     if (!authReady) return;
     if (user && !isSuperAdmin && firestoreOnline === true && approvedRoleLoadedUid !== user.uid) {
       return;
     }
 
-    const checkStudiesUrlAccess = () => {
+    const checkProtectedUrlAccess = () => {
       try {
         const url = new URL(window.location.href);
+        const wantsClimate =
+          url.searchParams.get('tab') === 'climate' ||
+          url.hash.toLowerCase() === '#climate' ||
+          /\/climate\/?$/i.test(url.pathname);
+        if (wantsClimate) {
+          if (canAccessClimate && !requiresMandatoryRegistration) {
+            setActiveMainTab('climate');
+          } else {
+            clearTabFromUrl('climate');
+            setActiveMainTab('overview');
+            setClimateBlockedModalOpen(true);
+          }
+          return;
+        }
+
+        const wantsAgronomy =
+          url.searchParams.get('tab') === 'agronomy' ||
+          url.hash.toLowerCase() === '#agronomy' ||
+          /\/agronomy\/?$/i.test(url.pathname);
+        if (wantsAgronomy) {
+          if (canAccessAgronomy && !requiresMandatoryRegistration) {
+            setActiveMainTab('agronomy');
+          } else {
+            clearTabFromUrl('agronomy');
+            setActiveMainTab('overview');
+            setAgronomyBlockedModalOpen(true);
+          }
+          return;
+        }
+
+        const wantsSolar =
+          url.searchParams.get('tab') === 'solar' ||
+          url.hash.toLowerCase() === '#solar' ||
+          /\/solar\/?$/i.test(url.pathname);
+        if (wantsSolar) {
+          if (canAccessSolar && !requiresMandatoryRegistration) {
+            setActiveMainTab('solar');
+          } else {
+            clearTabFromUrl('solar');
+            setActiveMainTab('overview');
+            setSolarBlockedModalOpen(true);
+          }
+          return;
+        }
+
         const wantsStudies =
           url.searchParams.get('tab') === 'studies' ||
           url.hash.toLowerCase() === '#studies' ||
@@ -2311,7 +2474,7 @@ function MainPlatform() {
         if (canAccessStudies && !requiresMandatoryRegistration) {
           setActiveMainTab('studies');
         } else {
-          clearStudiesFromUrl();
+          clearTabFromUrl('studies');
           setActiveMainTab('overview');
           setStudiesBlockedModalOpen(true);
         }
@@ -2320,19 +2483,19 @@ function MainPlatform() {
       }
     };
 
-    checkStudiesUrlAccess();
-    window.addEventListener('hashchange', checkStudiesUrlAccess);
-    window.addEventListener('popstate', checkStudiesUrlAccess);
+    checkProtectedUrlAccess();
+    window.addEventListener('hashchange', checkProtectedUrlAccess);
+    window.addEventListener('popstate', checkProtectedUrlAccess);
     return () => {
-      window.removeEventListener('hashchange', checkStudiesUrlAccess);
-      window.removeEventListener('popstate', checkStudiesUrlAccess);
+      window.removeEventListener('hashchange', checkProtectedUrlAccess);
+      window.removeEventListener('popstate', checkProtectedUrlAccess);
     };
-  }, [authReady, user, isSuperAdmin, firestoreOnline, approvedRoleLoadedUid, canAccessStudies, requiresMandatoryRegistration]);
+  }, [authReady, user, isSuperAdmin, firestoreOnline, approvedRoleLoadedUid, canAccessStudies, canAccessClimate, canAccessAgronomy, canAccessSolar, requiresMandatoryRegistration]);
 
   const climateViewScope: 'overview' | 'climate' | 'none' =
     activeMainTab === 'overview'
       ? 'overview'
-      : activeMainTab === 'climate'
+      : activeMainTab === 'climate' && canAccessClimate
         ? 'climate'
         : 'none';
 
@@ -2411,6 +2574,12 @@ function MainPlatform() {
           )
         }
         onOpenPackages={() => setPartnerPackagesOpen(true)}
+        onOpenAccessPortal={() => {
+          portalRequestedTabRef.current = null;
+          setPortalDefaultCategory(portalGrant?.category || 'admin');
+          setPortalModalOpen(true);
+        }}
+        hasPortalAccess={Boolean(portalGrant && portalGrant.expiresAt > Date.now())}
       />
 
       <main className="flex-1 bg-gradient-to-b from-[#F3EFE6]/45 to-[#FBF9F5]">
@@ -2595,6 +2764,14 @@ function MainPlatform() {
               {mainTabs.map((tab) => {
                 const isActive = activeMainTab === tab.id;
                 const isLockedStudiesTab = tab.id === 'studies' && !canAccessStudies;
+                const isLockedClimateTab = tab.id === 'climate' && !canAccessClimate;
+                const isLockedAgronomyTab = tab.id === 'agronomy' && !canAccessAgronomy;
+                const isLockedSolarTab = tab.id === 'solar' && !canAccessSolar;
+                const isLockedTab =
+                  isLockedStudiesTab ||
+                  isLockedClimateTab ||
+                  isLockedAgronomyTab ||
+                  isLockedSolarTab;
                 return (
                   <button
                     key={tab.id}
@@ -2602,17 +2779,29 @@ function MainPlatform() {
                     role="tab"
                     aria-selected={isActive}
                     aria-label={
-                      isLockedStudiesTab
+                      isLockedClimateTab
                         ? lang === 'ar'
-                          ? 'الدراسات (قسم محمي ومخصص للشركاء والإدارة)'
-                          : 'Studies (protected section for partners & admin)'
-                        : undefined
+                          ? 'التحليل المناخي والأمطار (قسم تقني محمي ومخصص لمحللي وعلماء البيانات المعتمدين)'
+                          : 'Climate & Rainfall Analysis (protected technical section for authorized analysts)'
+                        : isLockedAgronomyTab
+                          ? lang === 'ar'
+                            ? 'الزراعة والتسميد والصيدلية (قسم محمي ومخصص للإدارة والمهندسين الزراعيين والصيادلة الزراعيين)'
+                            : 'Agronomy, Fertilization & Pharmacy (protected for admin, agricultural engineers & pharmacists)'
+                          : isLockedSolarTab
+                            ? lang === 'ar'
+                              ? 'الطاقة الشمسية ELSO (قسم محمي ومخصص للإدارة وشركات الطاقة والمهندسين الحاصلين على الاعتماد)'
+                              : 'Solar ELSO (protected for admin, solar companies & accredited engineers)'
+                            : isLockedStudiesTab
+                              ? lang === 'ar'
+                                ? 'الدراسات (قسم محمي ومخصص للشركاء والإدارة)'
+                                : 'Studies (protected section for partners & admin)'
+                              : undefined
                     }
                     onClick={() => navigateToTab(tab.id)}
                     className={`min-h-[40px] px-3 sm:px-3.5 py-2 rounded-xl text-xs sm:text-[13px] font-bold flex items-center gap-1.5 sm:gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                       isActive
                         ? 'gloss-emerald text-white shadow-sm'
-                        : isLockedStudiesTab
+                        : isLockedTab
                           ? 'bg-amber-50/75 text-[#052E1C]/85 hover:bg-amber-100/80 border border-amber-500/35'
                           : 'bg-[#F3EFE6]/70 text-[#052E1C]/80 hover:bg-[#F3EFE6] hover:text-[#052E1C] border border-[#052E1C]/10'
                     }`}
@@ -2858,7 +3047,7 @@ function MainPlatform() {
               )}
 
               {/* TAB 3: AGRONOMY, FERTILIZATION & PHARMACY (الزراعة والتسميد والصيدلية) */}
-              {activeMainTab === 'agronomy' && (
+              {activeMainTab === 'agronomy' && canAccessAgronomy && (
                 <div className="space-y-5">
                   <SmartFertilizationCard
                     lang={lang}
@@ -2897,7 +3086,7 @@ function MainPlatform() {
               )}
 
               {/* TAB 4: SOLAR ELSO (الطاقة الشمسية ELSO) */}
-              {activeMainTab === 'solar' && (
+              {activeMainTab === 'solar' && canAccessSolar && (
                 <div className="space-y-5">
                   <ElsoSizingEngine
                     lang={lang}
@@ -3404,7 +3593,136 @@ function MainPlatform() {
         }}
         onSignIn={() => {
           setStudiesBlockedModalOpen(false);
-          void handleSignIn();
+          portalRequestedTabRef.current = 'studies';
+          setPortalDefaultCategory('studies_partner');
+          setPortalModalOpen(true);
+        }}
+      />
+
+      <ClimateProtectedModal
+        lang={lang}
+        isOpen={climateBlockedModalOpen}
+        onClose={() => {
+          setClimateBlockedModalOpen(false);
+          setActiveMainTab('overview');
+        }}
+        onSignIn={() => {
+          setClimateBlockedModalOpen(false);
+          portalRequestedTabRef.current = 'climate';
+          setPortalDefaultCategory('climate_analyst');
+          setPortalModalOpen(true);
+        }}
+        onRequestAccess={() => {
+          setClimateBlockedModalOpen(false);
+          setActiveMainTab('overview');
+          openGuidedChat(
+            'support',
+            lang === 'ar'
+              ? 'طلب تصريح وصول إلى قسم التحليل المناخي والأمطار للمختصين'
+              : 'Request technical access to the Climate & Rainfall Analysis section',
+            'support_admin'
+          );
+        }}
+      />
+
+      <AgronomyProtectedModal
+        lang={lang}
+        isOpen={agronomyBlockedModalOpen}
+        isSignedIn={Boolean(user)}
+        onClose={() => {
+          pendingAgronomyOpenRef.current = false;
+          setAgronomyBlockedModalOpen(false);
+          setActiveMainTab('overview');
+        }}
+        onSignIn={() => {
+          pendingAgronomyOpenRef.current = false;
+          setAgronomyBlockedModalOpen(false);
+          portalRequestedTabRef.current = 'agronomy';
+          setPortalDefaultCategory('agronomy_specialist');
+          setPortalModalOpen(true);
+        }}
+        onRequestAccess={() => {
+          pendingAgronomyOpenRef.current = false;
+          setAgronomyBlockedModalOpen(false);
+          setActiveMainTab('overview');
+          openGuidedChat(
+            'agronomy',
+            lang === 'ar'
+              ? 'طلب اعتماد مهندس زراعي أو صيدلية زراعية للوصول إلى قسم الزراعة والتسميد والصيدلية'
+              : 'Request agricultural engineer or pharmacy accreditation for Agronomy & Fertilization',
+            'support_admin'
+          );
+        }}
+      />
+
+      <SolarProtectedModal
+        lang={lang}
+        isOpen={solarBlockedModalOpen}
+        isSignedIn={Boolean(user)}
+        onClose={() => {
+          pendingSolarOpenRef.current = false;
+          setSolarBlockedModalOpen(false);
+          setActiveMainTab('overview');
+        }}
+        onSignIn={() => {
+          pendingSolarOpenRef.current = false;
+          setSolarBlockedModalOpen(false);
+          portalRequestedTabRef.current = 'solar';
+          setPortalDefaultCategory('solar_specialist');
+          setPortalModalOpen(true);
+        }}
+        onRequestAccess={() => {
+          pendingSolarOpenRef.current = false;
+          setSolarBlockedModalOpen(false);
+          setActiveMainTab('overview');
+          openGuidedChat(
+            'support',
+            lang === 'ar'
+              ? 'طلب اعتماد شركة طاقة شمسية أو مهندس مختص للوصول إلى قسم الطاقة الشمسية ELSO'
+              : 'Request solar company or accredited engineer access for Solar ELSO',
+            'support_admin',
+            undefined,
+            'solar'
+          );
+        }}
+      />
+
+      <AuthorizedAccessPortalModal
+        lang={lang}
+        isOpen={portalModalOpen}
+        defaultCategory={portalDefaultCategory}
+        activeGrant={portalGrant && portalGrant.expiresAt > Date.now() ? portalGrant : null}
+        onClose={() => {
+          setPortalModalOpen(false);
+          portalRequestedTabRef.current = null;
+        }}
+        onAuthenticated={(grant) => {
+          setPortalGrant(grant);
+          setPortalModalOpen(false);
+          const requested = portalRequestedTabRef.current;
+          portalRequestedTabRef.current = null;
+          if (requested && grant.grantedTabs.includes(requested)) {
+            setActiveMainTab(requested);
+          } else if (grant.category === 'admin') {
+            setActiveMainTab('climate');
+          } else if (grant.grantedTabs.length > 0) {
+            setActiveMainTab(grant.grantedTabs[0]);
+          }
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onClearGrant={() => {
+          setPortalGrant(null);
+          portalRequestedTabRef.current = null;
+        }}
+        onRequestAccreditation={() => {
+          setPortalModalOpen(false);
+          portalRequestedTabRef.current = null;
+          setPartnerPackagesOpen(true);
+        }}
+        onGoogleAdminSignIn={() => {
+          setPortalModalOpen(false);
+          portalRequestedTabRef.current = null;
+          void handleSwitchRole('admin');
         }}
       />
 

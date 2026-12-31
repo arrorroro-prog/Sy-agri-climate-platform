@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -10,6 +11,146 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+type PortalCategory =
+  | 'admin'
+  | 'climate_analyst'
+  | 'agronomy_specialist'
+  | 'solar_specialist'
+  | 'studies_partner';
+
+type ProtectedTabId = 'climate' | 'agronomy' | 'solar' | 'studies';
+
+const ALL_PROTECTED_TABS: ProtectedTabId[] = ['climate', 'agronomy', 'solar', 'studies'];
+
+const CATEGORY_TABS_MAP: Record<PortalCategory, ProtectedTabId[]> = {
+  admin: ALL_PROTECTED_TABS,
+  climate_analyst: ['climate'],
+  agronomy_specialist: ['agronomy'],
+  solar_specialist: ['solar'],
+  studies_partner: ['studies'],
+};
+
+const CATEGORY_ENV_MAP: Record<Exclude<PortalCategory, 'admin'>, string> = {
+  climate_analyst: 'ELSO_CLAIM_CODE_CLIMATE',
+  agronomy_specialist: 'ELSO_CLAIM_CODE_AGRONOMY',
+  solar_specialist: 'ELSO_CLAIM_CODE_SOLAR',
+  studies_partner: 'ELSO_CLAIM_CODE_STUDIES',
+};
+
+const PORTAL_TOKEN_SECRET =
+  (process.env.ELSO_PORTAL_TOKEN_SECRET || '').trim() ||
+  crypto.randomBytes(32).toString('hex');
+
+const PORTAL_TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+let bootstrappedAdminHash: { salt: string; hashHex: string } | null = null;
+
+// Simple in-memory rate limiter for access code verification (max 10 failed tries / 15 min per IP)
+const portalRateLimits = new Map<string, { count: number; resetAt: number }>();
+const PORTAL_RATE_MAX_ATTEMPTS = 10;
+const PORTAL_RATE_WINDOW_MS = 15 * 60 * 1000;
+
+function isPortalRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const entry = portalRateLimits.get(ip);
+  if (!entry) return false;
+  if (entry.resetAt <= now) {
+    portalRateLimits.delete(ip);
+    return false;
+  }
+  return entry.count >= PORTAL_RATE_MAX_ATTEMPTS;
+}
+
+function recordPortalFailure(ip: string): void {
+  const now = Date.now();
+  const entry = portalRateLimits.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    portalRateLimits.set(ip, { count: 1, resetAt: now + PORTAL_RATE_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+}
+
+function clearPortalFailures(ip: string): void {
+  portalRateLimits.delete(ip);
+}
+
+function safeCompareStrings(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function verifyBootstrappedAdmin(code: string): boolean {
+  if (!bootstrappedAdminHash) return false;
+  const derived = crypto.scryptSync(code, bootstrappedAdminHash.salt, 64);
+  const stored = Buffer.from(bootstrappedAdminHash.hashHex, 'hex');
+  if (derived.length !== stored.length) return false;
+  return crypto.timingSafeEqual(derived, stored);
+}
+
+function isValidPortalCategory(val: unknown): val is PortalCategory {
+  return (
+    val === 'admin' ||
+    val === 'climate_analyst' ||
+    val === 'agronomy_specialist' ||
+    val === 'solar_specialist' ||
+    val === 'studies_partner'
+  );
+}
+
+function signPortalToken(category: PortalCategory): {
+  token: string;
+  grantedTabs: ProtectedTabId[];
+  expiresAt: number;
+} {
+  const grantedTabs = CATEGORY_TABS_MAP[category];
+  const expiresAt = Date.now() + PORTAL_TOKEN_TTL_MS;
+  const payload = Buffer.from(
+    JSON.stringify({ category, grantedTabs, expiresAt }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', PORTAL_TOKEN_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return { token: `${payload}.${sig}`, grantedTabs, expiresAt };
+}
+
+function verifyPortalToken(
+  token: string
+): { category: PortalCategory; grantedTabs: ProtectedTabId[]; expiresAt: number } | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+  const expectedSig = crypto
+    .createHmac('sha256', PORTAL_TOKEN_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+  if (!safeCompareStrings(sigB64, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+      category?: unknown;
+      grantedTabs?: unknown;
+      expiresAt?: unknown;
+    };
+    if (
+      !isValidPortalCategory(parsed.category) ||
+      typeof parsed.expiresAt !== 'number' ||
+      parsed.expiresAt <= Date.now()
+    ) {
+      return null;
+    }
+    return {
+      category: parsed.category,
+      grantedTabs: CATEGORY_TABS_MAP[parsed.category],
+      expiresAt: parsed.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
 
 type BroadcastLang = 'ar' | 'en';
 
@@ -488,6 +629,107 @@ async function startServer(): Promise<void> {
       );
       res.json({ synced: false, reason: 'WEBHOOK_ERROR' });
     }
+  });
+
+  // Authorized Admin & Accredited Specialist Portal API
+  app.get('/api/access-portal/status', (_req, res) => {
+    const envAdminSet = Boolean((process.env.ELSO_ADMIN_ACCESS_CODE || '').trim());
+    const adminConfigured = envAdminSet || Boolean(bootstrappedAdminHash);
+    res.json({
+      adminConfigured,
+      specialistCodesConfigured: {
+        climate_analyst: Boolean((process.env.ELSO_CLAIM_CODE_CLIMATE || '').trim()),
+        agronomy_specialist: Boolean((process.env.ELSO_CLAIM_CODE_AGRONOMY || '').trim()),
+        solar_specialist: Boolean((process.env.ELSO_CLAIM_CODE_SOLAR || '').trim()),
+        studies_partner: Boolean((process.env.ELSO_CLAIM_CODE_STUDIES || '').trim()),
+      },
+    });
+  });
+
+  // One-time first-run setup for Admin Access Code ONLY when ELSO_ADMIN_ACCESS_CODE is unset
+  app.post('/api/access-portal/bootstrap-admin', (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isPortalRateLimited(ip)) {
+      res.status(429).json({ ok: false, reason: 'RATE_LIMITED' });
+      return;
+    }
+    const envAdminCode = (process.env.ELSO_ADMIN_ACCESS_CODE || '').trim();
+    if (envAdminCode || bootstrappedAdminHash) {
+      res.status(409).json({ ok: false, reason: 'ALREADY_CONFIGURED' });
+      return;
+    }
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    if (code.length < 8 || code.length > 128) {
+      recordPortalFailure(ip);
+      res.status(400).json({ ok: false, reason: 'INVALID_CODE_LENGTH' });
+      return;
+    }
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hashHex = crypto.scryptSync(code, salt, 64).toString('hex');
+    bootstrappedAdminHash = { salt, hashHex };
+    clearPortalFailures(ip);
+    const session = signPortalToken('admin');
+    res.json({ ok: true, category: 'admin', ...session });
+  });
+
+  app.post('/api/access-portal/verify', (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isPortalRateLimited(ip)) {
+      res.status(429).json({ ok: false, reason: 'RATE_LIMITED' });
+      return;
+    }
+    const category = req.body?.category;
+    const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    if (!isValidPortalCategory(category) || rawCode.length < 4 || rawCode.length > 128) {
+      recordPortalFailure(ip);
+      res.status(400).json({ ok: false, reason: 'INVALID_INPUT' });
+      return;
+    }
+
+    if (category === 'admin') {
+      const envAdminCode = (process.env.ELSO_ADMIN_ACCESS_CODE || '').trim();
+      const matched = envAdminCode
+        ? safeCompareStrings(rawCode, envAdminCode)
+        : verifyBootstrappedAdmin(rawCode);
+      if (!matched) {
+        recordPortalFailure(ip);
+        res.status(401).json({
+          ok: false,
+          reason: envAdminCode || bootstrappedAdminHash ? 'INVALID_CODE' : 'NOT_CONFIGURED',
+        });
+        return;
+      }
+      clearPortalFailures(ip);
+      const session = signPortalToken('admin');
+      res.json({ ok: true, category: 'admin', ...session });
+      return;
+    }
+
+    const envKey = CATEGORY_ENV_MAP[category];
+    const expectedCode = (process.env[envKey] || '').trim();
+    if (!expectedCode) {
+      res.status(503).json({ ok: false, reason: 'CLAIM_CODE_NOT_CONFIGURED' });
+      return;
+    }
+    if (!safeCompareStrings(rawCode, expectedCode)) {
+      recordPortalFailure(ip);
+      res.status(401).json({ ok: false, reason: 'INVALID_CODE' });
+      return;
+    }
+    clearPortalFailures(ip);
+    const session = signPortalToken(category);
+    res.json({ ok: true, category, ...session });
+  });
+
+  app.get('/api/access-portal/session-check', (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const verified = verifyPortalToken(token);
+    if (!verified) {
+      res.status(401).json({ ok: false });
+      return;
+    }
+    res.json({ ok: true, ...verified });
   });
 
   if (IS_PROD) {
