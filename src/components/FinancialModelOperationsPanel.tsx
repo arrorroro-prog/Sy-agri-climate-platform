@@ -16,6 +16,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { FinancialCategory, FinancialRecord, Language } from '../types';
 import { PortalAccessGrant } from './AuthorizedAccessPortalModal';
+import { AccreditationRequestsReviewPanel } from './AccreditationRequestsReviewPanel';
 
 type ServerEntryCategory =
   | 'pharmacy_subscription'
@@ -941,6 +942,15 @@ export const FinancialModelOperationsPanel: React.FC<FinancialModelOperationsPan
             </div>
           )}
         </div>
+
+        {/* Submitted Accreditation Applications & Receipts Review */}
+        <AccreditationRequestsReviewPanel
+          lang={lang}
+          portalGrant={portalGrant}
+          theme="light"
+          onRequestPortalUnlock={onRequestAdminPortal}
+          onFeePosted={() => void loadServerState()}
+        />
       </div>
     </div>
   );

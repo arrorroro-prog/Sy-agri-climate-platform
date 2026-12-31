@@ -1017,6 +1017,340 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, baseCommissions: store.baseCommissions });
   });
 
+  // Accreditation Requests API (public rate-limited submission; review & files strictly gated to admin & studies_partner)
+  type AccreditationType =
+    | 'climate_analyst'
+    | 'agronomy_specialist'
+    | 'solar_specialist'
+    | 'studies_partner';
+  type PaymentMethod =
+    | 'syriatel_cash'
+    | 'mtn_cash'
+    | 'sham_cash'
+    | 'al_qadmous'
+    | 'al_fouad'
+    | 'al_haram'
+    | 'latakia_cash';
+
+  interface AccreditationRequestRecord {
+    id: string;
+    referenceCode: string;
+    applicantName: string;
+    phoneWhatsapp: string;
+    email: string;
+    accreditationType: AccreditationType;
+    credentialNumber: string;
+    paymentMethod: PaymentMethod;
+    transferReference: string;
+    feeUsd: number;
+    credentialFileName: string;
+    credentialMime: string;
+    receiptFileName: string;
+    receiptMime: string;
+    status: 'pending_review' | 'approved' | 'rejected';
+    reviewerNote: string;
+    postedToLedger?: boolean;
+    createdAt: string;
+    updatedAt: string;
+  }
+
+  const ACC_TYPES = new Set<AccreditationType>([
+    'climate_analyst',
+    'agronomy_specialist',
+    'solar_specialist',
+    'studies_partner',
+  ]);
+  const ACC_PAYMENT_METHODS = new Set<PaymentMethod>([
+    'syriatel_cash',
+    'mtn_cash',
+    'sham_cash',
+    'al_qadmous',
+    'al_fouad',
+    'al_haram',
+    'latakia_cash',
+  ]);
+
+  const ACC_STORE_PATH = path.join(FINANCIAL_STORE_DIR, 'accreditation-requests.json');
+  const ACC_UPLOADS_DIR = path.join(FINANCIAL_STORE_DIR, 'accreditation-uploads');
+  const accSubmitRateLimits = new Map<string, { count: number; resetAt: number }>();
+
+  const isAccRateLimited = (ip: string): boolean => {
+    const now = Date.now();
+    const entry = accSubmitRateLimits.get(ip);
+    if (!entry) return false;
+    if (entry.resetAt <= now) {
+      accSubmitRateLimits.delete(ip);
+      return false;
+    }
+    return entry.count >= 8;
+  };
+  const recordAccSubmit = (ip: string): void => {
+    const now = Date.now();
+    const entry = accSubmitRateLimits.get(ip);
+    if (!entry || entry.resetAt <= now) {
+      accSubmitRateLimits.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
+    } else {
+      entry.count += 1;
+    }
+  };
+
+  const readAccStore = (): AccreditationRequestRecord[] => {
+    try {
+      if (!fs.existsSync(ACC_STORE_PATH)) return [];
+      const parsed = JSON.parse(fs.readFileSync(ACC_STORE_PATH, 'utf8'));
+      return Array.isArray(parsed) ? (parsed as AccreditationRequestRecord[]) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const writeAccStore = (items: AccreditationRequestRecord[]): void => {
+    if (!fs.existsSync(FINANCIAL_STORE_DIR)) {
+      fs.mkdirSync(FINANCIAL_STORE_DIR, { recursive: true });
+    }
+    const tmp = `${ACC_STORE_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(items, null, 2), 'utf8');
+    fs.renameSync(tmp, ACC_STORE_PATH);
+  };
+
+  const parseSafeImageDataUrl = (
+    dataUrl: unknown
+  ): { buffer: Buffer; mime: string; ext: string } | null => {
+    if (typeof dataUrl !== 'string') return null;
+    const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(
+      dataUrl.trim()
+    );
+    if (!match) return null;
+    const mime = match[1] === 'image/jpg' ? 'image/jpeg' : match[1];
+    const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length < 16 || buffer.length > 600 * 1024) return null;
+    return { buffer, mime, ext };
+  };
+
+  app.get('/api/accreditation-requests/fee-info', (_req, res) => {
+    const store = readFinancialStore();
+    res.json({ ok: true, accreditationFeeUsd: store.baseCommissions.accreditationFeeUsd ?? 25 });
+  });
+
+  app.post(
+    '/api/accreditation-requests',
+    express.json({ limit: '1.8mb' }),
+    (req, res) => {
+      const ip = req.ip || req.socket.remoteAddress || 'unknown';
+      if (isAccRateLimited(ip)) {
+        res.status(429).json({ ok: false, reason: 'RATE_LIMITED' });
+        return;
+      }
+
+      const applicantName =
+        typeof req.body?.applicantName === 'string'
+          ? req.body.applicantName.trim().slice(0, 140)
+          : '';
+      const phoneWhatsapp =
+        typeof req.body?.phoneWhatsapp === 'string'
+          ? req.body.phoneWhatsapp.trim().slice(0, 32)
+          : '';
+      const email =
+        typeof req.body?.email === 'string' ? req.body.email.trim().slice(0, 160) : '';
+      const accreditationType = req.body?.accreditationType as AccreditationType;
+      const credentialNumber =
+        typeof req.body?.credentialNumber === 'string'
+          ? req.body.credentialNumber.trim().slice(0, 140)
+          : '';
+      const paymentMethod = req.body?.paymentMethod as PaymentMethod;
+      const transferReference =
+        typeof req.body?.transferReference === 'string'
+          ? req.body.transferReference.trim().slice(0, 80)
+          : '';
+
+      const credImg = parseSafeImageDataUrl(req.body?.credentialImageDataUrl);
+      const receiptImg = parseSafeImageDataUrl(req.body?.receiptImageDataUrl);
+
+      if (
+        applicantName.length < 3 ||
+        phoneWhatsapp.replace(/\D/g, '').length < 8 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+        !ACC_TYPES.has(accreditationType) ||
+        credentialNumber.length < 2 ||
+        !ACC_PAYMENT_METHODS.has(paymentMethod) ||
+        transferReference.length < 3 ||
+        !credImg ||
+        !receiptImg
+      ) {
+        res.status(400).json({ ok: false, reason: 'INVALID_APPLICATION' });
+        return;
+      }
+
+      recordAccSubmit(ip);
+      const id = `acc_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      const list = readAccStore();
+      const seq = String(list.length + 1).padStart(3, '0');
+      const year = new Date().getUTCFullYear();
+      const referenceCode = `ACC-${year}-${seq}`;
+
+      if (!fs.existsSync(ACC_UPLOADS_DIR)) {
+        fs.mkdirSync(ACC_UPLOADS_DIR, { recursive: true });
+      }
+      const credFile = `${id}_credential.${credImg.ext}`;
+      const receiptFile = `${id}_receipt.${receiptImg.ext}`;
+      fs.writeFileSync(path.join(ACC_UPLOADS_DIR, credFile), credImg.buffer);
+      fs.writeFileSync(path.join(ACC_UPLOADS_DIR, receiptFile), receiptImg.buffer);
+
+      const financialStore = readFinancialStore();
+      const nowIso = new Date().toISOString();
+      const record: AccreditationRequestRecord = {
+        id,
+        referenceCode,
+        applicantName,
+        phoneWhatsapp,
+        email,
+        accreditationType,
+        credentialNumber,
+        paymentMethod,
+        transferReference,
+        feeUsd: financialStore.baseCommissions.accreditationFeeUsd ?? 25,
+        credentialFileName: credFile,
+        credentialMime: credImg.mime,
+        receiptFileName: receiptFile,
+        receiptMime: receiptImg.mime,
+        status: 'pending_review',
+        reviewerNote: '',
+        postedToLedger: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      list.unshift(record);
+      writeAccStore(list.slice(0, 500));
+
+      res.status(201).json({ ok: true, id, referenceCode });
+    }
+  );
+
+  app.get('/api/accreditation-requests', (req, res) => {
+    const verified = extractPortalAuth(req);
+    if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
+      res.status(403).json({ ok: false, reason: 'FORBIDDEN' });
+      return;
+    }
+    const items = readAccStore().map((r) => ({
+      id: r.id,
+      referenceCode: r.referenceCode,
+      applicantName: r.applicantName,
+      phoneWhatsapp: r.phoneWhatsapp,
+      email: r.email,
+      accreditationType: r.accreditationType,
+      credentialNumber: r.credentialNumber,
+      paymentMethod: r.paymentMethod,
+      transferReference: r.transferReference,
+      feeUsd: r.feeUsd,
+      hasCredentialFile: Boolean(r.credentialFileName),
+      hasReceiptFile: Boolean(r.receiptFileName),
+      status: r.status,
+      reviewerNote: r.reviewerNote,
+      postedToLedger: Boolean(r.postedToLedger),
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    }));
+    res.json({ ok: true, items });
+  });
+
+  app.get('/api/accreditation-requests/:id/file/:kind', (req, res) => {
+    const verified = extractPortalAuth(req);
+    if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
+      res.status(403).json({ ok: false, reason: 'FORBIDDEN' });
+      return;
+    }
+    const id = String(req.params.id || '').trim();
+    const kind = String(req.params.kind || '').trim();
+    if (!/^acc_[a-zA-Z0-9_]+$/.test(id) || (kind !== 'credential' && kind !== 'receipt')) {
+      res.status(400).json({ ok: false, reason: 'INVALID_REQUEST' });
+      return;
+    }
+    const rec = readAccStore().find((r) => r.id === id);
+    if (!rec) {
+      res.status(404).json({ ok: false, reason: 'NOT_FOUND' });
+      return;
+    }
+    const fileName = kind === 'credential' ? rec.credentialFileName : rec.receiptFileName;
+    const mime = kind === 'credential' ? rec.credentialMime : rec.receiptMime;
+    const safeName = path.basename(fileName);
+    const fullPath = path.join(ACC_UPLOADS_DIR, safeName);
+    if (!fullPath.startsWith(ACC_UPLOADS_DIR) || !fs.existsSync(fullPath)) {
+      res.status(404).json({ ok: false, reason: 'FILE_NOT_FOUND' });
+      return;
+    }
+    res.setHeader('Content-Type', mime || 'image/jpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(fullPath);
+  });
+
+  app.patch('/api/accreditation-requests/:id', (req, res) => {
+    const verified = extractPortalAuth(req);
+    if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
+      res.status(403).json({ ok: false, reason: 'FORBIDDEN' });
+      return;
+    }
+    const id = String(req.params.id || '').trim();
+    const list = readAccStore();
+    const idx = list.findIndex((r) => r.id === id);
+    if (idx === -1) {
+      res.status(404).json({ ok: false, reason: 'NOT_FOUND' });
+      return;
+    }
+    const current = list[idx];
+    const nextStatus = req.body?.status;
+    if (
+      nextStatus !== undefined &&
+      nextStatus !== 'pending_review' &&
+      nextStatus !== 'approved' &&
+      nextStatus !== 'rejected'
+    ) {
+      res.status(400).json({ ok: false, reason: 'INVALID_STATUS' });
+      return;
+    }
+    const nextNote =
+      typeof req.body?.reviewerNote === 'string'
+        ? req.body.reviewerNote.trim().slice(0, 240)
+        : current.reviewerNote;
+    const nextPosted =
+      typeof req.body?.postedToLedger === 'boolean'
+        ? req.body.postedToLedger
+        : current.postedToLedger;
+
+    const updated: AccreditationRequestRecord = {
+      ...current,
+      status: nextStatus ?? current.status,
+      reviewerNote: nextNote,
+      postedToLedger: nextPosted,
+      updatedAt: new Date().toISOString(),
+    };
+    list[idx] = updated;
+    writeAccStore(list);
+    res.json({
+      ok: true,
+      item: {
+        id: updated.id,
+        referenceCode: updated.referenceCode,
+        applicantName: updated.applicantName,
+        phoneWhatsapp: updated.phoneWhatsapp,
+        email: updated.email,
+        accreditationType: updated.accreditationType,
+        credentialNumber: updated.credentialNumber,
+        paymentMethod: updated.paymentMethod,
+        transferReference: updated.transferReference,
+        feeUsd: updated.feeUsd,
+        hasCredentialFile: Boolean(updated.credentialFileName),
+        hasReceiptFile: Boolean(updated.receiptFileName),
+        status: updated.status,
+        reviewerNote: updated.reviewerNote,
+        postedToLedger: Boolean(updated.postedToLedger),
+        createdAt: updated.createdAt,
+        updatedAt: updated.updatedAt,
+      },
+    });
+  });
+
   if (IS_PROD) {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));

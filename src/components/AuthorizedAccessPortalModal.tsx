@@ -103,7 +103,7 @@ interface AuthorizedAccessPortalModalProps {
   onClose: () => void;
   onAuthenticated: (grant: PortalAccessGrant) => void;
   onClearGrant: () => void;
-  onRequestAccreditation: () => void;
+  onRequestAccreditation: (selectedCategory: PortalCategory) => void;
   onGoogleAdminSignIn: () => void;
 }
 
@@ -597,7 +597,7 @@ export const AuthorizedAccessPortalModal: React.FC<AuthorizedAccessPortalModalPr
           <div className="pt-2 border-t border-[#052E1C]/10 space-y-2.5">
             <button
               type="button"
-              onClick={onRequestAccreditation}
+              onClick={() => onRequestAccreditation(category)}
               className="w-full h-11 rounded-xl border border-amber-500/45 bg-amber-50/70 hover:bg-amber-100/80 text-[#052E1C] text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-colors"
             >
               <Award className="w-4 h-4 text-amber-700" />

@@ -130,6 +130,8 @@ import {
   formatAreaDunams,
   normalizeSyrianPhone,
 } from '../utils/phoneRegistry';
+import { PortalAccessGrant } from './AuthorizedAccessPortalModal';
+import { AccreditationRequestsReviewPanel } from './AccreditationRequestsReviewPanel';
 
 interface SuperAdminConsoleProps {
   lang: Language;
@@ -160,6 +162,8 @@ interface SuperAdminConsoleProps {
   embedded?: boolean;
   seasonalMissions?: SeasonalMissionRecord[];
   transportPartners?: TransportPartnerOption[];
+  portalGrant?: PortalAccessGrant | null;
+  onRequestPortalUnlock?: () => void;
 }
 
 function getDamascusDayKey(date = new Date()): string {
@@ -229,6 +233,8 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   embedded = false,
   seasonalMissions = [],
   transportPartners = [],
+  portalGrant = null,
+  onRequestPortalUnlock,
 }) => {
   const isAr = lang === 'ar';
   const [tab, setTab] = useState<
@@ -3246,8 +3252,16 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
           </div>
         )}
 
-        {/* TAB: PUBLIC QUICK-JOIN REQUESTS (انضم لشبكة شركاء ELSO المعتمدين) */}
+        {/* TAB: PUBLIC QUICK-JOIN REQUESTS & ACCREDITATION APPLICATIONS */}
         {tab === 'join_requests' && (
+          <div className="space-y-5">
+            <AccreditationRequestsReviewPanel
+              lang={lang}
+              portalGrant={portalGrant}
+              theme="dark"
+              onRequestPortalUnlock={onRequestPortalUnlock}
+            />
+
           <div className="bg-white/5 border border-white/10 rounded-2xl p-5 space-y-4 overflow-x-auto">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
               <div>
@@ -3408,6 +3422,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
                 </tbody>
               </table>
             )}
+          </div>
           </div>
         )}
 

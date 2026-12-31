@@ -128,6 +128,10 @@ import {
   PortalAccessGrant,
   PortalCategory,
 } from './components/AuthorizedAccessPortalModal';
+import {
+  AccreditationRequestModal,
+  AccreditationRequestType,
+} from './components/AccreditationRequestModal';
 const StudiesMethodologySection = React.lazy(() =>
   import('./components/StudiesMethodologySection').then((m) => ({
     default: m.StudiesMethodologySection,
@@ -367,6 +371,9 @@ function MainPlatform() {
   const [portalModalOpen, setPortalModalOpen] = useState(false);
   const [portalDefaultCategory, setPortalDefaultCategory] = useState<PortalCategory>('admin');
   const [portalGrant, setPortalGrant] = useState<PortalAccessGrant | null>(null);
+  const [accreditationModalOpen, setAccreditationModalOpen] = useState(false);
+  const [accreditationDefaultType, setAccreditationDefaultType] =
+    useState<AccreditationRequestType>('agronomy_specialist');
   const portalRequestedTabRef = useRef<'climate' | 'agronomy' | 'solar' | 'studies' | null>(null);
   const pendingAgronomyOpenRef = useRef(false);
   const pendingSolarOpenRef = useRef(false);
@@ -3295,6 +3302,12 @@ function MainPlatform() {
                       embedded={true}
                       seasonalMissions={seasonalMissions}
                       transportPartners={transportPartners}
+                      portalGrant={portalGrant && portalGrant.expiresAt > Date.now() ? portalGrant : null}
+                      onRequestPortalUnlock={() => {
+                        portalRequestedTabRef.current = null;
+                        setPortalDefaultCategory('admin');
+                        setPortalModalOpen(true);
+                      }}
                     />
                   )}
 
@@ -3597,7 +3610,8 @@ function MainPlatform() {
         onRequestPartnership={() => {
           setStudiesBlockedModalOpen(false);
           setActiveMainTab('overview');
-          setPartnerPackagesOpen(true);
+          setAccreditationDefaultType('studies_partner');
+          setAccreditationModalOpen(true);
         }}
         onSignIn={() => {
           setStudiesBlockedModalOpen(false);
@@ -3623,13 +3637,8 @@ function MainPlatform() {
         onRequestAccess={() => {
           setClimateBlockedModalOpen(false);
           setActiveMainTab('overview');
-          openGuidedChat(
-            'support',
-            lang === 'ar'
-              ? 'طلب تصريح وصول إلى قسم التحليل المناخي والأمطار للمختصين'
-              : 'Request technical access to the Climate & Rainfall Analysis section',
-            'support_admin'
-          );
+          setAccreditationDefaultType('climate_analyst');
+          setAccreditationModalOpen(true);
         }}
       />
 
@@ -3653,13 +3662,8 @@ function MainPlatform() {
           pendingAgronomyOpenRef.current = false;
           setAgronomyBlockedModalOpen(false);
           setActiveMainTab('overview');
-          openGuidedChat(
-            'agronomy',
-            lang === 'ar'
-              ? 'طلب اعتماد مهندس زراعي أو صيدلية زراعية للوصول إلى قسم الزراعة والتسميد والصيدلية'
-              : 'Request agricultural engineer or pharmacy accreditation for Agronomy & Fertilization',
-            'support_admin'
-          );
+          setAccreditationDefaultType('agronomy_specialist');
+          setAccreditationModalOpen(true);
         }}
       />
 
@@ -3683,15 +3687,8 @@ function MainPlatform() {
           pendingSolarOpenRef.current = false;
           setSolarBlockedModalOpen(false);
           setActiveMainTab('overview');
-          openGuidedChat(
-            'support',
-            lang === 'ar'
-              ? 'طلب اعتماد شركة طاقة شمسية أو مهندس مختص للوصول إلى قسم الطاقة الشمسية ELSO'
-              : 'Request solar company or accredited engineer access for Solar ELSO',
-            'support_admin',
-            undefined,
-            'solar'
-          );
+          setAccreditationDefaultType('solar_specialist');
+          setAccreditationModalOpen(true);
         }}
       />
 
@@ -3722,16 +3719,28 @@ function MainPlatform() {
           setPortalGrant(null);
           portalRequestedTabRef.current = null;
         }}
-        onRequestAccreditation={() => {
+        onRequestAccreditation={(selectedCat) => {
           setPortalModalOpen(false);
           portalRequestedTabRef.current = null;
-          setPartnerPackagesOpen(true);
+          setAccreditationDefaultType(
+            selectedCat === 'admin' ? 'agronomy_specialist' : selectedCat
+          );
+          setAccreditationModalOpen(true);
         }}
         onGoogleAdminSignIn={() => {
           setPortalModalOpen(false);
           portalRequestedTabRef.current = null;
           void handleSwitchRole('admin');
         }}
+      />
+
+      <AccreditationRequestModal
+        lang={lang}
+        isOpen={accreditationModalOpen}
+        defaultType={accreditationDefaultType}
+        exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
+        adminWhatsappPhone={dataHubConfig.adminWhatsappPhone || ''}
+        onClose={() => setAccreditationModalOpen(false)}
       />
 
       <PartnerPackagesModal
