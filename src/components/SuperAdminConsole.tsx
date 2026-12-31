@@ -132,6 +132,7 @@ import {
 } from '../utils/phoneRegistry';
 import { PortalAccessGrant } from './AuthorizedAccessPortalModal';
 import { AccreditationRequestsReviewPanel } from './AccreditationRequestsReviewPanel';
+import { MarketPriceHistoryEntry } from '../utils/marketSeasonalConfig';
 
 interface SuperAdminConsoleProps {
   lang: Language;
@@ -151,6 +152,14 @@ interface SuperAdminConsoleProps {
   onRefreshUsers?: () => void;
   marketListings: MarketListingRecord[];
   referencePrices?: ReferencePriceRecord[];
+  localPriceHistory?: MarketPriceHistoryEntry[];
+  onSaveManualMarketPrice?: (entry: MarketPriceHistoryEntry, replaceEntryId?: string) => void;
+  onDeleteManualMarketPrice?: (match: {
+    docId?: string;
+    historyId?: string;
+    governorateId?: string;
+    cropId?: string;
+  }) => void;
   marketOrders?: MarketOrderRecord[];
   chatThreads: ChatThreadRecord[];
   dataHubConfig: DataHubConfigRecord;
@@ -222,6 +231,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   onRefreshUsers,
   marketListings,
   referencePrices = [],
+  localPriceHistory = [],
+  onSaveManualMarketPrice,
+  onDeleteManualMarketPrice,
   marketOrders = [],
   chatThreads,
   dataHubConfig,
@@ -3628,6 +3640,9 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             lang={lang}
             marketListings={marketListings}
             referencePrices={referencePrices}
+            localPriceHistory={localPriceHistory}
+            onSaveManualMarketPrice={onSaveManualMarketPrice}
+            onDeleteManualMarketPrice={onDeleteManualMarketPrice}
             marketOrders={marketOrders}
             marketPricesCsvUrl={marketPricesCsvUrl}
             shippingRatesCsvUrl={dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL}

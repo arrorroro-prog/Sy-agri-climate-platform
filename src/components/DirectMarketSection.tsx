@@ -93,11 +93,10 @@ import {
   SeasonalCropGroupId,
   appendLocalPriceHistory,
   buildMarketPriceTrendSeries,
-  getRefPriceTimestampMs,
+  buildMergedMarketPrices,
   isGroupInHarvestSeason,
   loadLocalPriceHistory,
   matchSeasonalGroup,
-  matchesCropGroupWithMeta,
   normalizeMarketGovId,
 } from '../utils/marketSeasonalConfig';
 
@@ -113,6 +112,8 @@ interface DirectMarketSectionProps {
   sponsoredBanners?: SponsoredBannerRecord[];
   selectedGovId?: string;
   referencePrices?: ReferencePriceRecord[];
+  localPriceHistory?: MarketPriceHistoryEntry[];
+  onSaveManualMarketPrice?: (entry: MarketPriceHistoryEntry, replaceEntryId?: string) => void;
   marketPricesCsvUrl?: string;
   shippingRatesCsvUrl?: string;
   exchangeRateSyp?: number;
@@ -233,6 +234,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   sponsoredBanners = [],
   selectedGovId = 'damascus',
   referencePrices = [],
+  localPriceHistory: sharedLocalPriceHistory,
+  onSaveManualMarketPrice,
   marketPricesCsvUrl = '',
   shippingRatesCsvUrl = '',
   exchangeRateSyp = 145,
@@ -269,9 +272,10 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const [reportModalOpen, setReportModalOpen] = useState(false);
 
   // Market Daily Price Board: Chart, Seasonal Accordions & Protected Admin Modal
-  const [localPriceHistory, setLocalPriceHistory] = useState<MarketPriceHistoryEntry[]>(() =>
+  const [fallbackLocalPriceHistory, setFallbackLocalPriceHistory] = useState<MarketPriceHistoryEntry[]>(() =>
     loadLocalPriceHistory()
   );
+  const localPriceHistory = sharedLocalPriceHistory ?? fallbackLocalPriceHistory;
   const [trendGroupId, setTrendGroupId] = useState<SeasonalCropGroupId>('citrus');
   const [trendRange, setTrendRange] = useState<PriceTrendRange>('monthly_2026');
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
@@ -293,86 +297,6 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     }
     void marketBriefing.playBriefing(text, speechKey, lang, marketFemaleVoice);
   };
-
-  const liveBriefingText = useMemo(() => {
-    const activeCount = dealActivity.filter((d) => d.status === 'active').length;
-    const negCount = dealActivity.filter((d) => d.status === 'in_progress').length;
-    const closedCount = dealActivity.filter((d) => d.status === 'closed').length;
-
-    const citrusRef = referencePrices.find((p) => {
-      const c = p.crop.toLowerCase();
-      return c === 'citrus' || p.crop.includes('حمضيات') || p.crop.includes('أبو صرة');
-    });
-    const citrusPrice =
-      citrusRef && citrusRef.officialPriceSypKg > 0
-        ? citrusRef.officialPriceSypKg
-        : CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG;
-
-    // Highlighted daily price from referencePrices (preferring a non-citrus staple if available for variety)
-    const featuredRef =
-      referencePrices.find(
-        (p) => p !== citrusRef && Number(p.officialPriceSypKg) > 0
-      ) || citrusRef;
-    const featuredPricePart =
-      featuredRef && Number(featuredRef.officialPriceSypKg) > 0
-        ? `وفي أبرز أسعار نشرة اليوم، سجل ${getExchangeCropMeta(featuredRef.crop).ar} في محافظة ${getGovernorateById(featuredRef.governorateId).nameAr} سعراً مرجعياً قدره ${featuredRef.officialPriceSypKg} ليرة سورية جديدة للكيلوغرام.`
-        : '';
-
-    const latestDeal = dealActivity[0];
-    const latestDealPart = latestDeal
-      ? `وأحدث تحديث في السوق هو ${
-          latestDeal.dealType === 'crop_demand'
-            ? 'طلب شراء محصول'
-            : latestDeal.dealType === 'solar_request'
-              ? 'طلب منظومة طاقة شمسية'
-              : 'عرض بيع محصول'
-        } في محافظة ${getGovernorateById(latestDeal.governorateId).nameAr}.`
-      : '';
-
-    const dealsPart =
-      dealActivity.length > 0
-        ? `في نبض الصفقات الحي، يوجد الآن ${activeCount} صفقات متاحة، و${negCount} صفقات قيد التفاوض، و${closedCount} صفقات مغلقة بنجاح. ${latestDealPart}`
-        : 'في نبض الصفقات الحي، تتوفر الآن فرص توريد مباشر من مراكز الفرز في البصة والبهلولية إلى دمشق وكافة المحافظات السورية.';
-
-    const fxPart =
-      exchangeRateSyp > 0
-        ? `سعر الصرف المرجعي المعتمد هو ${exchangeRateSyp} ليرة سورية جديدة لكل دولار أمريكي.`
-        : '';
-
-    if (!isAr) {
-      const featuredPriceEn =
-        featuredRef && Number(featuredRef.officialPriceSypKg) > 0
-          ? `In today's benchmark board, ${getExchangeCropMeta(featuredRef.crop).en} in ${getGovernorateById(featuredRef.governorateId).nameEn} stands at ${featuredRef.officialPriceSypKg} new Syrian pounds per kilogram.`
-          : '';
-      const latestDealEn = latestDeal
-        ? `The latest market update is a ${
-            latestDeal.dealType === 'crop_demand'
-              ? 'wholesale buy request'
-              : latestDeal.dealType === 'solar_request'
-                ? 'solar system request'
-                : 'direct crop supply offer'
-          } in ${getGovernorateById(latestDeal.governorateId).nameEn}.`
-        : '';
-      const dealsPartEn =
-        dealActivity.length > 0
-          ? `In the live deal pulse, there are currently ${activeCount} active deals, ${negCount} in negotiation, and ${closedCount} successfully closed. ${latestDealEn}`
-          : 'Direct wholesale supply opportunities are available now from Latakia sorting centers in Al-Bassa and Al-Bahluliyah to Damascus and all governorates.';
-      const fxPartEn =
-        exchangeRateSyp > 0
-          ? `The reference exchange rate is ${exchangeRateSyp} new Syrian pounds per US dollar.`
-          : '';
-
-      return `Welcome to the live Elso economic and agricultural market briefing. Leading today's peak season index, Abu Surra extra oranges from Latakia countryside are priced at ${citrusPrice} new Syrian pounds per kilogram, including ${DEFAULT_SORTING_WAXING_SYP_PER_KG} pounds per kilogram for sorting and waxing. ${dealsPartEn} ${featuredPriceEn} ${fxPartEn} Wishing you successful trading.`
-        .replace(/[#—–·•|*_~`<>]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-    }
-
-    return `أهلاً بكم في النشرة الاقتصادية والزراعية المباشرة لمنصة إلسو. في مؤشر الذروة الحالي، يتصدر برتقال أبو صرة أكسترا في ريف اللاذقية، منطقة البصة والبهلولية، بسعر استرشادي يبلغ ${citrusPrice} ليرة سورية جديدة للكيلوغرام، شاملاً خدمة الفرز والتشميع البالغة ${DEFAULT_SORTING_WAXING_SYP_PER_KG} ليرات للكيلوغرام. ${dealsPart} ${featuredPricePart} ${fxPart} نتمنى لكم تداولاً موفقاً.`
-      .replace(/[#—–·•|*_~`<>]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }, [dealActivity, referencePrices, exchangeRateSyp, isAr]);
 
   // Live Google Sheets CSV sync state
   const normalizedCsvUrl = useMemo(
@@ -457,21 +381,111 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     };
   }, [normalizedCsvUrl, sheetRefreshTick, isAr]);
 
+  // Unified single source of truth merging Google Sheets + Firestore referencePrices + localStorage manual updates
+  const mergedMarketPrices = useMemo(
+    () =>
+      buildMergedMarketPrices({
+        sheetRows,
+        referencePrices,
+        localHistory: localPriceHistory,
+      }),
+    [sheetRows, referencePrices, localPriceHistory]
+  );
+
+  const liveBriefingText = useMemo(() => {
+    const activeCount = dealActivity.filter((d) => d.status === 'active').length;
+    const negCount = dealActivity.filter((d) => d.status === 'in_progress').length;
+    const closedCount = dealActivity.filter((d) => d.status === 'closed').length;
+
+    const citrusEntry = mergedMarketPrices.find((p) => p.groupId === 'citrus' && p.priceAvg > 0);
+    const citrusRef = referencePrices.find((p) => {
+      const c = p.crop.toLowerCase();
+      return c === 'citrus' || p.crop.includes('حمضيات') || p.crop.includes('أبو صرة');
+    });
+    const citrusPrice =
+      citrusEntry?.priceAvg ||
+      (citrusRef && citrusRef.officialPriceSypKg > 0
+        ? citrusRef.officialPriceSypKg
+        : CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG);
+
+    // Highlighted daily price from unified mergedMarketPrices (preferring a non-citrus staple if available for variety)
+    const featuredEntry =
+      mergedMarketPrices.find((p) => p.groupId !== 'citrus' && p.priceAvg > 0) || citrusEntry;
+    const featuredPricePart =
+      featuredEntry && featuredEntry.priceAvg > 0
+        ? `وفي أبرز أسعار نشرة اليوم، سجل ${featuredEntry.cropLabelAr} في محافظة ${featuredEntry.governorateNameAr} سعراً مرجعياً قدره ${featuredEntry.priceAvg} ليرة سورية جديدة للكيلوغرام.`
+        : '';
+
+    const latestDeal = dealActivity[0];
+    const latestDealPart = latestDeal
+      ? `وأحدث تحديث في السوق هو ${
+          latestDeal.dealType === 'crop_demand'
+            ? 'طلب شراء محصول'
+            : latestDeal.dealType === 'solar_request'
+              ? 'طلب منظومة طاقة شمسية'
+              : 'عرض بيع محصول'
+        } في محافظة ${getGovernorateById(latestDeal.governorateId).nameAr}.`
+      : '';
+
+    const dealsPart =
+      dealActivity.length > 0
+        ? `في نبض الصفقات الحي، يوجد الآن ${activeCount} صفقات متاحة، و${negCount} صفقات قيد التفاوض، و${closedCount} صفقات مغلقة بنجاح. ${latestDealPart}`
+        : 'في نبض الصفقات الحي، تتوفر الآن فرص توريد مباشر من مراكز الفرز في البصة والبهلولية إلى دمشق وكافة المحافظات السورية.';
+
+    const fxPart =
+      exchangeRateSyp > 0
+        ? `سعر الصرف المرجعي المعتمد هو ${exchangeRateSyp} ليرة سورية جديدة لكل دولار أمريكي.`
+        : '';
+
+    if (!isAr) {
+      const featuredPriceEn =
+        featuredEntry && featuredEntry.priceAvg > 0
+          ? `In today's benchmark board, ${featuredEntry.cropLabelEn} in ${featuredEntry.governorateNameEn} stands at ${featuredEntry.priceAvg} new Syrian pounds per kilogram.`
+          : '';
+      const latestDealEn = latestDeal
+        ? `The latest market update is a ${
+            latestDeal.dealType === 'crop_demand'
+              ? 'wholesale buy request'
+              : latestDeal.dealType === 'solar_request'
+                ? 'solar system request'
+                : 'direct crop supply offer'
+          } in ${getGovernorateById(latestDeal.governorateId).nameEn}.`
+        : '';
+      const dealsPartEn =
+        dealActivity.length > 0
+          ? `In the live deal pulse, there are currently ${activeCount} active deals, ${negCount} in negotiation, and ${closedCount} successfully closed. ${latestDealEn}`
+          : 'Direct wholesale supply opportunities are available now from Latakia sorting centers in Al-Bassa and Al-Bahluliyah to Damascus and all governorates.';
+      const fxPartEn =
+        exchangeRateSyp > 0
+          ? `The reference exchange rate is ${exchangeRateSyp} new Syrian pounds per US dollar.`
+          : '';
+
+      return `Welcome to the live Elso economic and agricultural market briefing. Leading today's peak season index, Abu Surra extra oranges from Latakia countryside are priced at ${citrusPrice} new Syrian pounds per kilogram, including ${DEFAULT_SORTING_WAXING_SYP_PER_KG} pounds per kilogram for sorting and waxing. ${dealsPartEn} ${featuredPriceEn} ${fxPartEn} Wishing you successful trading.`
+        .replace(/[#—–·•|*_~`<>]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    return `أهلاً بكم في النشرة الاقتصادية والزراعية المباشرة لمنصة إلسو. في مؤشر الذروة الحالي، يتصدر برتقال أبو صرة أكسترا في ريف اللاذقية، منطقة البصة والبهلولية، بسعر استرشادي يبلغ ${citrusPrice} ليرة سورية جديدة للكيلوغرام، شاملاً خدمة الفرز والتشميع البالغة ${DEFAULT_SORTING_WAXING_SYP_PER_KG} ليرات للكيلوغرام. ${dealsPart} ${featuredPricePart} ${fxPart} نتمنى لكم تداولاً موفقاً.`
+      .replace(/[#—–·•|*_~`<>]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }, [dealActivity, mergedMarketPrices, referencePrices, exchangeRateSyp, isAr]);
+
   const enrichedSheetRows = useMemo(() => {
     const approvedSupply = listings.filter(
       (l) => l.isApproved && l.listingType === 'supply_harvest'
     );
-    return sheetRows
-      .filter((row) => {
-        if (govFilter !== 'all' && row.governorateId !== govFilter) {
-          return false;
-        }
-        return true;
-      })
+    const normalizedFilterGov = govFilter === 'all' ? 'all' : normalizeMarketGovId(govFilter);
+    return mergedMarketPrices
+      .filter((row) => normalizedFilterGov === 'all' || row.governorateId === normalizedFilterGov)
       .map((row) => {
         const matchingFarmers = approvedSupply.filter((l) => {
-          const govOk = !row.governorateId || l.governorateId === row.governorateId;
-          const cropOk = cropsRoughlyMatch(l.crop, row.cropRaw);
+          const govOk =
+            !row.governorateId || normalizeMarketGovId(l.governorateId) === row.governorateId;
+          const cropOk =
+            cropsRoughlyMatch(l.crop, row.cropRaw) ||
+            cropsRoughlyMatch(l.crop, row.cropLabelAr);
           const hasPrice = typeof l.pricePerKgSyp === 'number' && l.pricePerKgSyp > 0;
           return govOk && cropOk && hasPrice;
         });
@@ -490,7 +504,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           farmerCount: matchingFarmers.length,
         };
       });
-  }, [sheetRows, listings, govFilter]);
+  }, [mergedMarketPrices, listings, govFilter]);
 
   // Submission form state
   const [listingType, setListingType] = useState<'supply_harvest' | 'factory_demand'>('supply_harvest');
@@ -684,42 +698,19 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     });
   }, [listings, referencePrices, govFilter]);
 
-  // Seasonal collapsible price board rows organized strictly by crop & producing governorates
+  // Seasonal collapsible price board rows fed strictly by the unified mergedMarketPrices array
   const seasonalGroupsData = useMemo(() => {
     const approvedSupply = listings.filter(
       (l) => l.isApproved && l.listingType === 'supply_harvest'
     );
 
-    const resolveDateStr = (rp: ReferencePriceRecord): string | null => {
-      if (rp.priceDate && /^\d{4}-\d{2}-\d{2}$/.test(rp.priceDate)) return rp.priceDate;
-      const raw = rp.updatedAt;
-      if (
-        raw &&
-        typeof raw === 'object' &&
-        'toDate' in raw &&
-        typeof (raw as { toDate: () => Date }).toDate === 'function'
-      ) {
-        return (raw as { toDate: () => Date }).toDate().toISOString().slice(0, 10);
-      }
-      return null;
-    };
-
     const now = new Date();
     const normalizedFilterGov = govFilter === 'all' ? 'all' : normalizeMarketGovId(govFilter);
 
-    // Build list of groups: always show all 9 seasonal groups, plus "other_official" if any unmatched record exists
-    const hasOtherOfficialRecords =
-      referencePrices.some(
-        (rp) =>
-          rp.officialPriceSypKg > 0 &&
-          matchesCropGroupWithMeta(OTHER_OFFICIAL_GROUP_DEF, rp.crop, getExchangeCropMeta(rp.crop).ar)
-      ) ||
-      localPriceHistory.some(
-        (h) =>
-          h.priceAvg > 0 &&
-          matchesCropGroupWithMeta(OTHER_OFFICIAL_GROUP_DEF, h.cropId, h.cropLabelAr)
-      ) ||
-      sheetRows.some((sr) => matchesCropGroupWithMeta(OTHER_OFFICIAL_GROUP_DEF, sr.cropRaw));
+    // Show "other_official" whenever any merged record falls outside the 9 named seasonal groups
+    const hasOtherOfficialRecords = mergedMarketPrices.some(
+      (mp) => mp.groupId === 'other_official' && mp.priceAvg > 0
+    );
 
     const groupsToRender = hasOtherOfficialRecords
       ? ALL_SEASONAL_CROP_GROUPS
@@ -727,27 +718,14 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
 
     return groupsToRender.map((group) => {
       const inSeason = isGroupInHarvestSeason(group, now);
+      const groupMergedRows = mergedMarketPrices.filter(
+        (mp) => mp.groupId === group.id && mp.priceAvg > 0
+      );
 
-      // Union default producing governorates with EVERY governorate that actually has a saved price/listing for this crop group
+      // Union default producing governorates with EVERY governorate present in mergedMarketPrices for this crop group
       const groupGovIdSet = new Set<string>(group.producingGovIds);
-      referencePrices.forEach((rp) => {
-        if (rp.officialPriceSypKg <= 0) return;
-        if (matchesCropGroupWithMeta(group, rp.crop, getExchangeCropMeta(rp.crop).ar)) {
-          const normGov = normalizeMarketGovId(rp.governorateId);
-          if (normGov) groupGovIdSet.add(normGov);
-        }
-      });
-      sheetRows.forEach((sr) => {
-        if (sr.governorateId && matchesCropGroupWithMeta(group, sr.cropRaw)) {
-          const normGov = normalizeMarketGovId(sr.governorateId);
-          if (normGov) groupGovIdSet.add(normGov);
-        }
-      });
-      localPriceHistory.forEach((h) => {
-        if (h.priceAvg > 0 && matchesCropGroupWithMeta(group, h.cropId, h.cropLabelAr)) {
-          const normGov = normalizeMarketGovId(h.governorateId);
-          if (normGov) groupGovIdSet.add(normGov);
-        }
+      groupMergedRows.forEach((mp) => {
+        if (mp.governorateId) groupGovIdSet.add(mp.governorateId);
       });
 
       const allGroupGovIds = Array.from(groupGovIdSet);
@@ -761,123 +739,27 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       const rows = targetGovIds.map((gId) => {
         const govMeta = getGovernorateById(gId);
 
-        // 1) Official Firestore referencePrices matching this group & governorate (single live shared source)
-        const matchingOfficial = referencePrices.filter((rp) => {
-          if (normalizeMarketGovId(rp.governorateId) !== gId || rp.officialPriceSypKg <= 0) {
-            return false;
+        // Pick winning unified entry for (group, governorate): manual overrides ALWAYS beat Google Sheets
+        const candidates = groupMergedRows.filter((mp) => mp.governorateId === gId);
+        const sortedCandidates = [...candidates].sort((a, b) => {
+          if (a.isManualOverride !== b.isManualOverride) {
+            return a.isManualOverride ? -1 : 1;
           }
-          return matchesCropGroupWithMeta(group, rp.crop, getExchangeCropMeta(rp.crop).ar);
-        });
-
-        // 2) Live Google Sheets rows matching this group & governorate
-        const matchingSheet = sheetRows.filter(
-          (sr) =>
-            sr.governorateId &&
-            normalizeMarketGovId(sr.governorateId) === gId &&
-            matchesCropGroupWithMeta(group, sr.cropRaw)
-        );
-
-        // 3) Local Admin quick-update history entries (instant optimistic fallback & min/max bounds)
-        const matchingHistory = localPriceHistory.filter(
-          (h) =>
-            normalizeMarketGovId(h.governorateId) === gId &&
-            matchesCropGroupWithMeta(group, h.cropId, h.cropLabelAr)
-        );
-
-        // Resolve latest official benchmark price & date using (date DESC, updatedAtMs DESC)
-        let officialAvg: number | null = null;
-        let officialMin: number | null = null;
-        let officialMax: number | null = null;
-        let updatedDate: string | null = null;
-        let updatedTsMs = 0;
-        let notes = '';
-        let qualityNotes = '';
-
-        const latestOfficial = [...matchingOfficial].sort((a, b) => {
-          const dateCmp = (resolveDateStr(b) || '').localeCompare(resolveDateStr(a) || '');
+          const dateCmp = (b.updatedDate || '').localeCompare(a.updatedDate || '');
           if (dateCmp !== 0) return dateCmp;
-          return getRefPriceTimestampMs(b) - getRefPriceTimestampMs(a);
-        })[0];
+          return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
+        });
+        const bestEntry = sortedCandidates[0] || null;
 
-        if (latestOfficial) {
-          const officialCropLabel = getExchangeCropMeta(latestOfficial.crop).ar;
-          officialAvg = Math.round(latestOfficial.officialPriceSypKg);
-          updatedDate = resolveDateStr(latestOfficial);
-          updatedTsMs = getRefPriceTimestampMs(latestOfficial);
-          notes = latestOfficial.regionName?.trim()
-            ? latestOfficial.regionName.trim()
-            : officialCropLabel;
-          if (latestOfficial.qualityNotes) qualityNotes = latestOfficial.qualityNotes;
-        }
-
-        if (matchingSheet.length > 0) {
-          const latestSheet = [...matchingSheet].sort((a, b) =>
-            (b.updatedDate || '').localeCompare(a.updatedDate || '')
-          )[0];
-          const sMin = latestSheet.priceMin;
-          const sMax = latestSheet.priceMax;
-          const sAvg =
-            sMin !== null && sMax !== null
-              ? Math.round((sMin + sMax) / 2)
-              : sMin !== null
-                ? Math.round(sMin)
-                : sMax !== null
-                  ? Math.round(sMax)
-                  : null;
-          // Only override Firestore with Google Sheets when sheet date is strictly newer (or no Firestore entry exists)
-          if (
-            sAvg !== null &&
-            (!updatedDate || (latestSheet.updatedDate || '') > updatedDate)
-          ) {
-            officialAvg = sAvg;
-            officialMin = sMin;
-            officialMax = sMax;
-            updatedDate = latestSheet.updatedDate || updatedDate;
-            notes =
-              latestSheet.regionOrVariety ||
-              latestSheet.cropRaw ||
-              notes;
-            if (latestSheet.qualityNotes) qualityNotes = latestSheet.qualityNotes;
-          }
-        }
-
-        if (matchingHistory.length > 0) {
-          const latestHist = [...matchingHistory].sort((a, b) => {
-            const dateCmp = b.updatedDate.localeCompare(a.updatedDate);
-            if (dateCmp !== 0) return dateCmp;
-            return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
-          })[0];
-
-          const histTs = latestHist.updatedAtMs || 0;
-          const isStrictlyNewerThanOfficial =
-            !latestOfficial ||
-            !updatedDate ||
-            latestHist.updatedDate > updatedDate ||
-            (latestHist.updatedDate === updatedDate && histTs > updatedTsMs);
-
-          const isSameDocBounds =
-            latestOfficial &&
-            latestHist.priceDocId === latestOfficial.id &&
-            latestHist.updatedDate === updatedDate &&
-            latestHist.priceMin !== latestHist.priceMax;
-
-          if (isSameDocBounds) {
-            officialMin = latestHist.priceMin;
-            officialMax = latestHist.priceMax;
-          } else if (isStrictlyNewerThanOfficial) {
-            officialAvg = latestHist.priceAvg;
-            officialMin =
-              latestHist.priceMin !== latestHist.priceMax ? latestHist.priceMin : officialMin;
-            officialMax =
-              latestHist.priceMin !== latestHist.priceMax ? latestHist.priceMax : officialMax;
-            updatedDate = latestHist.updatedDate;
-            updatedTsMs = histTs;
-            notes = latestHist.regionName?.trim()
-              ? latestHist.regionName.trim()
-              : latestHist.cropLabelAr || notes;
-            if (latestHist.qualityNotes) qualityNotes = latestHist.qualityNotes;
-          }
-        }
+        let officialAvg: number | null = bestEntry ? bestEntry.priceAvg : null;
+        let officialMin: number | null = bestEntry ? bestEntry.priceMin : null;
+        let officialMax: number | null = bestEntry ? bestEntry.priceMax : null;
+        let updatedDate: string | null = bestEntry?.updatedDate || null;
+        let notes = bestEntry
+          ? bestEntry.regionOrVariety.trim() || bestEntry.cropLabelAr
+          : '';
+        let qualityNotes = bestEntry?.qualityNotes || '';
+        const isManualOverride = Boolean(bestEntry?.isManualOverride);
 
         // Field-verified citrus default only for Latakia/Tartus when no live record saved yet
         if (officialAvg === null && group.id === 'citrus' && (gId === 'latakia' || gId === 'tartus')) {
@@ -887,11 +769,15 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
             : isAr ? 'طرطوس / سهل عكار · حمضيات ساحلية' : 'Tartus / Akkar Plain';
         }
 
-        // 4) Live approved farmer offers average for comparison
+        // Live approved farmer offers average for comparison
         const matchingFarmers = approvedSupply.filter((l) => {
           if (normalizeMarketGovId(l.governorateId) !== gId) return false;
           if (typeof l.pricePerKgSyp !== 'number' || l.pricePerKgSyp <= 0) return false;
-          return matchesCropGroupWithMeta(group, l.crop, getExchangeCropMeta(l.crop).ar);
+          const lGroup =
+            matchSeasonalGroup(l.crop) ||
+            matchSeasonalGroup(getExchangeCropMeta(l.crop).ar) ||
+            OTHER_OFFICIAL_GROUP_DEF;
+          return lGroup.id === group.id;
         });
         const fPrices = matchingFarmers.map((l) => l.pricePerKgSyp || 0);
         const farmerAvg =
@@ -914,6 +800,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           updatedDate,
           notes,
           qualityNotes,
+          isManualOverride,
           farmerAvg,
           farmerCount: matchingFarmers.length,
           diffPct,
@@ -944,7 +831,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         totalOffers: rows.reduce((s, r) => s + r.farmerCount, 0),
       };
     });
-  }, [listings, referencePrices, sheetRows, localPriceHistory, govFilter, isAr]);
+  }, [listings, mergedMarketPrices, govFilter, isAr]);
 
   // Automatic guide price summary fed directly into the top MarketHeroCarousel & audio briefings
   const guidePriceSummary: MarketGuidePriceSummary = useMemo(() => {
@@ -2307,10 +2194,18 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                       ? 'نشرة الأسعار اليومية حسب الموسم والمحصول'
                       : 'Daily Price Board by Season & Crop'}
                   </span>
-                  {normalizedCsvUrl && sheetRows.length > 0 && (
+                  {mergedMarketPrices.length > 0 && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
                       <FileSpreadsheet className="w-3.5 h-3.5" />
-                      <span>{isAr ? 'مرتبط بـ Google Sheets' : 'Live Google Sheets'}</span>
+                      <span>
+                        {normalizedCsvUrl && sheetRows.length > 0
+                          ? isAr
+                            ? 'موحّد: Google Sheets + تحديثات الإدارة'
+                            : 'Unified: Sheets + Admin'
+                          : isAr
+                            ? 'محدّث مباشرة من الإدارة'
+                            : 'Live Admin Board'}
+                      </span>
                     </span>
                   )}
                 </h3>
@@ -2554,9 +2449,14 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                                       className="hover:bg-emerald-50/40 cursor-pointer transition-colors"
                                     >
                                       <td className="py-3 px-4">
-                                        <div className="font-bold text-[#052E1C] flex items-center gap-1.5">
+                                        <div className="font-bold text-[#052E1C] flex flex-wrap items-center gap-1.5">
                                           <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                                           <span>{isAr ? r.govNameAr : r.govNameEn}</span>
+                                          {r.isManualOverride && (
+                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-[9px] font-extrabold text-amber-900">
+                                              {isAr ? 'محدّث يدوياً' : 'Manual'}
+                                            </span>
+                                          )}
                                         </div>
                                         {r.notes && (
                                           <div className="text-[11px] text-[#052E1C]/60 ps-5 mt-0.5">
@@ -2699,11 +2599,11 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
               <span>
                 {sheetLastSynced
                   ? isAr
-                    ? `آخر مزامنة مع Google Sheets: ${sheetLastSynced} · إجمالي الصفوف: ${enrichedSheetRows.length}`
-                    : `Last Google Sheets sync: ${sheetLastSynced} · Rows: ${enrichedSheetRows.length}`
+                    ? `آخر مزامنة مع Google Sheets: ${sheetLastSynced} · إجمالي السجلات الموحدة: ${enrichedSheetRows.length}`
+                    : `Last Google Sheets sync: ${sheetLastSynced} · Unified rows: ${enrichedSheetRows.length}`
                   : isAr
-                    ? 'الأسعار الإرشادية تُحدَّث مباشرة من الإدارة العليا وتظهر فوراً في الجدول وبطاقة الإذاعة العلوية.'
-                    : 'Official guide prices update live from Super Admin and sync straight to the top radio bar.'}
+                    ? `إجمالي السجلات الموحدة (البيانات اليدوية والإدارة أولوية عليا): ${enrichedSheetRows.length}`
+                    : `Unified price records (manual/admin priority): ${enrichedSheetRows.length}`}
               </span>
               {priceBoardRows.length > 0 && (
                 <button
@@ -2892,7 +2792,11 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         localPriceHistory={localPriceHistory}
         onClose={() => setPriceModalOpen(false)}
         onSaved={(entry, meta) => {
-          setLocalPriceHistory(appendLocalPriceHistory(entry, meta.replacedEntryId));
+          if (onSaveManualMarketPrice) {
+            onSaveManualMarketPrice(entry, meta.replacedEntryId);
+          } else {
+            setFallbackLocalPriceHistory(appendLocalPriceHistory(entry, meta.replacedEntryId));
+          }
           const matchedGroup =
             matchSeasonalGroup(entry.cropId) ||
             matchSeasonalGroup(entry.cropLabelAr) ||

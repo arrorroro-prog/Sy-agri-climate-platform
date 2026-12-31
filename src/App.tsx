@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
@@ -115,6 +115,12 @@ import { EcosystemSection } from './components/EcosystemSection';
 import { ElsoSizingEngine } from './components/ElsoSizingEngine';
 import { ElsoApplicationType } from './data/elsoDataset';
 import { DirectMarketSection } from './components/DirectMarketSection';
+import {
+  MarketPriceHistoryEntry,
+  appendLocalPriceHistory,
+  loadLocalPriceHistory,
+  removeLocalPriceHistoryEntry,
+} from './utils/marketSeasonalConfig';
 import { LiveDealActivityTicker } from './components/PublicDealActivityWidgets';
 import { HomeAudioBriefingCard } from './components/HomeAudioBriefingCard';
 import { FeaturedPartnerBanner } from './components/FeaturedPartnerBanner';
@@ -256,6 +262,50 @@ function MainPlatform() {
   const [publicDealActivity, setPublicDealActivity] = useState<PublicDealActivityRecord[]>([]);
   const [publicSponsoredBanners, setPublicSponsoredBanners] = useState<SponsoredBannerRecord[]>([]);
   const [referencePrices, setReferencePrices] = useState<ReferencePriceRecord[]>([]);
+  const [localPriceHistory, setLocalPriceHistory] = useState<MarketPriceHistoryEntry[]>(() =>
+    loadLocalPriceHistory()
+  );
+  const handleSaveManualMarketPrice = useCallback(
+    (entry: MarketPriceHistoryEntry, replaceEntryId?: string) => {
+      const next = appendLocalPriceHistory(entry, replaceEntryId);
+      setLocalPriceHistory(next);
+      // Optimistically reflect in referencePrices so Data & Admin and Market stay instantly synced
+      const optimisticId = entry.priceDocId || entry.id;
+      setReferencePrices((prev) => {
+        const idx = prev.findIndex((rp) => rp.id === optimisticId);
+        const optimisticRecord: ReferencePriceRecord = {
+          id: optimisticId,
+          governorateId: entry.governorateId,
+          crop: entry.cropId,
+          officialPriceSypKg: Math.round(entry.priceAvg),
+          priceDate: entry.updatedDate,
+          regionName: entry.regionName || '',
+          qualityNotes: entry.qualityNotes || '',
+          updatedAt: { toMillis: () => entry.updatedAtMs || Date.now(), toDate: () => new Date(entry.updatedAtMs || Date.now()) },
+        };
+        if (idx === -1) return [...prev, optimisticRecord];
+        const copy = [...prev];
+        copy[idx] = { ...copy[idx], ...optimisticRecord };
+        return copy;
+      });
+    },
+    []
+  );
+  const handleDeleteManualMarketPrice = useCallback(
+    (match: { docId?: string; historyId?: string; governorateId?: string; cropId?: string }) => {
+      const next = removeLocalPriceHistoryEntry({
+        id: match.historyId,
+        priceDocId: match.docId,
+        governorateId: match.governorateId,
+        cropId: match.cropId,
+      });
+      setLocalPriceHistory(next);
+      if (match.docId) {
+        setReferencePrices((prev) => prev.filter((rp) => rp.id !== match.docId));
+      }
+    },
+    []
+  );
   const [solarProviders, setSolarProviders] = useState<SolarProviderRecord[]>([]);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [dataHubConfig, setDataHubConfig] = useState<DataHubConfigRecord>(DEFAULT_DATA_HUB);
@@ -3152,6 +3202,8 @@ function MainPlatform() {
                     sponsoredBanners={publicSponsoredBanners}
                     selectedGovId={selectedGovId}
                     referencePrices={referencePrices}
+                    localPriceHistory={localPriceHistory}
+                    onSaveManualMarketPrice={handleSaveManualMarketPrice}
                     marketPricesCsvUrl={dataHubConfig.marketPricesCsvUrl || ''}
                     shippingRatesCsvUrl={
                       dataHubConfig.shippingRatesCsvUrl || DEFAULT_SHIPPING_RATES_CSV_URL
@@ -3291,6 +3343,9 @@ function MainPlatform() {
                       onRefreshUsers={() => void handleRefreshRegisteredUsers()}
                       marketListings={allMarketListings}
                       referencePrices={referencePrices}
+                      localPriceHistory={localPriceHistory}
+                      onSaveManualMarketPrice={handleSaveManualMarketPrice}
+                      onDeleteManualMarketPrice={handleDeleteManualMarketPrice}
                       marketOrders={marketOrders}
                       chatThreads={chatThreads}
                       dataHubConfig={dataHubConfig}

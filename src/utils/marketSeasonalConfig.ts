@@ -436,14 +436,17 @@ export function appendLocalPriceHistory(
   replaceEntryId?: string
 ): MarketPriceHistoryEntry[] {
   const existing = loadLocalPriceHistory();
-  // Deduplicate by explicit replaced entry id, entry id, or same date + gov + cropId
+  // Deduplicate by explicit replaced entry id, entry id, docId + date, or same date + gov + cropId
   const filtered = existing.filter(
     (item) =>
       !(
         (replaceEntryId && item.id === replaceEntryId) ||
         item.id === entry.id ||
+        (entry.priceDocId &&
+          item.priceDocId === entry.priceDocId &&
+          item.updatedDate === entry.updatedDate) ||
         (item.updatedDate === entry.updatedDate &&
-          item.governorateId === entry.governorateId &&
+          normalizeMarketGovId(item.governorateId) === normalizeMarketGovId(entry.governorateId) &&
           item.cropId === entry.cropId)
       )
   );
@@ -458,6 +461,357 @@ export function appendLocalPriceHistory(
     }
   }
   return next;
+}
+
+export function removeLocalPriceHistoryEntry(match: {
+  id?: string;
+  priceDocId?: string;
+  governorateId?: string;
+  cropId?: string;
+  updatedDate?: string;
+}): MarketPriceHistoryEntry[] {
+  const existing = loadLocalPriceHistory();
+  const normGov = match.governorateId ? normalizeMarketGovId(match.governorateId) : '';
+  const filtered = existing.filter((item) => {
+    if (match.id && item.id === match.id) return false;
+    if (match.priceDocId && item.priceDocId === match.priceDocId) return false;
+    if (
+      normGov &&
+      match.cropId &&
+      normalizeMarketGovId(item.governorateId) === normGov &&
+      item.cropId === match.cropId &&
+      (!match.updatedDate || item.updatedDate === match.updatedDate)
+    ) {
+      return false;
+    }
+    return true;
+  });
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(filtered));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return filtered;
+}
+
+export type MergedMarketPriceSource = 'sheet' | 'firestore' | 'admin';
+
+export interface MergedMarketPriceRow {
+  rowKey: string;
+  docId?: string;
+  historyId?: string;
+  governorateId: string;
+  governorateNameAr: string;
+  governorateNameEn: string;
+  cropId: string;
+  cropRaw: string;
+  cropLabelAr: string;
+  cropLabelEn: string;
+  regionOrVariety: string;
+  priceMin: number | null;
+  priceMax: number | null;
+  priceAvg: number;
+  unit: string;
+  qualityNotes: string;
+  updatedDate: string;
+  updatedAtMs: number;
+  source: MergedMarketPriceSource;
+  isManualOverride: boolean;
+  groupId: SeasonalCropGroupId;
+}
+
+const SINGLE_CROP_GROUP_IDS = new Set<SeasonalCropGroupId>(['citrus', 'potatoes', 'cotton']);
+
+function isOliveOilLabel(text: string): boolean {
+  const n = normalizeArabicText(text);
+  return n.includes('زيت زيتون') || n.includes('olive oil') || n.includes('olive_oil');
+}
+
+function marketCropsMatchForMerge(
+  a: { cropId: string; cropRaw: string; cropLabelAr: string; groupId: SeasonalCropGroupId },
+  b: { cropId: string; cropRaw: string; cropLabelAr: string; groupId: SeasonalCropGroupId }
+): boolean {
+  const aRawNorm = normalizeArabicText(a.cropRaw);
+  const bRawNorm = normalizeArabicText(b.cropRaw);
+  if (aRawNorm && bRawNorm && aRawNorm === bRawNorm) return true;
+
+  const aIdNorm = normalizeArabicText(a.cropId);
+  const bIdNorm = normalizeArabicText(b.cropId);
+  if (aIdNorm && bIdNorm && aIdNorm === bIdNorm) return true;
+
+  if (
+    cropsRoughlyMatch(a.cropId, b.cropRaw) ||
+    cropsRoughlyMatch(b.cropId, a.cropRaw) ||
+    cropsRoughlyMatch(a.cropId, b.cropLabelAr) ||
+    cropsRoughlyMatch(b.cropId, a.cropLabelAr)
+  ) {
+    return true;
+  }
+
+  // Merge aliases within single-crop groups (e.g. "citrus" vs "برتقال أبو صرة" in the same gov)
+  if (a.groupId === b.groupId && SINGLE_CROP_GROUP_IDS.has(a.groupId)) {
+    return true;
+  }
+
+  // For olives, merge fruit with fruit and oil with oil (never cross-overwrite fruit with oil)
+  if (a.groupId === 'olives' && b.groupId === 'olives') {
+    const aIsOil = isOliveOilLabel(`${a.cropId} ${a.cropRaw} ${a.cropLabelAr}`);
+    const bIsOil = isOliveOilLabel(`${b.cropId} ${b.cropRaw} ${b.cropLabelAr}`);
+    return aIsOil === bIsOil;
+  }
+
+  return false;
+}
+
+function resolveRefDateStr(rp: ReferencePriceRecord): string {
+  if (rp.priceDate && /^\d{4}-\d{2}-\d{2}$/.test(rp.priceDate)) return rp.priceDate;
+  const raw = rp.updatedAt;
+  if (
+    raw &&
+    typeof raw === 'object' &&
+    'toDate' in raw &&
+    typeof (raw as { toDate: () => Date }).toDate === 'function'
+  ) {
+    return (raw as { toDate: () => Date }).toDate().toISOString().slice(0, 10);
+  }
+  return '';
+}
+
+function getSourcePriority(source: MergedMarketPriceSource): number {
+  if (source === 'admin') return 3;
+  if (source === 'firestore') return 2;
+  return 1;
+}
+
+function isIncomingRowPreferred(
+  existing: MergedMarketPriceRow,
+  incoming: MergedMarketPriceRow
+): boolean {
+  const existingIsManual = existing.isManualOverride;
+  const incomingIsManual = incoming.isManualOverride;
+
+  // Manual/Admin & Firestore entries ALWAYS take priority over Google Sheets rows
+  if (incomingIsManual && !existingIsManual) return true;
+  if (!incomingIsManual && existingIsManual) return false;
+
+  // Same manual docId: prefer newer timestamp/date, or 'admin' local optimistic snapshot on tie
+  if (
+    incoming.docId &&
+    existing.docId &&
+    incoming.docId === existing.docId
+  ) {
+    const dateCmp = (incoming.updatedDate || '').localeCompare(existing.updatedDate || '');
+    if (dateCmp !== 0) return dateCmp > 0;
+    if (incoming.updatedAtMs !== existing.updatedAtMs) {
+      return incoming.updatedAtMs > existing.updatedAtMs;
+    }
+    return getSourcePriority(incoming.source) >= getSourcePriority(existing.source);
+  }
+
+  const dateCmp = (incoming.updatedDate || '').localeCompare(existing.updatedDate || '');
+  if (dateCmp !== 0) return dateCmp > 0;
+  if (incoming.updatedAtMs !== existing.updatedAtMs) {
+    return incoming.updatedAtMs > existing.updatedAtMs;
+  }
+  return getSourcePriority(incoming.source) >= getSourcePriority(existing.source);
+}
+
+/**
+ * Single unified market prices source combining:
+ * 1) Google Sheets CSV rows (lowest priority baseline)
+ * 2) Firestore referencePrices (admin DB override)
+ * 3) localPriceHistory from localStorage (manual quick-update override / instant reload persistence)
+ *
+ * Manual/Admin entries always take priority and update the matching (governorateId, crop) row in place.
+ */
+export function buildMergedMarketPrices(params: {
+  sheetRows: SheetMarketPriceRow[];
+  referencePrices: ReferencePriceRecord[];
+  localHistory: MarketPriceHistoryEntry[];
+}): MergedMarketPriceRow[] {
+  const { sheetRows, referencePrices, localHistory } = params;
+  const merged: MergedMarketPriceRow[] = [];
+
+  const upsertRow = (incoming: MergedMarketPriceRow) => {
+    const matchIdx = merged.findIndex((existing) => {
+      if (existing.governorateId !== incoming.governorateId) return false;
+      if (existing.docId && incoming.docId && existing.docId === incoming.docId) return true;
+      return marketCropsMatchForMerge(existing, incoming);
+    });
+
+    if (matchIdx === -1) {
+      merged.push(incoming);
+      return;
+    }
+
+    const existing = merged[matchIdx];
+    if (isIncomingRowPreferred(existing, incoming)) {
+      const keepSameRange =
+        incoming.isManualOverride &&
+        existing.isManualOverride &&
+        incoming.priceMin === null &&
+        incoming.priceMax === null &&
+        existing.priceMin !== null &&
+        existing.priceMax !== null &&
+        existing.updatedDate === incoming.updatedDate &&
+        existing.priceAvg === incoming.priceAvg;
+
+      merged[matchIdx] = {
+        ...incoming,
+        docId: incoming.docId || existing.docId,
+        historyId: incoming.historyId || existing.historyId,
+        regionOrVariety: incoming.regionOrVariety.trim() || existing.regionOrVariety,
+        qualityNotes: incoming.qualityNotes.trim() || existing.qualityNotes,
+        priceMin: keepSameRange ? existing.priceMin : incoming.priceMin,
+        priceMax: keepSameRange ? existing.priceMax : incoming.priceMax,
+      };
+    } else if (
+      incoming.isManualOverride &&
+      existing.isManualOverride &&
+      existing.priceMin === null &&
+      existing.priceMax === null &&
+      incoming.priceMin !== null &&
+      incoming.priceMax !== null &&
+      existing.updatedDate === incoming.updatedDate &&
+      (existing.docId && incoming.docId && existing.docId === incoming.docId)
+    ) {
+      merged[matchIdx] = {
+        ...existing,
+        priceMin: incoming.priceMin,
+        priceMax: incoming.priceMax,
+        qualityNotes: existing.qualityNotes.trim() || incoming.qualityNotes,
+        regionOrVariety: existing.regionOrVariety.trim() || incoming.regionOrVariety,
+      };
+    }
+  };
+
+  // 1) Base layer: Google Sheets CSV rows
+  sheetRows.forEach((sr) => {
+    const govId = sr.governorateId ? normalizeMarketGovId(sr.governorateId) : '';
+    if (!govId) return;
+    const sMin = sr.priceMin;
+    const sMax = sr.priceMax;
+    const sAvg =
+      sMin !== null && sMax !== null
+        ? Math.round((sMin + sMax) / 2)
+        : sMin !== null
+          ? Math.round(sMin)
+          : sMax !== null
+            ? Math.round(sMax)
+            : 0;
+    if (sAvg <= 0) return;
+    const govMeta = getGovernorateById(govId);
+    const group = matchSeasonalGroup(sr.cropRaw) || OTHER_OFFICIAL_GROUP_DEF;
+    upsertRow({
+      rowKey: `sheet-${govId}-${sr.rowKey}`,
+      governorateId: govId,
+      governorateNameAr: govMeta.nameAr,
+      governorateNameEn: govMeta.nameEn,
+      cropId: sr.cropRaw,
+      cropRaw: sr.cropRaw,
+      cropLabelAr: sr.cropRaw,
+      cropLabelEn: sr.cropRaw,
+      regionOrVariety: sr.regionOrVariety || '',
+      priceMin: sMin !== null ? Math.round(sMin) : null,
+      priceMax: sMax !== null ? Math.round(sMax) : null,
+      priceAvg: sAvg,
+      unit: sr.unit || 'كغ',
+      qualityNotes: sr.qualityNotes || '',
+      updatedDate: sr.updatedDate || '',
+      updatedAtMs: 0,
+      source: 'sheet',
+      isManualOverride: false,
+      groupId: group.id,
+    });
+  });
+
+  // 2) Override layer: Firestore referencePrices (Admin DB)
+  referencePrices.forEach((rp) => {
+    const govId = normalizeMarketGovId(rp.governorateId);
+    if (!govId || !(rp.officialPriceSypKg > 0)) return;
+    const govMeta = getGovernorateById(govId);
+    const cropMeta = getExchangeCropMeta(rp.crop);
+    const group =
+      matchSeasonalGroup(rp.crop) ||
+      matchSeasonalGroup(cropMeta.ar) ||
+      OTHER_OFFICIAL_GROUP_DEF;
+    upsertRow({
+      rowKey: `firestore-${rp.id}`,
+      docId: rp.id,
+      governorateId: govId,
+      governorateNameAr: govMeta.nameAr,
+      governorateNameEn: govMeta.nameEn,
+      cropId: rp.crop,
+      cropRaw: cropMeta.ar,
+      cropLabelAr: cropMeta.ar,
+      cropLabelEn: cropMeta.en,
+      regionOrVariety: (rp.regionName || '').trim(),
+      priceMin: null,
+      priceMax: null,
+      priceAvg: Math.round(rp.officialPriceSypKg),
+      unit: 'كغ',
+      qualityNotes: (rp.qualityNotes || '').trim(),
+      updatedDate: resolveRefDateStr(rp),
+      updatedAtMs: getRefPriceTimestampMs(rp),
+      source: 'firestore',
+      isManualOverride: true,
+      groupId: group.id,
+    });
+  });
+
+  // 3) Top override layer: Manual localStorage entries (instant persistence across reloads)
+  localHistory.forEach((h) => {
+    const govId = normalizeMarketGovId(h.governorateId);
+    if (!govId || !(h.priceAvg > 0)) return;
+    const govMeta = getGovernorateById(govId);
+    const cropMeta = getExchangeCropMeta(h.cropId);
+    const cropLabelAr = h.cropLabelAr?.trim() || cropMeta.ar;
+    const group =
+      matchSeasonalGroup(h.cropId) ||
+      matchSeasonalGroup(cropLabelAr) ||
+      OTHER_OFFICIAL_GROUP_DEF;
+    const hasDistinctRange =
+      typeof h.priceMin === 'number' &&
+      typeof h.priceMax === 'number' &&
+      h.priceMin > 0 &&
+      h.priceMax > 0 &&
+      h.priceMin !== h.priceMax;
+
+    upsertRow({
+      rowKey: `admin-${h.id}`,
+      docId: h.priceDocId,
+      historyId: h.id,
+      governorateId: govId,
+      governorateNameAr: govMeta.nameAr,
+      governorateNameEn: govMeta.nameEn,
+      cropId: h.cropId,
+      cropRaw: cropLabelAr,
+      cropLabelAr,
+      cropLabelEn: cropMeta.en,
+      regionOrVariety: (h.regionName || '').trim(),
+      priceMin: hasDistinctRange ? Math.round(h.priceMin) : null,
+      priceMax: hasDistinctRange ? Math.round(h.priceMax) : null,
+      priceAvg: Math.round(h.priceAvg),
+      unit: 'كغ',
+      qualityNotes: (h.qualityNotes || '').trim(),
+      updatedDate: h.updatedDate || '',
+      updatedAtMs: typeof h.updatedAtMs === 'number' ? h.updatedAtMs : 1,
+      source: 'admin',
+      isManualOverride: true,
+      groupId: group.id,
+    });
+  });
+
+  return merged.sort((a, b) => {
+    const dateCmp = (b.updatedDate || '').localeCompare(a.updatedDate || '');
+    if (dateCmp !== 0) return dateCmp;
+    if (a.governorateId !== b.governorateId) {
+      return a.governorateId.localeCompare(b.governorateId);
+    }
+    return a.cropLabelAr.localeCompare(b.cropLabelAr);
+  });
 }
 
 export function formatCsvRowForSheet(row: {
@@ -580,9 +934,9 @@ export function buildMarketPriceTrendSeries(params: {
     ALL_SEASONAL_CROP_GROUPS.find((g) => g.id === groupId) || SEASONAL_CROP_GROUPS[0];
   const normalizedFilterGov = govFilter === 'all' ? 'all' : normalizeMarketGovId(govFilter);
 
-  const collected: { date: string; price: number; tsMs: number }[] = [];
+  const collected: { date: string; price: number; tsMs: number; priority: number }[] = [];
 
-  // 1) Dated rows from Google Sheets CSV
+  // 1) Dated rows from Google Sheets CSV (lowest priority on same date)
   sheetRows.forEach((row) => {
     if (!matchesCropGroupWithMeta(group, row.cropRaw)) return;
     const rowGov = row.governorateId ? normalizeMarketGovId(row.governorateId) : '';
@@ -592,7 +946,7 @@ export function buildMarketPriceTrendSeries(params: {
         ? (row.priceMin + row.priceMax) / 2
         : row.priceMin ?? row.priceMax ?? 0;
     if (avg > 0 && /^\d{4}-\d{2}-\d{2}$/.test(row.updatedDate)) {
-      collected.push({ date: row.updatedDate, price: Math.round(avg), tsMs: 0 });
+      collected.push({ date: row.updatedDate, price: Math.round(avg), tsMs: 0, priority: 1 });
     }
   });
 
@@ -607,11 +961,12 @@ export function buildMarketPriceTrendSeries(params: {
         date: getRefPriceDate(rp),
         price: Math.round(rp.officialPriceSypKg),
         tsMs: getRefPriceTimestampMs(rp),
+        priority: 2,
       });
     }
   });
 
-  // 3) Admin quick-update local history snapshots
+  // 3) Admin quick-update local history snapshots (highest priority on same date)
   localHistory.forEach((entry) => {
     const matchesCrop =
       matchesCropGroupWithMeta(group, entry.cropId, entry.cropLabelAr) ||
@@ -624,16 +979,21 @@ export function buildMarketPriceTrendSeries(params: {
         date: entry.updatedDate,
         price: Math.round(entry.priceAvg),
         tsMs: typeof entry.updatedAtMs === 'number' ? entry.updatedAtMs : 1,
+        priority: 3,
       });
     }
   });
 
-  // Group by date: prefer the latest saved record on the same day instead of hiding updates in an average
-  const byDate = new Map<string, { price: number; tsMs: number }>();
+  // Group by date: manual/admin entries strictly beat Google Sheets on the same date
+  const byDate = new Map<string, { price: number; tsMs: number; priority: number }>();
   collected.forEach((pt) => {
     const prev = byDate.get(pt.date);
-    if (!prev || pt.tsMs >= prev.tsMs) {
-      byDate.set(pt.date, { price: pt.price, tsMs: pt.tsMs });
+    if (
+      !prev ||
+      pt.priority > prev.priority ||
+      (pt.priority === prev.priority && pt.tsMs >= prev.tsMs)
+    ) {
+      byDate.set(pt.date, { price: pt.price, tsMs: pt.tsMs, priority: pt.priority });
     }
   });
 

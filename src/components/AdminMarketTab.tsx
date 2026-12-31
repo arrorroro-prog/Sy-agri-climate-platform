@@ -82,10 +82,25 @@ import {
   extractDealDateIso,
 } from './PrintableBrokerageContractModal';
 
+import {
+  MarketPriceHistoryEntry,
+  appendLocalPriceHistory,
+  buildMergedMarketPrices,
+  removeLocalPriceHistoryEntry,
+} from '../utils/marketSeasonalConfig';
+
 interface AdminMarketTabProps {
   lang: Language;
   marketListings: MarketListingRecord[];
   referencePrices: ReferencePriceRecord[];
+  localPriceHistory?: MarketPriceHistoryEntry[];
+  onSaveManualMarketPrice?: (entry: MarketPriceHistoryEntry, replaceEntryId?: string) => void;
+  onDeleteManualMarketPrice?: (match: {
+    docId?: string;
+    historyId?: string;
+    governorateId?: string;
+    cropId?: string;
+  }) => void;
   marketOrders?: MarketOrderRecord[];
   marketPricesCsvUrl?: string;
   shippingRatesCsvUrl?: string;
@@ -107,6 +122,9 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   lang,
   marketListings,
   referencePrices,
+  localPriceHistory = [],
+  onSaveManualMarketPrice,
+  onDeleteManualMarketPrice,
   marketOrders = [],
   marketPricesCsvUrl = '',
   shippingRatesCsvUrl = DEFAULT_SHIPPING_RATES_CSV_URL,
@@ -560,15 +578,6 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   const [busyListingId, setBusyListingId] = useState<string | null>(null);
   const suggestedRegions = useMemo(() => getSuggestedRegions(priceGov), [priceGov]);
 
-  const formatRefDate = (rp: ReferencePriceRecord): string => {
-    if (rp.priceDate && /^\d{4}-\d{2}-\d{2}$/.test(rp.priceDate)) return rp.priceDate;
-    const raw = rp.updatedAt;
-    if (raw && typeof raw === 'object' && 'toDate' in raw && typeof (raw as { toDate: () => Date }).toDate === 'function') {
-      return (raw as { toDate: () => Date }).toDate().toISOString().slice(0, 10);
-    }
-    return '—';
-  };
-
   const sortedListings = useMemo(() => {
     return [...marketListings].sort((a, b) => {
       if (a.isApproved !== b.isApproved) return a.isApproved ? 1 : -1;
@@ -584,14 +593,18 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   );
   const approvedCount = marketListings.length - pendingCount;
 
-  const sortedRefPrices = useMemo(() => {
-    return [...referencePrices].sort((a, b) => {
+  const mergedAdminPrices = useMemo(() => {
+    return buildMergedMarketPrices({
+      sheetRows: [],
+      referencePrices,
+      localHistory: localPriceHistory,
+    }).sort((a, b) => {
       if (a.governorateId !== b.governorateId) {
         return a.governorateId.localeCompare(b.governorateId);
       }
-      return a.crop.localeCompare(b.crop);
+      return a.cropLabelAr.localeCompare(b.cropLabelAr);
     });
-  }, [referencePrices]);
+  }, [referencePrices, localPriceHistory]);
 
   const handleSaveOfficialPrice = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -618,12 +631,36 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
       ? priceDate
       : new Date().toISOString().slice(0, 10);
     const priceId = buildReferencePriceDocId(priceGov, finalCrop, cleanRegion);
+    const roundedPrice = Math.round(num);
+    const cropMeta = getExchangeCropMeta(finalCrop);
+    const historyEntry: MarketPriceHistoryEntry = {
+      id: `${priceId}-${cleanDate}`,
+      priceDocId: priceId,
+      governorateId: priceGov,
+      cropId: finalCrop,
+      cropLabelAr: cropMeta.ar,
+      priceMin: roundedPrice,
+      priceMax: roundedPrice,
+      priceAvg: roundedPrice,
+      regionName: cleanRegion || undefined,
+      updatedDate: cleanDate,
+      updatedAtMs: Date.now(),
+      source: 'admin',
+    };
+
     setSavingPrice(true);
     try {
+      // Persist immediately in localStorage + shared state so Market table, chart, and Admin stay unified
+      if (onSaveManualMarketPrice) {
+        onSaveManualMarketPrice(historyEntry);
+      } else {
+        appendLocalPriceHistory(historyEntry);
+      }
+
       await setDoc(doc(db, 'referencePrices', priceId), {
         governorateId: priceGov,
         crop: finalCrop,
-        officialPriceSypKg: Math.round(num),
+        officialPriceSypKg: roundedPrice,
         priceDate: cleanDate,
         regionName: cleanRegion,
         updatedAt: serverTimestamp(),
@@ -631,26 +668,54 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
       setOfficialPrice('');
       if (priceCrop === 'other') setCustomCropName('');
       const govName = isAr ? getGovernorateById(priceGov).nameAr : getGovernorateById(priceGov).nameEn;
-      const cropName = isAr ? getExchangeCropMeta(finalCrop).ar : getExchangeCropMeta(finalCrop).en;
+      const cropName = isAr ? cropMeta.ar : cropMeta.en;
       const locLabel = cleanRegion ? `${govName} — ${cleanRegion}` : govName;
       onStatusMessage(
         isAr
-          ? `تم حفظ السعر الاسترشادي الرسمي لـ ${cropName} في ${locLabel}: ${Math.round(num).toLocaleString('en-US')} ل.س/كغ.`
-          : `Saved official price for ${cropName} in ${locLabel}: ${Math.round(num).toLocaleString('en-US')} SYP/kg.`
+          ? `تم حفظ السعر الاسترشادي الرسمي لـ ${cropName} في ${locLabel}: ${roundedPrice.toLocaleString('en-US')} ل.س/كغ وتحديث نشرة السوق والرسم البياني فوراً.`
+          : `Saved official price for ${cropName} in ${locLabel}: ${roundedPrice.toLocaleString('en-US')} SYP/kg and synced the Market board and chart.`
       );
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `referencePrices/${priceId}`);
+      setOfficialPrice('');
+      if (priceCrop === 'other') setCustomCropName('');
+      onStatusMessage(
+        isAr
+          ? 'تم حفظ السعر محلياً وتحديث نشرة السوق، لكن تعذرت المزامنة مع قاعدة البيانات السحابية.'
+          : 'Saved locally and updated the Market board, but cloud database sync failed.'
+      );
     } finally {
       setSavingPrice(false);
     }
   };
 
-  const handleDeleteRefPrice = async (id: string) => {
+  const handleDeleteRefPrice = async (item: {
+    docId?: string;
+    historyId?: string;
+    governorateId: string;
+    cropId: string;
+  }) => {
     try {
-      await deleteDoc(doc(db, 'referencePrices', id));
+      if (onDeleteManualMarketPrice) {
+        onDeleteManualMarketPrice(item);
+      } else {
+        removeLocalPriceHistoryEntry({
+          id: item.historyId,
+          priceDocId: item.docId,
+          governorateId: item.governorateId,
+          cropId: item.cropId,
+        });
+      }
+      if (item.docId) {
+        await deleteDoc(doc(db, 'referencePrices', item.docId));
+      }
       onStatusMessage(isAr ? 'تم حذف السعر الاسترشادي الرسمي.' : 'Deleted official reference price.');
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `referencePrices/${id}`);
+      handleFirestoreError(
+        error,
+        OperationType.DELETE,
+        `referencePrices/${item.docId || item.historyId || 'unknown'}`
+      );
     }
   };
 
@@ -1724,7 +1789,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
             </p>
           </div>
           <span className="text-xs font-mono-tabular text-amber-200 font-bold">
-            {isAr ? `${sortedRefPrices.length} سعر رسمي مُسجّل` : `${sortedRefPrices.length} saved`}
+            {isAr ? `${mergedAdminPrices.length} سعر رسمي مُسجّل` : `${mergedAdminPrices.length} saved`}
           </span>
         </div>
 
@@ -1838,7 +1903,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
           <p className="text-xs font-bold text-red-300">{priceError}</p>
         )}
 
-        {sortedRefPrices.length > 0 && (
+        {mergedAdminPrices.length > 0 && (
           <div className="overflow-x-auto rounded-xl border border-white/10">
             <table className="w-full text-xs">
               <thead className="bg-white/5 text-white/70">
@@ -1851,30 +1916,45 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/10">
-                {sortedRefPrices.map((rp) => {
-                  const gov = getGovernorateById(rp.governorateId);
-                  const meta = getExchangeCropMeta(rp.crop);
+                {mergedAdminPrices.map((rp) => {
                   return (
-                    <tr key={rp.id} className="hover:bg-white/5">
+                    <tr key={rp.rowKey} className="hover:bg-white/5">
                       <td className="py-2.5 px-3 font-bold text-white">
-                        {isAr ? gov.nameAr : gov.nameEn}
-                        {rp.regionName ? (
-                          <span className="text-emerald-200/85 font-semibold"> — {rp.regionName}</span>
+                        {isAr ? rp.governorateNameAr : rp.governorateNameEn}
+                        {rp.regionOrVariety ? (
+                          <span className="text-emerald-200/85 font-semibold"> — {rp.regionOrVariety}</span>
                         ) : null}
                       </td>
                       <td className="py-2.5 px-3 text-emerald-200 font-semibold">
-                        {isAr ? meta.ar : meta.en}
+                        <div>{isAr ? rp.cropLabelAr : rp.cropLabelEn}</div>
+                        {rp.qualityNotes && (
+                          <div className="text-[10px] text-white/55 font-normal">{rp.qualityNotes}</div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 font-mono-tabular font-extrabold text-amber-200">
-                        {formatSypPrice(rp.officialPriceSypKg, isAr)} / {isAr ? 'كغ' : 'kg'}
+                        <div>
+                          {formatSypPrice(rp.priceAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
+                        </div>
+                        {rp.priceMin !== null && rp.priceMax !== null && rp.priceMin !== rp.priceMax && (
+                          <div className="text-[10px] text-white/60 font-normal">
+                            {rp.priceMin.toLocaleString('en-US')} – {rp.priceMax.toLocaleString('en-US')}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 font-mono-tabular text-white/75">
-                        {formatRefDate(rp)}
+                        {rp.updatedDate || '—'}
                       </td>
                       <td className="py-2.5 px-3 text-end">
                         <button
                           type="button"
-                          onClick={() => void handleDeleteRefPrice(rp.id)}
+                          onClick={() =>
+                            void handleDeleteRefPrice({
+                              docId: rp.docId,
+                              historyId: rp.historyId,
+                              governorateId: rp.governorateId,
+                              cropId: rp.cropId,
+                            })
+                          }
                           className="p-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-200 cursor-pointer"
                           aria-label={isAr ? 'حذف السعر' : 'Delete price'}
                         >
