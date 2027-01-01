@@ -26,6 +26,7 @@ import {
   buildGovernorateClimateBriefing,
 } from '../utils/climateBriefingBuilder';
 import { useGeminiAudioBriefing } from '../utils/geminiAudioBriefing';
+import { RadioSoundwaveBars } from './RadioSoundwaveBars';
 
 interface HomeAudioBriefingCardProps {
   lang: Language;
@@ -214,6 +215,13 @@ export const HomeAudioBriefingCard: React.FC<HomeAudioBriefingCardProps> = ({
                   {isAr ? 'الموجز الصوتي' : 'Audio Briefing'}
                 </h2>
 
+                {isPlayingThis && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/60 text-[11px] font-extrabold text-amber-200">
+                    <RadioSoundwaveBars bars={4} size="xs" tone="amber" />
+                    <span>{isAr ? 'بث حي' : 'ON AIR'}</span>
+                  </span>
+                )}
+
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/20 text-[11px] font-bold text-white/90">
                   <MapPin className="w-3 h-3 text-amber-300 shrink-0" />
                   <span>{isAr ? selectedGov.nameAr : selectedGov.nameEn}</span>
@@ -268,7 +276,10 @@ export const HomeAudioBriefingCard: React.FC<HomeAudioBriefingCardProps> = ({
               {isLoadingThis ? (
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               ) : isPlayingThis ? (
-                <Square className="w-3.5 h-3.5 fill-current shrink-0" />
+                <>
+                  <RadioSoundwaveBars bars={4} size="sm" tone="dark" />
+                  <Square className="w-3 h-3 fill-current shrink-0" />
+                </>
               ) : (
                 <Headphones className="w-4 h-4 shrink-0" />
               )}

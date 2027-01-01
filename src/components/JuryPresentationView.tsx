@@ -145,6 +145,9 @@ export const JuryPresentationView: React.FC<JuryPresentationViewProps> = ({
       const regionalResults = await Promise.all(
         THREE_REPRESENTATIVE_REGIONS.map(async (region) => {
           try {
+            if (!supabase) {
+              throw new Error('SUPABASE_NOT_CONFIGURED');
+            }
             const { data, error } = await supabase
               .from('climate_forecasts')
               .select('temp_max, temp_min, shortwave_radiation_sum, et0_fao_evapotranspiration, target_date')

@@ -33,18 +33,33 @@ export interface GeminiAudioBriefingState {
   clearError: () => void;
 }
 
-const SESSION_CACHE_PREFIX = 'elso_radio_mp3_v6:';
+const SESSION_CACHE_PREFIX = 'elso_radio_audio_v7:';
 const RAPID_CLICK_GUARD_MS = 380;
 
-const VOICE_BY_LANG: Record<BroadcastLang, string> = {
-  ar: 'ar-SA-ZariyahNeural',
-  en: 'en-GB-RyanNeural',
+/** Gemini TTS radio anchor defaults (warm female news broadcaster persona) */
+export const GEMINI_BROADCAST_VOICE = 'Aoede';
+export const GEMINI_BROADCAST_VOICE_BACKUP = 'Kore';
+
+export const GEMINI_BROADCAST_STYLE_INSTRUCTION_AR =
+  'مذيعة أخبار اقتصادية وزراعية محترفة: نبرة دافئة، واثقة، هادئة، مع وقفات طبيعية عند الفواصل والنقاط وتوضيح مخارج الحروف والأرقام العربية بدقة.';
+
+export const GEMINI_BROADCAST_STYLE_INSTRUCTION_EN =
+  'Professional economic and agricultural radio news anchor: warm, confident, calm tone with natural pauses at commas and periods and crisp pronunciation of numbers and locations.';
+
+const STYLE_BY_LANG: Record<BroadcastLang, string> = {
+  ar: GEMINI_BROADCAST_STYLE_INSTRUCTION_AR,
+  en: GEMINI_BROADCAST_STYLE_INSTRUCTION_EN,
 };
 
-/** Unified female neural anchor voices strictly for the Market Exchange section */
+const VOICE_BY_LANG: Record<BroadcastLang, string> = {
+  ar: GEMINI_BROADCAST_VOICE,
+  en: GEMINI_BROADCAST_VOICE,
+};
+
+/** Unified warm female radio anchor voices for the Market Exchange section */
 export const MARKET_FEMALE_VOICES: Record<BroadcastLang, string> = {
-  ar: 'ar-SA-ZariyahNeural',
-  en: 'en-US-AvaMultilingualNeural',
+  ar: GEMINI_BROADCAST_VOICE,
+  en: GEMINI_BROADCAST_VOICE,
 };
 
 const memoryAudioCache = new Map<string, string>(); // cacheId -> ObjectURL
@@ -89,12 +104,17 @@ function getCacheIds(
   spokenText: string,
   lang: BroadcastLang,
   voice: string,
+  styleInstruction: string,
   scopeKey?: string
 ): string[] {
   const voiceTag = voice || VOICE_BY_LANG[lang];
-  const textId = `t:${lang}:${voiceTag}:${hashKey(spokenText)}`;
+  const styleTag = hashKey(styleInstruction || STYLE_BY_LANG[lang]);
+  const textId = `t:${lang}:${voiceTag}:${styleTag}:${hashKey(spokenText)}`;
   if (scopeKey && scopeKey !== 'default' && scopeKey !== 'sequence') {
-    return [`k:${lang}:${voiceTag}:${hashKey(`${scopeKey}::${spokenText}`)}`, textId];
+    return [
+      `k:${lang}:${voiceTag}:${styleTag}:${hashKey(`${scopeKey}::${spokenText}`)}`,
+      textId,
+    ];
   }
   return [textId];
 }
@@ -114,9 +134,10 @@ function readCachedAudioUrl(
   spokenText: string,
   lang: BroadcastLang,
   voice: string,
+  styleInstruction: string,
   scopeKey?: string
 ): string | null {
-  const ids = getCacheIds(spokenText, lang, voice, scopeKey);
+  const ids = getCacheIds(spokenText, lang, voice, styleInstruction, scopeKey);
 
   for (const id of ids) {
     const memHit = memoryAudioCache.get(id);
@@ -130,7 +151,7 @@ function readCachedAudioUrl(
       if (!raw) continue;
       const parsed = JSON.parse(raw) as { audioBase64?: string; mimeType?: string };
       if (typeof parsed.audioBase64 === 'string' && parsed.audioBase64.length > 100) {
-        const objUrl = base64ToBlobUrl(parsed.audioBase64, parsed.mimeType || 'audio/mpeg');
+        const objUrl = base64ToBlobUrl(parsed.audioBase64, parsed.mimeType || 'audio/wav');
         ids.forEach((cid) => memoryAudioCache.set(cid, objUrl));
         return objUrl;
       }
@@ -145,17 +166,18 @@ function saveCachedAudio(
   spokenText: string,
   lang: BroadcastLang,
   voice: string,
+  styleInstruction: string,
   audioBase64: string,
   mimeType: string,
   scopeKey?: string
 ): string {
-  const ids = getCacheIds(spokenText, lang, voice, scopeKey);
-  const objUrl = base64ToBlobUrl(audioBase64, mimeType || 'audio/mpeg');
+  const ids = getCacheIds(spokenText, lang, voice, styleInstruction, scopeKey);
+  const objUrl = base64ToBlobUrl(audioBase64, mimeType || 'audio/wav');
   ids.forEach((id) => memoryAudioCache.set(id, objUrl));
 
   // Persist in sessionStorage when reasonably sized (< ~1.8 MB base64)
   if (typeof window !== 'undefined' && audioBase64.length < 1_800_000) {
-    const payload = JSON.stringify({ audioBase64, mimeType: mimeType || 'audio/mpeg' });
+    const payload = JSON.stringify({ audioBase64, mimeType: mimeType || 'audio/wav' });
     for (const id of ids) {
       try {
         window.sessionStorage.setItem(`${SESSION_CACHE_PREFIX}${id}`, payload);
@@ -179,13 +201,21 @@ async function resolveBroadcastMp3(
   spokenText: string,
   lang: BroadcastLang,
   scopeKey?: string,
-  preferredVoice?: string
+  preferredVoice?: string,
+  styleInstruction?: string
 ): Promise<ResolvedAudio | null> {
   const resolvedVoice = preferredVoice || VOICE_BY_LANG[lang];
-  const cachedUrl = readCachedAudioUrl(spokenText, lang, resolvedVoice, scopeKey);
+  const resolvedStyle = (styleInstruction || STYLE_BY_LANG[lang]).trim();
+  const cachedUrl = readCachedAudioUrl(
+    spokenText,
+    lang,
+    resolvedVoice,
+    resolvedStyle,
+    scopeKey
+  );
   if (cachedUrl) return { url: cachedUrl, fromCache: true };
 
-  const dedupeKey = `${lang}:${resolvedVoice}:${hashKey(spokenText)}`;
+  const dedupeKey = `${lang}:${resolvedVoice}:${hashKey(resolvedStyle)}:${hashKey(spokenText)}`;
   const existing = inFlightFetches.get(dedupeKey);
   if (existing) return existing;
 
@@ -198,6 +228,7 @@ async function resolveBroadcastMp3(
           text: spokenText,
           lang,
           voice: resolvedVoice,
+          styleInstruction: resolvedStyle,
         }),
       });
 
@@ -215,8 +246,9 @@ async function resolveBroadcastMp3(
         spokenText,
         lang,
         resolvedVoice,
+        resolvedStyle,
         payload.audioBase64,
-        payload.mimeType || 'audio/mpeg',
+        payload.mimeType || 'audio/wav',
         scopeKey
       );
       return { url, fromCache: Boolean(payload.cached) };
@@ -322,15 +354,25 @@ function isRapidDuplicateClick(key: string): boolean {
 
 /**
  * Shared direct bilingual broadcast API so all Listen buttons across the platform
- * play real studio 96kbps Neural MP3 audio (AR or EN) with a 1.2s Broadcast Chime.
+ * play warm radio anchor audio (Gemini TTS with Edge Neural fallback) + 1.2s Broadcast Chime.
  */
 export async function playBroadcastBriefingNow(
   rawText: string,
   key = 'default',
-  options?: { playChime?: boolean; lang?: BroadcastLang; preferredVoice?: string }
+  options?: {
+    playChime?: boolean;
+    lang?: BroadcastLang;
+    preferredVoice?: string;
+    styleInstruction?: string;
+    includeIntro?: boolean;
+  }
 ): Promise<void> {
   const resolvedLang = detectBroadcastLang(rawText, options?.lang);
-  const spokenText = prepareBroadcastText(rawText, resolvedLang);
+  const shouldIncludeIntro =
+    options?.includeIntro !== undefined ? options.includeIntro : rawText.trim().length >= 55;
+  const spokenText = prepareBroadcastText(rawText, resolvedLang, {
+    includeIntro: shouldIncludeIntro,
+  });
   if (!spokenText) return;
 
   if (isRapidDuplicateClick(key)) return;
@@ -346,13 +388,14 @@ export async function playBroadcastBriefingNow(
 
   const shouldPlayChime = options?.playChime !== false;
 
-  // Run the 1.2s broadcast opening chime IN PARALLEL with fetching the Neural MP3
+  // Run the 1.2s broadcast opening chime IN PARALLEL with fetching the studio audio
   const chimePromise = shouldPlayChime ? playBroadcastIntroChime() : Promise.resolve();
   const fetchPromise = resolveBroadcastMp3(
     spokenText,
     resolvedLang,
     key,
-    options?.preferredVoice
+    options?.preferredVoice,
+    options?.styleInstruction
   );
 
   const [resolved] = await Promise.all([fetchPromise, chimePromise]);
@@ -420,12 +463,14 @@ export function useGeminiAudioBriefing(): GeminiAudioBriefingState {
       preferredVoice?: string
     ) => {
       const cleaned = items
-        .map((item) => {
+        .map((item, idx) => {
           const itemLang = detectBroadcastLang(item.text, item.lang || defaultLang);
           return {
             ...item,
             lang: itemLang,
-            text: prepareBroadcastText(item.text, itemLang),
+            text: prepareBroadcastText(item.text, itemLang, {
+              includeIntro: idx === 0,
+            }),
           };
         })
         .filter((item) => item.text.length > 0);

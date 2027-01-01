@@ -125,6 +125,14 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
   const fetchYearlySummaries = async () => {
     setYearlyLoading(true);
     setYearlyError(null);
+    if (!supabase) {
+      setYearlyError({
+        code: 'SUPABASE_NOT_CONFIGURED',
+        message: 'Supabase environment variables (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY) are not configured.',
+      });
+      setYearlyLoading(false);
+      return;
+    }
     try {
       const { data, error } = await supabase
         .from('climate_yearly_summary')
@@ -145,6 +153,15 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
   const fetchFiveYearBaseline = async (govNameEn: string) => {
     setBaselineLoading(true);
     setBaselineError(null);
+    if (!supabase) {
+      setBaselineError({
+        code: 'SUPABASE_NOT_CONFIGURED',
+        message: 'Supabase environment variables (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY) are not configured.',
+      });
+      setBaselineRows([]);
+      setBaselineLoading(false);
+      return;
+    }
     try {
       const { data, error } = await supabase
         .from('climate_forecasts')

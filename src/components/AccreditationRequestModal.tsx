@@ -17,6 +17,14 @@ import {
 } from 'lucide-react';
 import { Language } from '../types';
 import { compressMarketImage } from '../utils/imageCompress';
+import {
+  ACCREDITATION_REQUESTS_TABLE,
+  ELSO_DOCUMENTS_BUCKET,
+  dataUrlToBlob,
+  isSupabaseConfigError,
+  requireSupabase,
+  uploadElsoDocument,
+} from '../supabaseClient';
 
 export type AccreditationRequestType =
   | 'climate_analyst'
@@ -291,52 +299,84 @@ export const AccreditationRequestModal: React.FC<AccreditationRequestModalProps>
     }
 
     setSubmitting(true);
+    let uploadedPaths: string[] = [];
     try {
-      const res = await fetch('/api/accreditation-requests', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          applicantName: cleanName,
-          phoneWhatsapp: cleanPhone,
-          email: cleanEmail,
-          accreditationType,
-          credentialNumber: cleanCredential,
-          credentialImageDataUrl,
-          paymentMethod,
-          transferReference: cleanTransferRef,
-          receiptImageDataUrl,
-        }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        reason?: string;
-        referenceCode?: string;
-      };
-      if (!res.ok || !data.ok) {
-        if (data.reason === 'RATE_LIMITED') {
-          setErrorMsg(
-            isAr
-              ? 'تم إرسال عدة طلبات خلال وقت قصير. يرجى المحاولة بعد قليل.'
-              : 'Too many requests sent recently. Please try again shortly.'
-          );
-        } else {
-          setErrorMsg(
-            isAr
-              ? 'تعذر حفظ الطلب. يرجى التأكد من صحة البيانات والصور المرفقة.'
-              : 'Unable to submit application. Please verify fields and attached images.'
-          );
+      const client = requireSupabase();
+      const credImg = dataUrlToBlob(credentialImageDataUrl);
+      const receiptImg = dataUrlToBlob(receiptImageDataUrl);
+
+      const year = new Date().getUTCFullYear();
+      const randBytes = new Uint8Array(3);
+      crypto.getRandomValues(randBytes);
+      const randHex = Array.from(randBytes)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
+      const referenceCode = `ACC-${year}-${randHex}`;
+      const stamp = Date.now();
+
+      const credUpload = await uploadElsoDocument(
+        credImg.blob,
+        `accreditation/${referenceCode}_${stamp}_credential.${credImg.ext}`,
+        credImg.mime
+      );
+      uploadedPaths.push(credUpload.path);
+
+      const receiptUpload = await uploadElsoDocument(
+        receiptImg.blob,
+        `accreditation/${referenceCode}_${stamp}_receipt.${receiptImg.ext}`,
+        receiptImg.mime
+      );
+      uploadedPaths.push(receiptUpload.path);
+
+      const nowIso = new Date().toISOString();
+      const { error: insertError } = await client
+        .from(ACCREDITATION_REQUESTS_TABLE)
+        .insert({
+          reference_code: referenceCode,
+          applicant_name: cleanName.slice(0, 140),
+          phone_whatsapp: cleanPhone.slice(0, 32),
+          email: cleanEmail.slice(0, 160),
+          accreditation_type: accreditationType,
+          credential_number: cleanCredential.slice(0, 140),
+          payment_method: paymentMethod,
+          transfer_reference: cleanTransferRef.slice(0, 80),
+          fee_usd: feeUsd,
+          credential_storage_path: credUpload.path,
+          credential_url: credUpload.publicUrl,
+          receipt_storage_path: receiptUpload.path,
+          receipt_url: receiptUpload.publicUrl,
+          status: 'pending_review',
+          reviewer_note: '',
+          posted_to_ledger: false,
+          created_at: nowIso,
+          updated_at: nowIso,
+        });
+
+      if (insertError) {
+        if (uploadedPaths.length > 0) {
+          await client.storage.from(ELSO_DOCUMENTS_BUCKET).remove(uploadedPaths).catch(() => undefined);
+          uploadedPaths = [];
         }
-        return;
+        throw insertError;
       }
 
-      setSubmittedRef(data.referenceCode || 'ACC-ELSO');
+      setSubmittedRef(referenceCode);
       resetForm();
-    } catch {
-      setErrorMsg(
-        isAr
-          ? 'تعذر الاتصال بالخادم لإرسال الطلب. يرجى المحاولة مجدداً.'
-          : 'Unable to reach server. Please try again.'
-      );
+    } catch (err) {
+      if (isSupabaseConfigError(err)) {
+        setErrorMsg(
+          isAr
+            ? 'خدمة التخزين السحابي غير مهيأة بعد (يرجى ضبط VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY).'
+            : 'Supabase is not configured yet (set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY).'
+        );
+      } else {
+        setErrorMsg(
+          isAr
+            ? 'تعذر رفع الوثائق أو حفظ الطلب في Supabase. يرجى التحقق من إعداد جدول accreditation_requests وحاوية elso-documents.'
+            : 'Unable to upload documents or save application to Supabase. Please verify accreditation_requests table and elso-documents bucket.'
+        );
+      }
     } finally {
       setSubmitting(false);
     }

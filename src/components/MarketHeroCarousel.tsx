@@ -14,6 +14,7 @@ import {
   MARKET_FEMALE_VOICES,
   useGeminiAudioBriefing,
 } from '../utils/geminiAudioBriefing';
+import { RadioSoundwaveBars } from './RadioSoundwaveBars';
 
 export interface MarketGuidePriceSummary {
   pricePerKg: number;
@@ -262,7 +263,10 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
               {isCurrentSlideLoading ? (
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               ) : isCurrentSlidePlaying ? (
-                <Square className="w-3.5 h-3.5 fill-current shrink-0" />
+                <>
+                  <RadioSoundwaveBars bars={4} size="xs" tone="amber" />
+                  <Square className="w-3 h-3 fill-current shrink-0" />
+                </>
               ) : (
                 <Headphones className="w-4 h-4 shrink-0" />
               )}
@@ -374,7 +378,10 @@ export const MarketHeroCarousel: React.FC<MarketHeroCarouselProps> = ({
             {isFullBulletinLoading ? (
               <Loader2 className="w-3 h-3 animate-spin shrink-0" />
             ) : isFullBulletinPlaying ? (
-              <Square className="w-2.5 h-2.5 fill-current shrink-0" />
+              <>
+                <RadioSoundwaveBars bars={4} size="xs" tone="amber" />
+                <Square className="w-2.5 h-2.5 fill-current shrink-0" />
+              </>
             ) : (
               <Headphones className="w-3 h-3 shrink-0" />
             )}

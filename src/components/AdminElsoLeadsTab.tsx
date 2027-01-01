@@ -39,7 +39,6 @@ interface AdminElsoLeadsTabProps {
   onStatusMessage: (msg: string) => void;
 }
 
-const EXCHANGE_RATE_STORAGE_KEY = 'elso_admin_exchange_rate_new_syp';
 const DEFAULT_EXCHANGE_RATE_NEW_SYP = 145;
 
 const STATUS_META: Record<
@@ -122,21 +121,16 @@ export const AdminElsoLeadsTab: React.FC<AdminElsoLeadsTabProps> = ({
   const [contractDrafts, setContractDrafts] = useState<Record<string, string>>({});
   const [savingRate, setSavingRate] = useState(false);
 
+  // Synced directly from central Firestore document `appSettings/dataHub` (no localStorage)
   const [exchangeRateInput, setExchangeRateInput] = useState<string>(() => {
-    if (typeof exchangeRateSyp === 'number' && exchangeRateSyp > 0) {
+    if (typeof exchangeRateSyp === 'number' && Number.isFinite(exchangeRateSyp) && exchangeRateSyp > 0) {
       return String(exchangeRateSyp);
-    }
-    try {
-      const saved = localStorage.getItem(EXCHANGE_RATE_STORAGE_KEY);
-      if (saved && Number(saved) > 0) return saved;
-    } catch {
-      // Ignore storage access errors
     }
     return String(DEFAULT_EXCHANGE_RATE_NEW_SYP);
   });
 
   React.useEffect(() => {
-    if (typeof exchangeRateSyp === 'number' && exchangeRateSyp > 0) {
+    if (typeof exchangeRateSyp === 'number' && Number.isFinite(exchangeRateSyp) && exchangeRateSyp > 0) {
       setExchangeRateInput(String(exchangeRateSyp));
     }
   }, [exchangeRateSyp]);
@@ -144,26 +138,34 @@ export const AdminElsoLeadsTab: React.FC<AdminElsoLeadsTabProps> = ({
   const exchangeRate = useMemo(() => {
     const parsed = Number(exchangeRateInput);
     if (Number.isFinite(parsed) && parsed > 0 && parsed <= 1_000_000) return parsed;
+    if (typeof exchangeRateSyp === 'number' && Number.isFinite(exchangeRateSyp) && exchangeRateSyp > 0) {
+      return exchangeRateSyp;
+    }
     return DEFAULT_EXCHANGE_RATE_NEW_SYP;
-  }, [exchangeRateInput]);
+  }, [exchangeRateInput, exchangeRateSyp]);
 
   const handleExchangeRateChange = (val: string) => {
     setExchangeRateInput(val);
-    try {
-      const num = Number(val);
-      if (Number.isFinite(num) && num > 0) {
-        localStorage.setItem(EXCHANGE_RATE_STORAGE_KEY, String(num));
-      }
-    } catch {
-      // Ignore storage failures
-    }
   };
 
   const handlePublishRate = async () => {
-    if (!onSaveExchangeRateSyp) return;
     setSavingRate(true);
     try {
-      await onSaveExchangeRateSyp(exchangeRate);
+      if (onSaveExchangeRateSyp) {
+        await onSaveExchangeRateSyp(exchangeRate);
+      } else {
+        await updateDoc(doc(db, 'appSettings', 'dataHub'), {
+          exchangeRateSyp: exchangeRate,
+          updatedAt: serverTimestamp(),
+        });
+        onStatusMessage(
+          isAr
+            ? `تم تحديث سعر الصرف المركزي في appSettings/dataHub إلى ${exchangeRate.toLocaleString('en-US')} ل.س جديدة/$.`
+            : `Updated central exchange rate in appSettings/dataHub to ${exchangeRate} New SYP/$.`
+        );
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'appSettings/dataHub');
     } finally {
       setSavingRate(false);
     }

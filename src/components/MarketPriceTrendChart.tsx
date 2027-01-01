@@ -99,7 +99,7 @@ export const MarketPriceTrendChart: React.FC<MarketPriceTrendChartProps> = ({
   const strokeColor = isDown ? '#B45309' : '#059669';
 
   const rangeButtons: { id: PriceTrendRange; ar: string; en: string }[] = [
-    { id: 'monthly_2026', ar: 'شهري 2026', en: 'Monthly 2026' },
+    { id: 'monthly_2026', ar: 'شهري 2027', en: 'Monthly 2027' },
     { id: 'seasonal', ar: 'موسمي', en: 'Seasonal' },
     { id: 'yearly', ar: 'سنوي', en: 'Yearly' },
   ];

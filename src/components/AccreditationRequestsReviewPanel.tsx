@@ -24,6 +24,14 @@ import {
   getAccreditationTypeLabel,
   getPaymentMethodLabel,
 } from './AccreditationRequestModal';
+import {
+  ACCREDITATION_REQUESTS_TABLE,
+  type AccreditationRequestRow,
+  createFinancialEntry,
+  getElsoDocumentPreviewUrl,
+  isSupabaseConfigError,
+  requireSupabase,
+} from '../supabaseClient';
 
 export interface AccreditationRequestItem {
   id: string;
@@ -36,6 +44,10 @@ export interface AccreditationRequestItem {
   paymentMethod: AccreditationPaymentMethod;
   transferReference: string;
   feeUsd: number;
+  credentialStoragePath: string;
+  credentialUrl: string;
+  receiptStoragePath: string;
+  receiptUrl: string;
   hasCredentialFile: boolean;
   hasReceiptFile: boolean;
   status: 'pending_review' | 'approved' | 'rejected';
@@ -43,6 +55,32 @@ export interface AccreditationRequestItem {
   createdAt: string;
   updatedAt: string;
   postedToLedger?: boolean;
+}
+
+function mapAccreditationRow(row: AccreditationRequestRow): AccreditationRequestItem {
+  return {
+    id: row.id,
+    referenceCode: row.reference_code,
+    applicantName: row.applicant_name,
+    phoneWhatsapp: row.phone_whatsapp,
+    email: row.email,
+    accreditationType: row.accreditation_type,
+    credentialNumber: row.credential_number,
+    paymentMethod: row.payment_method,
+    transferReference: row.transfer_reference,
+    feeUsd: Number(row.fee_usd) || 25,
+    credentialStoragePath: row.credential_storage_path || '',
+    credentialUrl: row.credential_url || '',
+    receiptStoragePath: row.receipt_storage_path || '',
+    receiptUrl: row.receipt_url || '',
+    hasCredentialFile: Boolean(row.credential_storage_path || row.credential_url),
+    hasReceiptFile: Boolean(row.receipt_storage_path || row.receipt_url),
+    status: row.status,
+    reviewerNote: row.reviewer_note || '',
+    postedToLedger: Boolean(row.posted_to_ledger),
+    createdAt: row.created_at || new Date().toISOString(),
+    updatedAt: row.updated_at || row.created_at || new Date().toISOString(),
+  };
 }
 
 interface AccreditationRequestsReviewPanelProps {
@@ -79,7 +117,9 @@ export const AccreditationRequestsReviewPanel: React.FC<
 
   const closePreview = useCallback(() => {
     setPreview((prev) => {
-      if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+      if (prev?.objectUrl && prev.objectUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(prev.objectUrl);
+      }
       return null;
     });
   }, []);
@@ -87,34 +127,36 @@ export const AccreditationRequestsReviewPanel: React.FC<
   useEffect(() => () => closePreview(), [closePreview]);
 
   const loadItems = useCallback(async () => {
-    if (!hasAuthToken || !portalGrant?.token) return;
+    if (!hasAuthToken) return;
     setLoading(true);
     setErrorMsg('');
     try {
-      const res = await fetch('/api/accreditation-requests', {
-        headers: { Authorization: `Bearer ${portalGrant.token}` },
-      });
-      if (!res.ok) {
+      const client = requireSupabase();
+      const { data, error } = await client
+        .from(ACCREDITATION_REQUESTS_TABLE)
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (error) {
+        throw error;
+      }
+      setItems(((data as AccreditationRequestRow[]) || []).map(mapAccreditationRow));
+    } catch (err) {
+      if (isSupabaseConfigError(err)) {
         setErrorMsg(
-          isAr ? 'تعذر تحميل طلبات الاعتماد.' : 'Unable to load accreditation requests.'
+          isAr
+            ? 'يرجى ضبط متغيرات Supabase (VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY) لعرض طلبات الاعتماد.'
+            : 'Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to load accreditation requests.'
         );
-        return;
+      } else {
+        setErrorMsg(
+          isAr ? 'تعذر تحميل طلبات الاعتماد من Supabase.' : 'Unable to load accreditation requests from Supabase.'
+        );
       }
-      const data = (await res.json()) as {
-        ok?: boolean;
-        items?: AccreditationRequestItem[];
-      };
-      if (data.ok && Array.isArray(data.items)) {
-        setItems(data.items);
-      }
-    } catch {
-      setErrorMsg(
-        isAr ? 'تعذر الاتصال بالخادم.' : 'Unable to reach server.'
-      );
     } finally {
       setLoading(false);
     }
-  }, [hasAuthToken, portalGrant?.token, isAr]);
+  }, [hasAuthToken, isAr]);
 
   useEffect(() => {
     void loadItems();
@@ -124,20 +166,15 @@ export const AccreditationRequestsReviewPanel: React.FC<
     item: AccreditationRequestItem,
     kind: 'credential' | 'receipt'
   ) => {
-    if (!portalGrant?.token) return;
+    if (!hasAuthToken) return;
     setPreviewLoading(true);
     setErrorMsg('');
     try {
-      const res = await fetch(
-        `/api/accreditation-requests/${encodeURIComponent(item.id)}/file/${kind}`,
-        { headers: { Authorization: `Bearer ${portalGrant.token}` } }
-      );
-      if (!res.ok) {
-        setErrorMsg(isAr ? 'تعذر فتح الملف المرفق.' : 'Unable to open attachment.');
-        return;
-      }
-      const blob = await res.blob();
-      const objectUrl = URL.createObjectURL(blob);
+      const storagePath =
+        kind === 'credential' ? item.credentialStoragePath : item.receiptStoragePath;
+      const fallbackUrl =
+        kind === 'credential' ? item.credentialUrl : item.receiptUrl;
+      const previewUrl = await getElsoDocumentPreviewUrl(storagePath, fallbackUrl);
       closePreview();
       setPreview({
         title:
@@ -148,10 +185,18 @@ export const AccreditationRequestsReviewPanel: React.FC<
             : isAr
               ? `إيصال الدفع — ${item.applicantName} (${item.transferReference})`
               : `Receipt — ${item.applicantName} (${item.transferReference})`,
-        objectUrl,
+        objectUrl: previewUrl,
       });
-    } catch {
-      setErrorMsg(isAr ? 'حدث خطأ أثناء تحميل الصورة.' : 'Error loading file.');
+    } catch (err) {
+      if (isSupabaseConfigError(err)) {
+        setErrorMsg(
+          isAr
+            ? 'يرجى ضبط متغيرات Supabase لفتح المرفقات السحابية.'
+            : 'Configure Supabase env vars to preview attachments.'
+        );
+      } else {
+        setErrorMsg(isAr ? 'تعذر فتح الملف المرفق من حاوية elso-documents.' : 'Unable to open attachment from elso-documents.');
+      }
     } finally {
       setPreviewLoading(false);
     }
@@ -161,85 +206,73 @@ export const AccreditationRequestsReviewPanel: React.FC<
     item: AccreditationRequestItem,
     nextStatus: 'pending_review' | 'approved' | 'rejected'
   ) => {
-    if (!portalGrant?.token) return;
+    if (!hasAuthToken) return;
     setUpdatingId(item.id);
     setErrorMsg('');
     try {
-      const res = await fetch(
-        `/api/accreditation-requests/${encodeURIComponent(item.id)}`,
-        {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${portalGrant.token}`,
-          },
-          body: JSON.stringify({
-            status: nextStatus,
-            reviewerNote: (noteDrafts[item.id] ?? item.reviewerNote ?? '').trim(),
-          }),
-        }
-      );
-      const data = (await res.json()) as {
-        ok?: boolean;
-        item?: AccreditationRequestItem;
-      };
-      if (!res.ok || !data.ok || !data.item) {
-        setErrorMsg(isAr ? 'تعذر تحديث حالة الطلب.' : 'Unable to update status.');
-        return;
+      const client = requireSupabase();
+      const { data, error } = await client
+        .from(ACCREDITATION_REQUESTS_TABLE)
+        .update({
+          status: nextStatus,
+          reviewer_note: (noteDrafts[item.id] ?? item.reviewerNote ?? '').trim().slice(0, 240),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', item.id)
+        .select('*')
+        .single();
+      if (error || !data) {
+        throw error || new Error('UPDATE_FAILED');
       }
-      setItems((prev) => prev.map((it) => (it.id === item.id ? data.item! : it)));
+      const mapped = mapAccreditationRow(data as AccreditationRequestRow);
+      setItems((prev) => prev.map((it) => (it.id === item.id ? mapped : it)));
     } catch {
-      setErrorMsg(isAr ? 'تعذر الاتصال بالخادم.' : 'Unable to reach server.');
+      setErrorMsg(isAr ? 'تعذر تحديث حالة الطلب في Supabase.' : 'Unable to update status in Supabase.');
     } finally {
       setUpdatingId(null);
     }
   };
 
   const handlePostFeeToLedger = async (item: AccreditationRequestItem) => {
-    if (!portalGrant?.token || item.postedToLedger) return;
+    if (!hasAuthToken || item.postedToLedger) return;
     setPostingId(item.id);
     setErrorMsg('');
     try {
-      const ledgerRes = await fetch('/api/financial-model/entries', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${portalGrant.token}`,
-        },
-        body: JSON.stringify({
-          recordType: 'income',
-          category: 'accreditation_fee',
-          title: `رسوم اعتماد: ${item.applicantName} (${item.referenceCode})`,
-          amount: Math.max(1, item.feeUsd || 25),
-          currency: 'USD',
-          recordDate: new Date().toISOString().slice(0, 10),
-          notes: `${getPaymentMethodLabel(item.paymentMethod, 'ar')} — مرجع: ${item.transferReference}`,
-        }),
+      await createFinancialEntry({
+        recordType: 'income',
+        category: 'accreditation_fee',
+        title: `رسوم اعتماد: ${item.applicantName} (${item.referenceCode})`,
+        amountUsd: Math.max(1, item.feeUsd || 25),
+        amountSyp: 0,
+        recordDate: new Date().toISOString().slice(0, 10),
+        notes: `${getPaymentMethodLabel(item.paymentMethod, 'ar')} — مرجع: ${item.transferReference}`,
+        createdByCategory: portalGrant?.category === 'admin' ? 'admin' : 'studies_partner',
       });
-      if (!ledgerRes.ok) {
-        setErrorMsg(isAr ? 'تعذر ترحيل الرسم إلى السجل المالي.' : 'Failed to post fee.');
-        return;
-      }
-      const patchRes = await fetch(
-        `/api/accreditation-requests/${encodeURIComponent(item.id)}`,
-        {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${portalGrant.token}`,
-          },
-          body: JSON.stringify({ postedToLedger: true }),
-        }
-      );
-      if (patchRes.ok) {
-        const patched = (await patchRes.json()) as { item?: AccreditationRequestItem };
-        if (patched.item) {
-          setItems((prev) => prev.map((it) => (it.id === item.id ? patched.item! : it)));
-        }
+      const client = requireSupabase();
+      const { data, error } = await client
+        .from(ACCREDITATION_REQUESTS_TABLE)
+        .update({
+          posted_to_ledger: true,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', item.id)
+        .select('*')
+        .single();
+      if (!error && data) {
+        const mapped = mapAccreditationRow(data as AccreditationRequestRow);
+        setItems((prev) => prev.map((it) => (it.id === item.id ? mapped : it)));
       }
       onFeePosted?.();
-    } catch {
-      setErrorMsg(isAr ? 'تعذر الاتصال بالخادم.' : 'Unable to reach server.');
+    } catch (err) {
+      if (isSupabaseConfigError(err)) {
+        setErrorMsg(
+          isAr
+            ? 'يرجى ضبط متغيرات Supabase لترحيل الرسم إلى جدول financial_entries.'
+            : 'Configure Supabase env vars to post fee to financial_entries.'
+        );
+      } else {
+        setErrorMsg(isAr ? 'تعذر ترحيل الرسم إلى السجل المالي في Supabase.' : 'Failed to post fee to Supabase.');
+      }
     } finally {
       setPostingId(null);
     }

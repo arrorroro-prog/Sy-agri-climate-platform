@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { addDoc, collection, deleteDoc, doc, serverTimestamp } from 'firebase/firestore';
 import {
   AlertCircle,
   ArrowDownCircle,
@@ -13,34 +12,19 @@ import {
   Trash2,
   Wallet,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType } from '../firebase';
-import { FinancialCategory, FinancialRecord, Language } from '../types';
+import { FinancialRecord, Language } from '../types';
+import {
+  type FinancialEntryRow,
+  type SupabaseFinancialCategory,
+  createFinancialEntry,
+  deleteFinancialEntry,
+  fetchFinancialEntries,
+  isSupabaseConfigError,
+} from '../supabaseClient';
 import { PortalAccessGrant } from './AuthorizedAccessPortalModal';
 import { AccreditationRequestsReviewPanel } from './AccreditationRequestsReviewPanel';
 
-type ServerEntryCategory =
-  | 'pharmacy_subscription'
-  | 'merchant_subscription'
-  | 'solar_commission'
-  | 'irrigation_commission'
-  | 'accreditation_fee'
-  | 'operating_expense'
-  | 'marketer_allowance'
-  | 'other_income'
-  | 'other_expense';
-
-interface ServerFinancialEntry {
-  id: string;
-  recordType: 'income' | 'expense';
-  category: ServerEntryCategory;
-  title: string;
-  amount: number;
-  currency: 'USD' | 'SYP';
-  recordDate: string;
-  notes: string;
-  createdByCategory: 'admin' | 'studies_partner';
-  createdAt: string;
-}
+type ServerEntryCategory = SupabaseFinancialCategory;
 
 interface BaseCommissionRates {
   merchantPct: number;
@@ -85,18 +69,6 @@ const CATEGORY_OPTIONS: {
   { id: 'other_expense', ar: 'مصروف آخر', en: 'Other Expense', defaultType: 'expense' },
 ];
 
-function mapToFirestoreCategory(
-  cat: ServerEntryCategory,
-  type: 'income' | 'expense'
-): FinancialCategory {
-  if (cat === 'accreditation_fee') return 'other_income';
-  if (cat === 'other_expense') return 'operating_expense';
-  if (type === 'expense' && (cat === 'other_income' || cat === 'merchant_subscription' || cat === 'pharmacy_subscription' || cat === 'solar_commission' || cat === 'irrigation_commission')) {
-    return 'operating_expense';
-  }
-  return cat as FinancialCategory;
-}
-
 function getTodayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -105,7 +77,6 @@ export const FinancialModelOperationsPanel: React.FC<FinancialModelOperationsPan
   lang,
   portalGrant,
   isSuperAdmin,
-  firestoreFinancialRecords = [],
   onRequestAdminPortal,
 }) => {
   const isAr = lang === 'ar';
@@ -119,7 +90,7 @@ export const FinancialModelOperationsPanel: React.FC<FinancialModelOperationsPan
   const canEnterLedger = isPortalAdmin || isFinancialOfficer || isSuperAdmin;
   const canEditBaseCommissions = isPortalAdmin;
 
-  const [serverEntries, setServerEntries] = useState<ServerFinancialEntry[]>([]);
+  const [ledgerRows, setLedgerRows] = useState<FinancialEntryRow[]>([]);
   const [rates, setRates] = useState<BaseCommissionRates>(DEFAULT_RATES);
   const [rateDraft, setRateDraft] = useState<BaseCommissionRates>(DEFAULT_RATES);
   const [loading, setLoading] = useState(false);
@@ -139,86 +110,85 @@ export const FinancialModelOperationsPanel: React.FC<FinancialModelOperationsPan
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   const loadServerState = useCallback(async () => {
-    if (!hasValidPortalToken || !portalGrant?.token) return;
     setLoading(true);
     try {
-      const res = await fetch('/api/financial-model/state', {
-        headers: { Authorization: `Bearer ${portalGrant.token}` },
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        ok?: boolean;
-        entries?: ServerFinancialEntry[];
-        baseCommissions?: BaseCommissionRates;
-      };
-      if (data.ok) {
-        if (Array.isArray(data.entries)) setServerEntries(data.entries);
-        if (data.baseCommissions) {
-          setRates(data.baseCommissions);
-          setRateDraft(data.baseCommissions);
+      if (hasValidPortalToken && portalGrant?.token) {
+        try {
+          const res = await fetch('/api/financial-model/state', {
+            headers: { Authorization: `Bearer ${portalGrant.token}` },
+          });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              ok?: boolean;
+              baseCommissions?: BaseCommissionRates;
+            };
+            if (data.ok && data.baseCommissions) {
+              setRates(data.baseCommissions);
+              setRateDraft(data.baseCommissions);
+            }
+          }
+        } catch {
+          // Keep default/current base commission rates if transient error
         }
       }
-    } catch {
-      // Keep UI usable even if transient error
+
+      if (canEnterLedger) {
+        const rows = await fetchFinancialEntries();
+        setLedgerRows(rows);
+      }
+    } catch (err) {
+      if (isSupabaseConfigError(err)) {
+        setFeedback({
+          kind: 'error',
+          text: isAr
+            ? 'يرجى ضبط متغيرات Supabase (VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY) لتحميل السجل المالي.'
+            : 'Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to load financial entries.',
+        });
+      } else {
+        setFeedback({
+          kind: 'error',
+          text: isAr
+            ? 'تعذر تحميل القيود المالية من جدول financial_entries في Supabase.'
+            : 'Unable to load financial entries from Supabase.',
+        });
+      }
     } finally {
       setLoading(false);
     }
-  }, [hasValidPortalToken, portalGrant?.token]);
+  }, [hasValidPortalToken, portalGrant?.token, canEnterLedger, isAr]);
 
   useEffect(() => {
     void loadServerState();
   }, [loadServerState]);
 
-  // Unified display list (server portal entries + Firestore records if Super Admin)
+  // Single source of truth: Supabase financial_entries table
   const combinedEntries = useMemo(() => {
-    const items: Array<{
-      id: string;
-      source: 'server' | 'firestore';
-      recordType: 'income' | 'expense';
-      category: string;
-      title: string;
-      amount: number;
-      currency: 'USD' | 'SYP';
-      recordDate: string;
-      notes: string;
-      createdByCategory: 'admin' | 'studies_partner';
-    }> = [];
-
-    for (const e of serverEntries) {
-      items.push({
-        id: e.id,
-        source: 'server',
-        recordType: e.recordType,
-        category: e.category,
-        title: e.title,
-        amount: e.amount,
-        currency: e.currency,
-        recordDate: e.recordDate,
-        notes: e.notes,
-        createdByCategory: e.createdByCategory,
-      });
-    }
-
-    if (isSuperAdmin && firestoreFinancialRecords.length > 0) {
-      for (const r of firestoreFinancialRecords) {
-        const isUsd = r.amountUsd > 0;
-        items.push({
-          id: r.id,
-          source: 'firestore',
-          recordType: r.recordType,
-          category: r.category,
-          title: r.title,
-          amount: isUsd ? r.amountUsd : r.amountSyp,
-          currency: isUsd ? 'USD' : 'SYP',
-          recordDate: r.recordDate,
-          notes: r.notes || '',
-          createdByCategory: 'admin',
-        });
-      }
-    }
-
-    return items.sort((a, b) => (b.recordDate || '').localeCompare(a.recordDate || ''));
-  }, [serverEntries, isSuperAdmin, firestoreFinancialRecords]);
+    return ledgerRows
+      .map((row) => ({
+        id: row.id,
+        recordType: row.record_type,
+        category: row.category,
+        title: row.title,
+        amountUsd:
+          Number(row.amount_usd) > 0
+            ? Number(row.amount_usd)
+            : row.currency === 'USD'
+              ? Number(row.amount) || 0
+              : 0,
+        amountSyp:
+          Number(row.amount_syp) > 0
+            ? Number(row.amount_syp)
+            : row.currency === 'SYP'
+              ? Number(row.amount) || 0
+              : 0,
+        currency: row.currency,
+        recordDate:
+          typeof row.record_date === 'string' ? row.record_date.slice(0, 10) : '',
+        notes: row.notes || '',
+        createdByCategory: row.created_by_category || 'admin',
+      }))
+      .sort((a, b) => (b.recordDate || '').localeCompare(a.recordDate || ''));
+  }, [ledgerRows]);
 
   const totals = useMemo(() => {
     let incomeUsd = 0;
@@ -226,12 +196,12 @@ export const FinancialModelOperationsPanel: React.FC<FinancialModelOperationsPan
     let incomeSyp = 0;
     let expenseSyp = 0;
     for (const item of combinedEntries) {
-      if (item.currency === 'USD') {
-        if (item.recordType === 'income') incomeUsd += item.amount;
-        else expenseUsd += item.amount;
+      if (item.recordType === 'income') {
+        incomeUsd += item.amountUsd;
+        incomeSyp += item.amountSyp;
       } else {
-        if (item.recordType === 'income') incomeSyp += item.amount;
-        else expenseSyp += item.amount;
+        expenseUsd += item.amountUsd;
+        expenseSyp += item.amountSyp;
       }
     }
     return {
@@ -276,62 +246,30 @@ export const FinancialModelOperationsPanel: React.FC<FinancialModelOperationsPan
       return;
     }
 
+    if (!canEnterLedger) {
+      setFeedback({
+        kind: 'error',
+        text: isAr
+          ? 'يرجى تسجيل الدخول برمز صلاحية الإدارة المالية أو الإدارة العليا.'
+          : 'Please sign in with Financial Management or Senior Admin access code.',
+      });
+      return;
+    }
+
     setSavingEntry(true);
     try {
-      if (hasValidPortalToken && portalGrant?.token) {
-        const res = await fetch('/api/financial-model/entries', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${portalGrant.token}`,
-          },
-          body: JSON.stringify({
-            recordType,
-            category,
-            title: cleanTitle,
-            amount: numericAmount,
-            currency,
-            recordDate,
-            notes: notes.trim(),
-          }),
-        });
-        const data = (await res.json()) as {
-          ok?: boolean;
-          entry?: ServerFinancialEntry;
-          reason?: string;
-        };
-        if (!res.ok || !data.ok || !data.entry) {
-          setFeedback({
-            kind: 'error',
-            text: isAr ? 'تعذر حفظ القيد المالي. تحقق من الصلاحية والبيانات.' : 'Failed to save entry.',
-          });
-          return;
-        }
-        setServerEntries((prev) => [data.entry!, ...prev]);
-      } else if (isSuperAdmin) {
-        const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(recordDate) ? recordDate : getTodayIso();
-        await addDoc(collection(db, 'financialRecords'), {
-          recordType,
-          category: mapToFirestoreCategory(category, recordType),
-          title: cleanTitle.slice(0, 160),
-          amountUsd: currency === 'USD' ? Math.round(numericAmount * 100) / 100 : 0,
-          amountSyp: currency === 'SYP' ? Math.round(numericAmount) : 0,
-          monthKey: safeDate.slice(0, 7),
-          recordDate: safeDate,
-          currencyNote: currency,
-          notes: notes.trim().slice(0, 400),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        setFeedback({
-          kind: 'error',
-          text: isAr
-            ? 'يرجى تسجيل الدخول برمز صلاحية الإدارة المالية أو الإدارة العليا.'
-            : 'Please sign in with Financial Management or Senior Admin access code.',
-        });
-        return;
-      }
+      const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(recordDate) ? recordDate : getTodayIso();
+      const inserted = await createFinancialEntry({
+        recordType,
+        category,
+        title: cleanTitle,
+        amountUsd: currency === 'USD' ? numericAmount : 0,
+        amountSyp: currency === 'SYP' ? numericAmount : 0,
+        recordDate: safeDate,
+        notes: notes.trim(),
+        createdByCategory: isPortalAdmin || isSuperAdmin ? 'admin' : 'studies_partner',
+      });
+      setLedgerRows((prev) => [inserted, ...prev]);
 
       setTitle('');
       setAmount('');
@@ -339,17 +277,23 @@ export const FinancialModelOperationsPanel: React.FC<FinancialModelOperationsPan
       setFeedback({
         kind: 'success',
         text: isAr
-          ? `تم تسجيل ${recordType === 'income' ? 'الإيراد' : 'المصروف'} بنجاح.`
-          : `${recordType === 'income' ? 'Income' : 'Expense'} recorded successfully.`,
+          ? `تم تسجيل ${recordType === 'income' ? 'الإيراد' : 'المصروف'} بنجاح في Supabase.`
+          : `${recordType === 'income' ? 'Income' : 'Expense'} recorded successfully in Supabase.`,
       });
     } catch (err) {
-      if (!hasValidPortalToken && isSuperAdmin) {
-        handleFirestoreError(err, OperationType.CREATE, 'financialRecords');
+      if (isSupabaseConfigError(err)) {
+        setFeedback({
+          kind: 'error',
+          text: isAr
+            ? 'يرجى ضبط متغيرات Supabase (VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY) لحفظ القيد.'
+            : 'Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to save entry.',
+        });
+      } else {
+        setFeedback({
+          kind: 'error',
+          text: isAr ? 'حدث خطأ أثناء حفظ القيد المالي في Supabase.' : 'Error saving financial record to Supabase.',
+        });
       }
-      setFeedback({
-        kind: 'error',
-        text: isAr ? 'حدث خطأ أثناء حفظ القيد المالي.' : 'Error saving financial record.',
-      });
     } finally {
       setSavingEntry(false);
     }
@@ -357,41 +301,30 @@ export const FinancialModelOperationsPanel: React.FC<FinancialModelOperationsPan
 
   const handleDeleteEntry = async (item: {
     id: string;
-    source: 'server' | 'firestore';
     createdByCategory: 'admin' | 'studies_partner';
   }) => {
+    if (!isPortalAdmin && !isSuperAdmin && item.createdByCategory === 'admin') {
+      setFeedback({
+        kind: 'error',
+        text: isAr
+          ? 'لا تملك صلاحية حذف قيود الإدارة العليا.'
+          : 'You cannot delete Senior Admin entries.',
+      });
+      return;
+    }
     setFeedback(null);
     setDeletingId(item.id);
     try {
-      if (item.source === 'server' && hasValidPortalToken && portalGrant?.token) {
-        const res = await fetch(`/api/financial-model/entries/${encodeURIComponent(item.id)}`, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${portalGrant.token}` },
-        });
-        if (!res.ok) {
-          setFeedback({
-            kind: 'error',
-            text: isAr
-              ? 'لا تملك صلاحية حذف قيود الإدارة العليا.'
-              : 'You cannot delete Senior Admin entries.',
-          });
-          return;
-        }
-        setServerEntries((prev) => prev.filter((e) => e.id !== item.id));
-      } else if (item.source === 'firestore' && isSuperAdmin) {
-        await deleteDoc(doc(db, 'financialRecords', item.id));
-      }
+      await deleteFinancialEntry(item.id);
+      setLedgerRows((prev) => prev.filter((e) => e.id !== item.id));
       setFeedback({
         kind: 'success',
-        text: isAr ? 'تم حذف القيد المالي.' : 'Entry deleted.',
+        text: isAr ? 'تم حذف القيد المالي من Supabase.' : 'Entry deleted from Supabase.',
       });
-    } catch (err) {
-      if (item.source === 'firestore' && isSuperAdmin) {
-        handleFirestoreError(err, OperationType.DELETE, `financialRecords/${item.id}`);
-      }
+    } catch {
       setFeedback({
         kind: 'error',
-        text: isAr ? 'تعذر حذف القيد.' : 'Unable to delete entry.',
+        text: isAr ? 'تعذر حذف القيد من Supabase.' : 'Unable to delete entry from Supabase.',
       });
     } finally {
       setDeletingId(null);
@@ -864,11 +797,11 @@ export const FinancialModelOperationsPanel: React.FC<FinancialModelOperationsPan
                 <tbody className="divide-y divide-[#052E1C]/10 bg-white">
                   {combinedEntries.map((item) => {
                     const canDelete =
-                      (item.source === 'firestore' && isSuperAdmin) ||
-                      (item.source === 'server' &&
-                        (isPortalAdmin || (isFinancialOfficer && item.createdByCategory === 'studies_partner')));
+                      isPortalAdmin ||
+                      isSuperAdmin ||
+                      (isFinancialOfficer && item.createdByCategory === 'studies_partner');
                     return (
-                      <tr key={`${item.source}-${item.id}`} className="hover:bg-[#FBF9F5]">
+                      <tr key={item.id} className="hover:bg-[#FBF9F5]">
                         <td dir="ltr" className="px-3.5 py-2.5 font-mono-tabular text-[#052E1C]/75 whitespace-nowrap">
                           {item.recordDate}
                         </td>
@@ -906,9 +839,11 @@ export const FinancialModelOperationsPanel: React.FC<FinancialModelOperationsPan
                             item.recordType === 'income' ? 'text-emerald-800' : 'text-rose-800'
                           }`}
                         >
-                          {item.currency === 'USD'
-                            ? `$${fmtNum(item.amount)}`
-                            : `${fmtNum(item.amount, 0)} SYP`}
+                          {item.amountUsd > 0 && item.amountSyp > 0
+                            ? `$${fmtNum(item.amountUsd)} + ${fmtNum(item.amountSyp, 0)} SYP`
+                            : item.amountUsd > 0
+                              ? `$${fmtNum(item.amountUsd)}`
+                              : `${fmtNum(item.amountSyp, 0)} SYP`}
                         </td>
                         <td className="px-3.5 py-2.5 whitespace-nowrap">
                           {canDelete ? (

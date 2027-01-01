@@ -6,6 +6,7 @@ import {
   BadgeCheck,
   Banknote,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Factory,
@@ -56,6 +57,11 @@ import {
   getSuggestedRegions,
 } from '../data/marketCrops';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import {
+  MarketPriceHistoryRow,
+  fetchMarketPricesHistory,
+  isSupabaseConfigured,
+} from '../supabaseClient';
 import { buildWhatsAppUrl, compressMarketImage } from '../utils/imageCompress';
 import { useArabicTts } from '../utils/arabicTts';
 import {
@@ -275,13 +281,86 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const [fallbackLocalPriceHistory, setFallbackLocalPriceHistory] = useState<MarketPriceHistoryEntry[]>(() =>
     loadLocalPriceHistory()
   );
+  const [supabasePriceHistory, setSupabasePriceHistory] = useState<MarketPriceHistoryEntry[]>([]);
+  const [supabaseLoaded, setSupabaseLoaded] = useState(false);
+  const [priceSaveBanner, setPriceSaveBanner] = useState<string>('');
   const localPriceHistory = sharedLocalPriceHistory ?? fallbackLocalPriceHistory;
+  // When Supabase is configured and loaded, treat market_prices_history as the authoritative source
+  // so price_min / price_max are always read from Supabase instead of stale localStorage entries.
+  const effectivePriceHistory = useMemo(
+    () =>
+      isSupabaseConfigured && (supabaseLoaded || supabasePriceHistory.length > 0)
+        ? supabasePriceHistory
+        : localPriceHistory,
+    [supabaseLoaded, supabasePriceHistory, localPriceHistory]
+  );
   const [trendGroupId, setTrendGroupId] = useState<SeasonalCropGroupId>('citrus');
   const [trendRange, setTrendRange] = useState<PriceTrendRange>('monthly_2026');
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
     citrus: true, // Only Citrus opens automatically by default
   });
   const [priceModalOpen, setPriceModalOpen] = useState(false);
+
+  const mapSupabasePriceRowToEntry = (row: MarketPriceHistoryRow): MarketPriceHistoryEntry | null => {
+    const price = Math.round(Number(row.price_syp));
+    if (!Number.isFinite(price) || price <= 0) return null;
+    const rawMin =
+      row.price_min !== undefined && row.price_min !== null && Number(row.price_min) > 0
+        ? Math.round(Number(row.price_min))
+        : null;
+    const rawMax =
+      row.price_max !== undefined && row.price_max !== null && Number(row.price_max) > 0
+        ? Math.round(Number(row.price_max))
+        : null;
+    const priceMin =
+      rawMin !== null && rawMax !== null ? Math.min(rawMin, rawMax) : rawMin ?? price;
+    const priceMax =
+      rawMin !== null && rawMax !== null ? Math.max(rawMin, rawMax) : rawMax ?? price;
+    const govId = normalizeMarketGovId(row.governorate || '');
+    if (!govId) return null;
+    const cropLabel = (row.crop_category || '').trim();
+    if (!cropLabel) return null;
+    const safeDate =
+      typeof row.recorded_date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(row.recorded_date)
+        ? row.recorded_date.slice(0, 10)
+        : new Date().toISOString().slice(0, 10);
+    const createdMs = row.created_at ? Date.parse(row.created_at) : 0;
+    return {
+      id: `sb-${row.id !== undefined && row.id !== null ? String(row.id) : `${govId}-${safeDate}-${price}`}`,
+      governorateId: govId,
+      cropId: cropLabel,
+      cropLabelAr: cropLabel,
+      priceMin,
+      priceMax,
+      priceAvg: price,
+      regionName: (row.crop_variety || '').trim() || undefined,
+      qualityNotes: (row.grading_tier || '').trim() || undefined,
+      updatedDate: safeDate,
+      updatedAtMs: Number.isFinite(createdMs) && createdMs > 0 ? createdMs : Date.parse(safeDate) || 1,
+      source: 'admin',
+    };
+  };
+
+  React.useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let cancelled = false;
+    fetchMarketPricesHistory(300)
+      .then((rows) => {
+        if (cancelled) return;
+        const mapped = rows
+          .map(mapSupabasePriceRowToEntry)
+          .filter((item): item is MarketPriceHistoryEntry => item !== null);
+        setSupabasePriceHistory(mapped);
+        setSupabaseLoaded(true);
+      })
+      .catch(() => {
+        // Keep local & Firestore fallback seamlessly if Supabase read fails
+        setSupabaseLoaded(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const toggleSeasonalGroup = (groupId: string) => {
     setExpandedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
@@ -381,15 +460,15 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     };
   }, [normalizedCsvUrl, sheetRefreshTick, isAr]);
 
-  // Unified single source of truth merging Google Sheets + Firestore referencePrices + localStorage manual updates
+  // Unified single source of truth merging Google Sheets + Firestore referencePrices + Supabase market_prices_history + local updates
   const mergedMarketPrices = useMemo(
     () =>
       buildMergedMarketPrices({
         sheetRows,
         referencePrices,
-        localHistory: localPriceHistory,
+        localHistory: effectivePriceHistory,
       }),
-    [sheetRows, referencePrices, localPriceHistory]
+    [sheetRows, referencePrices, effectivePriceHistory]
   );
 
   const liveBriefingText = useMemo(() => {
@@ -408,9 +487,18 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         ? citrusRef.officialPriceSypKg
         : CITRUS_DEFAULT_GUIDE_PRICE_SYP_KG);
 
-    // Highlighted daily price from unified mergedMarketPrices (preferring a non-citrus staple if available for variety)
+    // Highlighted daily price from unified mergedMarketPrices (preferring the most recently updated entry)
+    const mostRecentEntry = [...mergedMarketPrices]
+      .filter((p) => p.priceAvg > 0)
+      .sort((a, b) => {
+        const dateCmp = (b.updatedDate || '').localeCompare(a.updatedDate || '');
+        if (dateCmp !== 0) return dateCmp;
+        return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
+      })[0];
     const featuredEntry =
-      mergedMarketPrices.find((p) => p.groupId !== 'citrus' && p.priceAvg > 0) || citrusEntry;
+      mostRecentEntry ||
+      mergedMarketPrices.find((p) => p.groupId !== 'citrus' && p.priceAvg > 0) ||
+      citrusEntry;
     const featuredPricePart =
       featuredEntry && featuredEntry.priceAvg > 0
         ? `وفي أبرز أسعار نشرة اليوم، سجل ${featuredEntry.cropLabelAr} في محافظة ${featuredEntry.governorateNameAr} سعراً مرجعياً قدره ${featuredEntry.priceAvg} ليرة سورية جديدة للكيلوغرام.`
@@ -884,7 +972,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       isAr,
       referencePrices,
       sheetRows,
-      localHistory: localPriceHistory,
+      localHistory: effectivePriceHistory,
       anchorPriceOverride: anchorRow?.officialAvg ?? null,
     });
   }, [
@@ -895,7 +983,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     isAr,
     referencePrices,
     sheetRows,
-    localPriceHistory,
+    effectivePriceHistory,
   ]);
 
   const selectedGovLabel =
@@ -2198,13 +2286,17 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
                       <FileSpreadsheet className="w-3.5 h-3.5" />
                       <span>
-                        {normalizedCsvUrl && sheetRows.length > 0
+                        {supabasePriceHistory.length > 0
                           ? isAr
-                            ? 'موحّد: Google Sheets + تحديثات الإدارة'
-                            : 'Unified: Sheets + Admin'
-                          : isAr
-                            ? 'محدّث مباشرة من الإدارة'
-                            : 'Live Admin Board'}
+                            ? 'محدّث مباشرة عبر Supabase'
+                            : 'Live Supabase Board'
+                          : normalizedCsvUrl && sheetRows.length > 0
+                            ? isAr
+                              ? 'موحّد: Google Sheets + تحديثات الإدارة'
+                              : 'Unified: Sheets + Admin'
+                            : isAr
+                              ? 'محدّث مباشرة من الإدارة'
+                              : 'Live Admin Board'}
                       </span>
                     </span>
                   )}
@@ -2258,6 +2350,26 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                   onClick={() => marketBriefing.clearError()}
                   className="text-amber-800 hover:text-amber-950 cursor-pointer shrink-0"
                   aria-label={isAr ? 'إغلاق التنبيه' : 'Dismiss'}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {priceSaveBanner && (
+              <div
+                role="status"
+                className="mx-4 mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-extrabold text-emerald-900 flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>{priceSaveBanner}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPriceSaveBanner('')}
+                  className="text-emerald-800 hover:text-emerald-950 cursor-pointer shrink-0"
+                  aria-label={isAr ? 'إغلاق الإشعار' : 'Dismiss'}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -2789,13 +2901,24 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         }
         defaultPrice={activeTrendData.currentPrice}
         referencePrices={referencePrices}
-        localPriceHistory={localPriceHistory}
+        localPriceHistory={effectivePriceHistory}
         onClose={() => setPriceModalOpen(false)}
         onSaved={(entry, meta) => {
-          if (onSaveManualMarketPrice) {
-            onSaveManualMarketPrice(entry, meta.replacedEntryId);
-          } else {
-            setFallbackLocalPriceHistory(appendLocalPriceHistory(entry, meta.replacedEntryId));
+          setSupabasePriceHistory((prev) => {
+            const filtered = prev.filter(
+              (item) =>
+                item.id !== entry.id &&
+                !(meta.replacedEntryId && item.id === meta.replacedEntryId)
+            );
+            return [entry, ...filtered];
+          });
+          setSupabaseLoaded(true);
+          if (!isSupabaseConfigured) {
+            if (onSaveManualMarketPrice) {
+              onSaveManualMarketPrice(entry, meta.replacedEntryId);
+            } else {
+              setFallbackLocalPriceHistory(appendLocalPriceHistory(entry, meta.replacedEntryId));
+            }
           }
           const matchedGroup =
             matchSeasonalGroup(entry.cropId) ||
@@ -2807,9 +2930,11 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           if (govFilter !== 'all' && savedGovId && govFilter !== savedGovId) {
             setGovFilter(savedGovId);
           }
-          if (normalizedCsvUrl) {
-            setSheetRefreshTick((t) => t + 1);
-          }
+          setPriceSaveBanner(
+            isAr
+              ? `تم حفظ السعر وتحديث النشرة بنجاح — ${getGovernorateById(savedGovId || entry.governorateId).nameAr} · ${entry.cropLabelAr} (${entry.priceAvg.toLocaleString('en-US')} ل.س/كغ · ${entry.updatedDate})`
+              : `Price saved and bulletin updated successfully — ${getGovernorateById(savedGovId || entry.governorateId).nameEn} (${entry.priceAvg.toLocaleString('en-US')} SYP/kg · ${entry.updatedDate})`
+          );
         }}
       />
     </section>

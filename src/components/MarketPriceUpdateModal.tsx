@@ -2,8 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CalendarCheck,
   CheckCircle2,
-  Copy,
-  FileSpreadsheet,
+  Database,
   Loader2,
   Lock,
   Pencil,
@@ -11,17 +10,15 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
-import {
-  collection,
-  doc,
-  getDocs,
-  query,
-  serverTimestamp,
-  setDoc,
-  where,
-} from 'firebase/firestore';
 import { Language, ReferencePriceRecord } from '../types';
-import { db, OperationType, handleFirestoreError, sanitizeText } from '../firebase';
+import { sanitizeText } from '../firebase';
+import {
+  extractSupabaseError,
+  fetchMarketPricesHistory,
+  insertMarketPriceHistory,
+  isSupabaseConfigError,
+  isSupabaseConfigured,
+} from '../supabaseClient';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import {
   EXCHANGE_CROPS,
@@ -30,7 +27,7 @@ import {
 } from '../data/marketCrops';
 import {
   MarketPriceHistoryEntry,
-  formatCsvRowForSheet,
+  normalizeMarketGovId,
 } from '../utils/marketSeasonalConfig';
 
 interface MarketPriceUpdateModalProps {
@@ -49,7 +46,7 @@ interface MarketPriceUpdateModalProps {
   ) => void;
 }
 
-function getTodayIsoDate2026(): string {
+function getTodayIsoDate2027(): string {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Damascus',
@@ -1467,7 +1464,7 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
   const [minInput, setMinInput] = useState('');
   const [maxInput, setMaxInput] = useState('');
   const [qualityNotes, setQualityNotes] = useState('');
-  const [priceDate, setPriceDate] = useState(getTodayIsoDate2026());
+  const [priceDate, setPriceDate] = useState(getTodayIsoDate2027());
   const [saving, setSaving] = useState(false);
   const [loadingEdit, setLoadingEdit] = useState(false);
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
@@ -1475,11 +1472,9 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
   const [editNotice, setEditNotice] = useState<'loaded' | 'empty' | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [resultInfo, setResultInfo] = useState<{
-    sheetSynced: boolean;
-    csvRow: string;
     message: string;
+    detail: string;
   } | null>(null);
-  const [copiedCsv, setCopiedCsv] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1497,14 +1492,13 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
     setMaxInput('');
     setRegionName('');
     setQualityNotes('');
-    setPriceDate(getTodayIsoDate2026());
+    setPriceDate(getTodayIsoDate2027());
     setLoadingEdit(false);
     setEditingDocId(null);
     setEditingHistoryId(null);
     setEditNotice(null);
     setErrorMsg('');
     setResultInfo(null);
-    setCopiedCsv(false);
   }, [isOpen, defaultGovId, defaultCropId, defaultPrice]);
 
   const handleGovernorateChange = (nextGov: string) => {
@@ -1676,36 +1670,60 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
 
       const matchesCrop = (raw: string) => targetNames.has((raw || '').trim().toLowerCase());
 
-      // 1) Fetch latest matching records live from Firestore referencePrices
-      let officialMatches: ReferencePriceRecord[] = [];
-      try {
-        const snap = await getDocs(
-          query(collection(db, 'referencePrices'), where('governorateId', '==', govId))
-        );
-        officialMatches = snap.docs
-          .map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<ReferencePriceRecord, 'id'>),
-          }))
-          .filter((rp) => matchesCrop(rp.crop));
-      } catch {
-        // Fallback silently to in-memory prop if offline/unavailable
-        officialMatches = [];
+      // 1) Look up latest matching record from Supabase market_prices_history first
+      let latestSupabasePrice: {
+        id: string;
+        price: number;
+        priceMin: number | null;
+        priceMax: number | null;
+        date: string;
+        variety: string;
+        grading: string;
+      } | null = null;
+      if (isSupabaseConfigured) {
+        try {
+          const rows = await fetchMarketPricesHistory(200);
+          const matchedRow = rows.find((row) => {
+            const rowGovId = normalizeMarketGovId(row.governorate);
+            return rowGovId === govId && matchesCrop(row.crop_category);
+          });
+          if (matchedRow && Number(matchedRow.price_syp) > 0) {
+            const rowMin =
+              matchedRow.price_min !== undefined &&
+              matchedRow.price_min !== null &&
+              Number(matchedRow.price_min) > 0
+                ? Math.round(Number(matchedRow.price_min))
+                : null;
+            const rowMax =
+              matchedRow.price_max !== undefined &&
+              matchedRow.price_max !== null &&
+              Number(matchedRow.price_max) > 0
+                ? Math.round(Number(matchedRow.price_max))
+                : null;
+            latestSupabasePrice = {
+              id: `sb-${matchedRow.id ?? Date.now()}`,
+              price: Number(matchedRow.price_syp),
+              priceMin: rowMin,
+              priceMax: rowMax,
+              date: (matchedRow.recorded_date || '').slice(0, 10),
+              variety: matchedRow.crop_variety || '',
+              grading: matchedRow.grading_tier || '',
+            };
+          }
+        } catch {
+          latestSupabasePrice = null;
+        }
       }
 
-      if (officialMatches.length === 0 && referencePrices.length > 0) {
-        officialMatches = referencePrices.filter(
-          (rp) => rp.governorateId === govId && matchesCrop(rp.crop)
-        );
-      }
+      // 2) Fallback to in-memory referencePrices & localPriceHistory
+      const officialMatches = referencePrices
+        .filter((rp) => rp.governorateId === govId && matchesCrop(rp.crop))
+        .sort((a, b) => {
+          const dateCmp = (b.priceDate || '').localeCompare(a.priceDate || '');
+          if (dateCmp !== 0) return dateCmp;
+          return getRefTimestampMs(b.updatedAt) - getRefTimestampMs(a.updatedAt);
+        });
 
-      officialMatches.sort((a, b) => {
-        const dateCmp = (b.priceDate || '').localeCompare(a.priceDate || '');
-        if (dateCmp !== 0) return dateCmp;
-        return getRefTimestampMs(b.updatedAt) - getRefTimestampMs(a.updatedAt);
-      });
-
-      // 2) Also look up latest matching local price history entry for min/max/qualityNotes
       const historyMatches = [...localPriceHistory]
         .filter(
           (h) =>
@@ -1717,7 +1735,7 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
       const latestOfficial = officialMatches[0] || null;
       const latestHistory = historyMatches[0] || null;
 
-      if (!latestOfficial && !latestHistory) {
+      if (!latestSupabasePrice && !latestOfficial && !latestHistory) {
         setEditingDocId(null);
         setEditingHistoryId(null);
         setEditNotice('empty');
@@ -1725,44 +1743,54 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
       }
 
       const resolvedAvg =
-        latestOfficial && latestOfficial.officialPriceSypKg > 0
+        latestSupabasePrice?.price ||
+        (latestOfficial && latestOfficial.officialPriceSypKg > 0
           ? latestOfficial.officialPriceSypKg
-          : latestHistory?.priceAvg || 0;
+          : latestHistory?.priceAvg || 0);
 
       const resolvedDate =
+        latestSupabasePrice?.date ||
         latestOfficial?.priceDate ||
         latestHistory?.updatedDate ||
-        getTodayIsoDate2026();
+        getTodayIsoDate2027();
 
       const resolvedRegion =
-        latestOfficial?.regionName || latestHistory?.regionName || '';
+        latestSupabasePrice?.variety ||
+        latestOfficial?.regionName ||
+        latestHistory?.regionName ||
+        '';
 
       const resolvedNotes =
-        latestOfficial?.qualityNotes || latestHistory?.qualityNotes || '';
-
-      const useHistoryBounds =
-        latestHistory &&
-        (!latestOfficial ||
-          !latestOfficial.priceDate ||
-          latestHistory.updatedDate >= latestOfficial.priceDate);
+        latestSupabasePrice?.grading ||
+        latestOfficial?.qualityNotes ||
+        latestHistory?.qualityNotes ||
+        '';
 
       setEditingDocId(latestOfficial ? latestOfficial.id : null);
-      setEditingHistoryId(latestHistory ? latestHistory.id : null);
+      setEditingHistoryId(latestSupabasePrice?.id || (latestHistory ? latestHistory.id : null));
       setPriceInput(resolvedAvg > 0 ? String(Math.round(resolvedAvg)) : '');
       setMinInput(
-        useHistoryBounds && latestHistory.priceMin > 0
-          ? String(Math.round(latestHistory.priceMin))
-          : ''
+        latestSupabasePrice
+          ? latestSupabasePrice.priceMin !== null
+            ? String(latestSupabasePrice.priceMin)
+            : ''
+          : latestHistory && latestHistory.priceMin > 0
+            ? String(Math.round(latestHistory.priceMin))
+            : ''
       );
       setMaxInput(
-        useHistoryBounds && latestHistory.priceMax > 0
-          ? String(Math.round(latestHistory.priceMax))
-          : ''
+        latestSupabasePrice
+          ? latestSupabasePrice.priceMax !== null
+            ? String(latestSupabasePrice.priceMax)
+            : ''
+          : latestHistory && latestHistory.priceMax > 0
+            ? String(Math.round(latestHistory.priceMax))
+            : ''
       );
       setRegionName(resolvedRegion);
       setQualityNotes(resolvedNotes);
       setPriceDate(
-        /^\d{4}-\d{2}-\d{2}$/.test(resolvedDate) ? resolvedDate : getTodayIsoDate2026()
+        /^\d{4}-\d{2}-\d{2}$/.test(resolvedDate) ? resolvedDate : getTodayIsoDate2027()
       );
       setEditNotice('loaded');
       window.setTimeout(() => priceInputRef.current?.focus(), 0);
@@ -1784,123 +1812,112 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
       return;
     }
 
-    const parsedMin = minInput ? Number(minInput) : numPrice;
-    const parsedMax = maxInput ? Number(maxInput) : numPrice;
-    const safeMin =
-      Number.isFinite(parsedMin) && parsedMin > 0 ? Math.min(parsedMin, parsedMax) : numPrice;
-    const safeMax =
-      Number.isFinite(parsedMax) && parsedMax > 0 ? Math.max(parsedMin, parsedMax) : numPrice;
+    const hasMin = minInput.trim() !== '' && Number.isFinite(Number(minInput)) && Number(minInput) > 0;
+    const hasMax = maxInput.trim() !== '' && Number.isFinite(Number(maxInput)) && Number(maxInput) > 0;
+    const parsedMin = hasMin ? Math.round(Number(minInput)) : null;
+    const parsedMax = hasMax ? Math.round(Number(maxInput)) : null;
+    const normalizedMin =
+      parsedMin !== null && parsedMax !== null ? Math.min(parsedMin, parsedMax) : parsedMin;
+    const normalizedMax =
+      parsedMin !== null && parsedMax !== null ? Math.max(parsedMin, parsedMax) : parsedMax;
     const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(priceDate)
       ? priceDate
-      : getTodayIsoDate2026();
+      : getTodayIsoDate2027();
     const cleanRegion = sanitizeText(regionName, 80);
     const cleanNotes = sanitizeText(qualityNotes, 180);
 
-    // When editing a loaded record, overwrite the exact same Firestore doc ID in place (no duplicate row)
-    const isEditingExisting = Boolean(editingDocId || editingHistoryId);
     const priceDocId = editingDocId || buildReferencePriceDocId(govId, cropId, cleanRegion);
     const replacedEntryId = editingHistoryId || undefined;
     setSaving(true);
 
     try {
-      // 1) Write or update live official benchmark price in Firestore referencePrices
-      await setDoc(doc(db, 'referencePrices', priceDocId), {
-        governorateId: govId,
-        crop: cropId,
-        officialPriceSypKg: Math.round(numPrice),
-        priceDate: cleanDate,
-        regionName: cleanRegion,
-        qualityNotes: cleanNotes,
-        updatedAt: serverTimestamp(),
+      // Save directly to Supabase market_prices_history including price_min & price_max
+      const savedRow = await insertMarketPriceHistory({
+        governorate: govMeta.nameAr,
+        crop_category: cropMeta.ar,
+        crop_variety: cleanRegion,
+        grading_tier: cleanNotes,
+        price_syp: Math.round(numPrice),
+        price_min: normalizedMin,
+        price_max: normalizedMax,
+        recorded_date: cleanDate,
       });
 
-      // 2) Prepare 8-column Google Sheets row & attempt real server-side webhook append
-      const sheetPayload = {
-        governorate: govMeta.nameAr,
-        regionOrVariety: cleanRegion,
-        crop: cropMeta.ar,
-        priceMin: Math.round(safeMin),
-        priceMax: Math.round(safeMax),
-        unit: 'كغ',
-        qualityNotes: cleanNotes,
-        updatedDate: cleanDate,
-      };
-      const csvRow = formatCsvRowForSheet(sheetPayload);
+      const savedPriceAvg = Math.round(Number(savedRow.price_syp) || numPrice);
+      const savedPriceMin =
+        savedRow.price_min !== undefined &&
+        savedRow.price_min !== null &&
+        Number(savedRow.price_min) > 0
+          ? Math.round(Number(savedRow.price_min))
+          : normalizedMin ?? savedPriceAvg;
+      const savedPriceMax =
+        savedRow.price_max !== undefined &&
+        savedRow.price_max !== null &&
+        Number(savedRow.price_max) > 0
+          ? Math.round(Number(savedRow.price_max))
+          : normalizedMax ?? savedPriceAvg;
 
-      let sheetSynced = false;
-      try {
-        const res = await fetch('/api/market/prices/sheet-append', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(sheetPayload),
-        });
-        if (res.ok) {
-          const json = (await res.json().catch(() => ({}))) as { synced?: boolean };
-          sheetSynced = Boolean(json.synced);
-        }
-      } catch {
-        sheetSynced = false;
-      }
-
+      const savedAtMs = savedRow.created_at
+        ? Date.parse(savedRow.created_at) || Date.now()
+        : Date.now();
       const historyEntry: MarketPriceHistoryEntry = {
-        id: replacedEntryId || `${priceDocId}-${cleanDate}`,
+        id:
+          savedRow.id !== undefined && savedRow.id !== null
+            ? `sb-${String(savedRow.id)}`
+            : replacedEntryId || `${priceDocId}-${cleanDate}`,
         priceDocId,
         governorateId: govId,
         cropId,
         cropLabelAr: cropMeta.ar,
-        priceMin: Math.round(safeMin),
-        priceMax: Math.round(safeMax),
-        priceAvg: Math.round(numPrice),
+        priceMin: savedPriceMin,
+        priceMax: savedPriceMax,
+        priceAvg: savedPriceAvg,
         regionName: cleanRegion || undefined,
         qualityNotes: cleanNotes || undefined,
         updatedDate: cleanDate,
-        updatedAtMs: Date.now(),
+        updatedAtMs: savedAtMs,
         source: 'admin',
       };
 
-      onSaved(historyEntry, { sheetSynced, csvRow, replacedEntryId });
+      onSaved(historyEntry, { sheetSynced: false, csvRow: '', replacedEntryId });
       setEditingDocId(null);
       setEditingHistoryId(null);
       setEditNotice(null);
 
+      const rangeDetailAr =
+        savedPriceMin !== savedPriceMax
+          ? ` (النطاق: ${savedPriceMin.toLocaleString('en-US')} – ${savedPriceMax.toLocaleString('en-US')})`
+          : '';
+      const rangeDetailEn =
+        savedPriceMin !== savedPriceMax
+          ? ` (Range: ${savedPriceMin.toLocaleString('en-US')} – ${savedPriceMax.toLocaleString('en-US')})`
+          : '';
+
       setResultInfo({
-        sheetSynced,
-        csvRow,
-        message: sheetSynced
-          ? isAr
-            ? isEditingExisting
-              ? `تم تعديل السجل الحالي بنجاح (${Math.round(numPrice).toLocaleString('en-US')} ل.س/كغ) دون تكرار الصف، ومزامنته مع Google Sheets.`
-              : `تم تحديث السعر في المنصة (${Math.round(numPrice).toLocaleString('en-US')} ل.س/كغ) وإرسال السجل الجديد تلقائياً إلى Google Sheets.`
-            : isEditingExisting
-              ? `Updated existing price record in place (${Math.round(numPrice).toLocaleString('en-US')} SYP/kg) and synced with Google Sheets.`
-              : `Updated live price (${Math.round(numPrice).toLocaleString('en-US')} SYP/kg) and appended the new row to Google Sheets.`
-          : isAr
-            ? isEditingExisting
-              ? `تم تعديل وتحديث السجل الحالي فوراً في الجدول وقاعدة البيانات (${Math.round(numPrice).toLocaleString('en-US')} ل.س/كغ) دون تكرار الصف.`
-              : `تم حفظ السعر فوراً في المنصة والجدول وبطاقة الإذاعة والرسم البياني (${Math.round(numPrice).toLocaleString('en-US')} ل.س/كغ). لتمكين الإرسال الآلي إلى Google Sheets أضف GOOGLE_SHEETS_WEBHOOK_URL في إعدادات الخادم، أو انسخ السجل أدناه.`
-            : isEditingExisting
-              ? `Updated the existing record in place in the table and database (${Math.round(numPrice).toLocaleString('en-US')} SYP/kg) with no duplicate row.`
-              : `Saved immediately to the table, hero briefing, and trend chart (${Math.round(numPrice).toLocaleString('en-US')} SYP/kg). Configure GOOGLE_SHEETS_WEBHOOK_URL on the server for automatic Sheet appends, or copy the row below.`,
+        message: isAr
+          ? 'تم حفظ السعر وتحديث النشرة بنجاح'
+          : 'Price saved and bulletin updated successfully',
+        detail: isAr
+          ? `${govMeta.nameAr} · ${cropMeta.ar} — ${savedPriceAvg.toLocaleString('en-US')} ل.س جديدة/كغ${rangeDetailAr} · تاريخ التحديث: ${cleanDate}`
+          : `${govMeta.nameEn} · ${cropMeta.en} — ${savedPriceAvg.toLocaleString('en-US')} New SYP/kg${rangeDetailEn} · Updated: ${cleanDate}`,
       });
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `referencePrices/${priceDocId}`);
-      setErrorMsg(
-        isAr
-          ? 'تعذّر حفظ السعر في قاعدة البيانات. تأكد من صلاحية الإدارة العليا.'
-          : 'Could not save price to Firestore. Verify Super Admin permissions.'
-      );
+      const parsed = extractSupabaseError(error);
+      if (isSupabaseConfigError(error)) {
+        setErrorMsg(
+          isAr
+            ? 'تعذّر الحفظ: إعدادات Supabase غير مفعلة في البيئة (VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY).'
+            : 'Could not save: Supabase environment variables are not configured.'
+        );
+      } else {
+        setErrorMsg(
+          isAr
+            ? `تعذّر حفظ السعر في Supabase (market_prices_history): ${parsed.message}`
+            : `Could not save price to Supabase (market_prices_history): ${parsed.message}`
+        );
+      }
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleCopyCsv = async (csvRow: string) => {
-    try {
-      await navigator.clipboard.writeText(csvRow);
-      setCopiedCsv(true);
-      window.setTimeout(() => setCopiedCsv(false), 2200);
-    } catch {
-      // Ignore clipboard failure
     }
   };
 
@@ -1919,7 +1936,7 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
         <div className="bg-[#052E1C] text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-300/40 flex items-center justify-center shrink-0">
-              <FileSpreadsheet className="w-4 h-4 text-amber-300" />
+              <Database className="w-4 h-4 text-amber-300" />
             </div>
             <div>
               <h3 className="text-sm sm:text-base font-extrabold">
@@ -1929,8 +1946,8 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
               </h3>
               <p className="text-[11px] text-emerald-200">
                 {isAr
-                  ? 'صلاحية الإدارة العليا · يظهر فوراً في الجدول والإذاعة والرسم البياني'
-                  : 'Super Admin · Updates table, radio bar & trend chart immediately'}
+                  ? 'حفظ مباشر في Supabase · يظهر فوراً في الجدول والإذاعة والرسم البياني'
+                  : 'Direct Supabase save · Updates table, radio bar & trend chart immediately'}
               </p>
             </div>
           </div>
@@ -1947,33 +1964,17 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto">
           {resultInfo ? (
             <div className="space-y-3">
-              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs text-emerald-950 flex items-start gap-2.5 leading-relaxed">
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-950 flex items-start gap-2.5 leading-relaxed">
                 <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
-                <span>{resultInfo.message}</span>
-              </div>
-
-              {!resultInfo.sheetSynced && (
-                <div className="rounded-xl bg-[#FBF9F5] border border-[#052E1C]/15 p-3 space-y-2">
-                  <div className="text-[11px] font-bold text-[#052E1C]">
-                    {isAr ? 'سجل Google Sheets الجاهز (8 أعمدة):' : 'Ready Google Sheets Row (8 cols):'}
+                <div className="space-y-1">
+                  <div className="text-sm font-extrabold text-emerald-900">
+                    {resultInfo.message}
                   </div>
-                  <code className="block text-[11px] font-mono-tabular bg-white border border-[#052E1C]/10 rounded-lg p-2 break-all text-[#052E1C]">
-                    {resultInfo.csvRow}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyCsv(resultInfo.csvRow)}
-                    className="px-3 py-1.5 rounded-lg bg-[#052E1C] hover:bg-[#0B3B24] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>
-                      {copiedCsv
-                        ? isAr ? 'تم النسخ!' : 'Copied!'
-                        : isAr ? 'نسخ السطر للجدول' : 'Copy CSV Row'}
-                    </span>
-                  </button>
+                  <div className="text-xs font-semibold text-emerald-800/90">
+                    {resultInfo.detail}
+                  </div>
                 </div>
-              )}
+              </div>
 
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
@@ -2207,7 +2208,7 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
 
                 <div>
                   <label className="block text-xs font-bold text-[#052E1C] mb-1">
-                    {isAr ? 'تاريخ التحديث (2026) *' : 'Update Date (2026) *'}
+                    {isAr ? 'تاريخ التحديث (2027) *' : 'Update Date (2027) *'}
                   </label>
                   <input
                     type="date"
@@ -2434,7 +2435,7 @@ export const MarketPriceUpdateModal: React.FC<MarketPriceUpdateModalProps> = ({
                   )}
                   <span>
                     {saving
-                      ? isAr ? 'جاري الحفظ والمزامنة...' : 'Saving & syncing...'
+                      ? isAr ? 'جاري الحفظ وتحديث النشرة...' : 'Saving & updating...'
                       : isAr ? 'حفظ السعر وتحديث النشرة' : 'Save & Publish Price'}
                   </span>
                 </button>

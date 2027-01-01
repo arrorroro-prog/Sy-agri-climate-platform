@@ -22,6 +22,7 @@ import {
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import { playSoftTick } from '../utils/audioAlert';
 import { useGeminiAudioBriefing } from '../utils/geminiAudioBriefing';
+import { RadioSoundwaveBars } from './RadioSoundwaveBars';
 
 function getTimestampMs(val: unknown): number {
   if (
@@ -302,7 +303,10 @@ export const LiveDealActivityTicker: React.FC<LiveDealActivityTickerProps> = ({
               {isTickerLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               ) : isTickerPlaying ? (
-                <Square className="w-3 h-3 fill-current shrink-0" />
+                <>
+                  <RadioSoundwaveBars bars={4} size="xs" tone="dark" />
+                  <Square className="w-2.5 h-2.5 fill-current shrink-0" />
+                </>
               ) : (
                 <Headphones className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               )}

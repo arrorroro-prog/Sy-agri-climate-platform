@@ -1354,7 +1354,8 @@ service cloud.firestore {
 
     // 17c. Public Zero-PII Deal Activity Pulse (Public read; Super Admin write only — ZERO names/phones/prices/profits)
     match /publicDealActivity/{activityId} {
-      allow get, list: if true;
+      allow get: if isValidId(activityId);
+      allow list: if true;
 
       allow create, update: if isSuperAdmin()
         && isValidId(activityId)
@@ -1467,10 +1468,9 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
-    // 22. Hashed Phone Registry (Exact-match get only; zero list scraping; Super Admin update/delete)
+    // 22. Hashed Phone Registry (Strictly Super Admin read/list/update/delete — zero public read or enumeration)
     match /phoneRegistry/{phoneHash} {
-      allow get: if isValidPhoneHash(phoneHash);
-      allow list: if isSuperAdmin();
+      allow get, list: if isSuperAdmin();
 
       allow create: if isValidPhoneHash(phoneHash)
         && isValidPhoneRegistry(incoming())

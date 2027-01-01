@@ -7,6 +7,7 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -801,17 +802,24 @@ function MainPlatform() {
     const marketQuery = query(
       collection(db, 'marketListings'),
       where('isApproved', '==', true),
-      limit(50)
+      limit(30)
     );
     const unsubMarket = onSnapshot(
       marketQuery,
       (snap) => {
-        setMarketListings(
-          snap.docs.map((d) => ({
+        const toMs = (val: unknown): number => {
+          if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+            return (val as { toMillis: () => number }).toMillis();
+          }
+          return 0;
+        };
+        const items = snap.docs
+          .map((d) => ({
             id: d.id,
             ...(d.data() as Omit<MarketListingRecord, 'id'>),
           }))
-        );
+          .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+        setMarketListings(items);
       },
       (err) => handleSnapshotError(err, OperationType.LIST, 'marketListings', schedulePublicStreamRetry)
     );
@@ -895,7 +903,11 @@ function MainPlatform() {
     );
 
     const unsubPublicDealActivity = onSnapshot(
-      query(collection(db, 'publicDealActivity'), limit(100)),
+      query(
+        collection(db, 'publicDealActivity'),
+        orderBy('updatedAt', 'desc'),
+        limit(15)
+      ),
       (snap) => {
         setPublicDealActivity(
           snap.docs.map((d) => ({
@@ -1633,18 +1645,7 @@ function MainPlatform() {
       (err) => handleSnapshotError(err, OperationType.LIST, 'users(admin)')
     );
 
-    const unsubFinance = onSnapshot(
-      query(collection(db, 'financialRecords'), limit(500)),
-      (snap) => {
-        setFinancialRecords(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<FinancialRecord, 'id'>),
-          }))
-        );
-      },
-      (err) => handleSnapshotError(err, OperationType.LIST, 'financialRecords(admin)')
-    );
+    // Financial entries migrated exclusively to Supabase `financial_entries` table.
 
     const unsubMarketOrders = onSnapshot(
       query(collection(db, 'marketOrders'), limit(200)),
@@ -1779,7 +1780,6 @@ function MainPlatform() {
       unsubVisitors();
       unsubFeedback();
       unsubUsers();
-      unsubFinance();
       unsubMarketOrders();
       unsubElsoLeads();
       unsubCommissions();

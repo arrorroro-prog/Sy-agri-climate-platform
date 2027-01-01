@@ -153,6 +153,17 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
     const loadBaseline = async () => {
       setRainBaselineLoading(true);
       setRainBaselineError(null);
+      if (!supabase) {
+        if (!cancelled) {
+          setRainBaselineError({
+            code: 'SUPABASE_NOT_CONFIGURED',
+            message: 'Supabase environment variables (VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY) are not configured.',
+          });
+          setSavedRainRows([]);
+          setRainBaselineLoading(false);
+        }
+        return;
+      }
       try {
         const { data, error } = await supabase
           .from('climate_forecasts')

@@ -275,12 +275,30 @@
   animation: elso-ny-border-sheen 2.8s ease-in-out infinite;
 }
 
+@keyframes elso-soundwave-bar {
+  0%, 100% {
+    transform: scaleY(0.28);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.elso-soundwave-bar {
+  transform-origin: bottom center;
+  animation: elso-soundwave-bar 0.85s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .elso-ny-ticker-track-ltr,
   .elso-ny-ticker-track-rtl,
   .elso-ny-gold-badge,
   .elso-ny-border-sheen,
-  .elso-ny-modal-card {
+  .elso-ny-modal-card,
+  .elso-soundwave-bar {
     animation: none;
   }
 }

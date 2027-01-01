@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { GoogleGenAI } from '@google/genai';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -315,6 +316,38 @@ interface CachedAudioEntry {
 const AUDIO_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const AUDIO_CACHE_MAX_ITEMS = 160;
 const NEURAL_TIMEOUT_MS = 14_000;
+const GEMINI_TTS_TIMEOUT_MS = 20_000;
+const GEMINI_TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+
+const ALLOWED_GEMINI_VOICES = new Set([
+  'Aoede',
+  'Kore',
+  'Puck',
+  'Charon',
+  'Fenrir',
+  'Zephyr',
+]);
+const GEMINI_DEFAULT_VOICE = 'Aoede';
+const GEMINI_BACKUP_VOICE = 'Kore';
+
+const GEMINI_STYLE_AR =
+  'مذيعة أخبار اقتصادية وزراعية محترفة: نبرة دافئة، واثقة، هادئة، مع وقفات طبيعية عند الفواصل والنقاط وتوضيح مخارج الحروف والأرقام العربية بدقة.';
+const GEMINI_STYLE_EN =
+  'Professional economic and agricultural radio news anchor: warm, confident, calm tone with natural pauses at commas and periods and crisp pronunciation of numbers and locations.';
+
+// Audio TTS requires v1beta (@google/genai >= 3.0.0 defaults to v1).
+const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
+const audioAi = geminiApiKey
+  ? new GoogleGenAI({
+      apiKey: geminiApiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
 
 const AR_PRIMARY_VOICE = 'ar-SA-ZariyahNeural';
 const AR_SYRIAN_FEMALE_VOICE = 'ar-SY-AmanyNeural';
@@ -517,10 +550,93 @@ async function synthesizeGoogleTranslateMp3(
   return merged;
 }
 
-async function generateBroadcastMp3(
+async function synthesizeGeminiBroadcastWav(
   text: string,
   lang: BroadcastLang,
-  preferredVoice?: string
+  preferredVoice?: string,
+  styleInstruction?: string
+): Promise<{
+  audioBase64: string;
+  mimeType: string;
+  voice: string;
+  lang: BroadcastLang;
+  engine: string;
+} | null> {
+  if (!audioAi) return null;
+
+  const normalizedVoice =
+    preferredVoice && ALLOWED_GEMINI_VOICES.has(preferredVoice)
+      ? preferredVoice
+      : GEMINI_DEFAULT_VOICE;
+  const candidateVoices =
+    normalizedVoice === GEMINI_BACKUP_VOICE
+      ? [GEMINI_BACKUP_VOICE, GEMINI_DEFAULT_VOICE]
+      : [normalizedVoice, GEMINI_BACKUP_VOICE];
+
+  const resolvedStyle =
+    (styleInstruction || '').trim().slice(0, 320) ||
+    (lang === 'en' ? GEMINI_STYLE_EN : GEMINI_STYLE_AR);
+
+  for (const voice of candidateVoices) {
+    try {
+      const speechConfig =
+        lang === 'en' ? [{ language: 'en-US', voice }] : [{ voice }];
+
+      const interaction = await Promise.race([
+        audioAi.interactions.create({
+          model: GEMINI_TTS_MODEL,
+          input: [
+            {
+              type: 'text',
+              text,
+              annotations: [
+                {
+                  type: 'speech_metadata',
+                  style: resolvedStyle,
+                },
+              ],
+            },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: speechConfig,
+          },
+          store: false,
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error(`Gemini TTS timeout (${voice})`)),
+            GEMINI_TTS_TIMEOUT_MS
+          )
+        ),
+      ]);
+
+      const audio = interaction.output_audio;
+      if (audio?.data && audio.data.length > 512) {
+        return {
+          audioBase64: audio.data,
+          mimeType: audio.mime_type || 'audio/wav',
+          voice,
+          lang,
+          engine: GEMINI_TTS_MODEL,
+        };
+      }
+    } catch (err) {
+      console.warn(
+        `[api/tts/briefing] Gemini TTS (${voice}) skipped:`,
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+
+  return null;
+}
+
+async function generateBroadcastAudio(
+  text: string,
+  lang: BroadcastLang,
+  preferredVoice?: string,
+  styleInstruction?: string
 ): Promise<{
   audioBase64: string;
   mimeType: string;
@@ -528,6 +644,25 @@ async function generateBroadcastMp3(
   lang: BroadcastLang;
   engine: string;
 }> {
+  // Primary engine: Gemini TTS warm female radio news anchor (Aoede / Kore)
+  const shouldUseGemini =
+    !preferredVoice ||
+    ALLOWED_GEMINI_VOICES.has(preferredVoice) ||
+    preferredVoice === AR_PRIMARY_VOICE ||
+    preferredVoice === EN_FEMALE_PRIMARY_VOICE;
+
+  if (shouldUseGemini && audioAi) {
+    const geminiResult = await synthesizeGeminiBroadcastWav(
+      text,
+      lang,
+      preferredVoice,
+      styleInstruction
+    );
+    if (geminiResult) {
+      return geminiResult;
+    }
+  }
+
   let voicePair: string[];
   if (lang === 'en') {
     if (
@@ -544,7 +679,7 @@ async function generateBroadcastMp3(
     } else if (preferredVoice === EN_SECONDARY_VOICE) {
       voicePair = [EN_SECONDARY_VOICE, EN_PRIMARY_VOICE];
     } else {
-      voicePair = [EN_PRIMARY_VOICE, EN_SECONDARY_VOICE];
+      voicePair = [EN_FEMALE_PRIMARY_VOICE, EN_FEMALE_UK_VOICE, EN_PRIMARY_VOICE];
     }
   } else if (preferredVoice === AR_SYRIAN_FEMALE_VOICE) {
     voicePair = [AR_SYRIAN_FEMALE_VOICE, AR_PRIMARY_VOICE];
@@ -617,6 +752,10 @@ async function startServer(): Promise<void> {
     const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
     const langHint = typeof req.body?.lang === 'string' ? req.body.lang.trim().toLowerCase() : '';
     const requestedVoice = typeof req.body?.voice === 'string' ? req.body.voice.trim() : '';
+    const styleInstruction =
+      typeof req.body?.styleInstruction === 'string'
+        ? req.body.styleInstruction.trim().slice(0, 320)
+        : '';
     const text = sanitizeBriefingText(rawText);
 
     if (!text || text.length < 3) {
@@ -627,16 +766,21 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    if (text.length > 1400) {
+    if (text.length > 1800) {
       res.status(400).json({
-        error: 'نص النشرة أطول من الحد المسموح (1400 حرف).',
+        error: 'نص النشرة أطول من الحد المسموح (1800 حرف).',
         code: 'TEXT_TOO_LONG',
       });
       return;
     }
 
     const lang = detectLanguage(text, langHint);
-    const cacheKey = `${lang}:${requestedVoice || 'auto'}::${text}`;
+    const styleHash = crypto
+      .createHash('sha1')
+      .update(styleInstruction || (lang === 'en' ? GEMINI_STYLE_EN : GEMINI_STYLE_AR))
+      .digest('hex')
+      .slice(0, 8);
+    const cacheKey = `${lang}:${requestedVoice || GEMINI_DEFAULT_VOICE}:${styleHash}::${text}`;
     const cached = briefingAudioCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       res.json({
@@ -653,7 +797,12 @@ async function startServer(): Promise<void> {
     try {
       let requestPromise = inFlightTtsRequests.get(cacheKey);
       if (!requestPromise) {
-        requestPromise = generateBroadcastMp3(text, lang, requestedVoice)
+        requestPromise = generateBroadcastAudio(
+          text,
+          lang,
+          requestedVoice,
+          styleInstruction
+        )
           .then((result) => {
             pruneAudioCache();
             briefingAudioCache.set(cacheKey, {
@@ -684,7 +833,7 @@ async function startServer(): Promise<void> {
       });
     } catch (err) {
       console.warn(
-        '[api/tts/briefing] All MP3 TTS engines unavailable:',
+        '[api/tts/briefing] All TTS engines unavailable:',
         err instanceof Error ? err.message : err
       );
       res.status(502).json({
@@ -881,7 +1030,7 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, ...verified });
   });
 
-  // Financial Model Operations API (Strictly gated to admin & studies_partner/Financial Management)
+  // Financial Model Operations API (baseCommissions remain server-side; entries migrated exclusively to Supabase `financial_entries`)
   app.get('/api/financial-model/state', (req, res) => {
     const verified = extractPortalAuth(req);
     if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
@@ -891,88 +1040,27 @@ async function startServer(): Promise<void> {
     const store = readFinancialStore();
     res.json({
       ok: true,
-      entries: store.entries,
+      entries: [],
       baseCommissions: store.baseCommissions,
       canEditBaseCommissions: verified.category === 'admin',
+      migratedToSupabase: true,
     });
   });
 
-  app.post('/api/financial-model/entries', (req, res) => {
-    const verified = extractPortalAuth(req);
-    if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
-      res.status(403).json({ ok: false, reason: 'FORBIDDEN' });
-      return;
-    }
-
-    const recordType = req.body?.recordType;
-    const category = req.body?.category;
-    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 160) : '';
-    const amount = Number(req.body?.amount);
-    const currency = req.body?.currency;
-    const recordDate =
-      typeof req.body?.recordDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.recordDate.trim())
-        ? req.body.recordDate.trim()
-        : new Date().toISOString().slice(0, 10);
-    const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 400) : '';
-
-    if (
-      (recordType !== 'income' && recordType !== 'expense') ||
-      !ALLOWED_FINANCIAL_CATEGORIES.has(category) ||
-      title.length < 2 ||
-      !Number.isFinite(amount) ||
-      amount <= 0 ||
-      amount > 100_000_000 ||
-      (currency !== 'USD' && currency !== 'SYP')
-    ) {
-      res.status(400).json({ ok: false, reason: 'INVALID_ENTRY' });
-      return;
-    }
-
-    const store = readFinancialStore();
-    const newEntry: FinancialModelEntry = {
-      id: `fm_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
-      recordType,
-      category,
-      title,
-      amount: Math.round(amount * 100) / 100,
-      currency,
-      recordDate,
-      notes,
-      createdByCategory: verified.category,
-      createdAt: new Date().toISOString(),
-    };
-    store.entries.unshift(newEntry);
-    if (store.entries.length > 1000) {
-      store.entries = store.entries.slice(0, 1000);
-    }
-    writeFinancialStore(store);
-    res.status(201).json({ ok: true, entry: newEntry });
+  app.post('/api/financial-model/entries', (_req, res) => {
+    res.status(410).json({
+      ok: false,
+      reason: 'MIGRATED_TO_SUPABASE',
+      message: 'Financial entries are now stored exclusively in Supabase table financial_entries.',
+    });
   });
 
-  app.delete('/api/financial-model/entries/:id', (req, res) => {
-    const verified = extractPortalAuth(req);
-    if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
-      res.status(403).json({ ok: false, reason: 'FORBIDDEN' });
-      return;
-    }
-    const targetId = String(req.params.id || '').trim();
-    if (!targetId) {
-      res.status(400).json({ ok: false, reason: 'INVALID_ID' });
-      return;
-    }
-    const store = readFinancialStore();
-    const target = store.entries.find((e) => e.id === targetId);
-    if (!target) {
-      res.status(404).json({ ok: false, reason: 'NOT_FOUND' });
-      return;
-    }
-    if (verified.category === 'studies_partner' && target.createdByCategory === 'admin') {
-      res.status(403).json({ ok: false, reason: 'ADMIN_ENTRY_LOCKED' });
-      return;
-    }
-    store.entries = store.entries.filter((e) => e.id !== targetId);
-    writeFinancialStore(store);
-    res.json({ ok: true, deletedId: targetId });
+  app.delete('/api/financial-model/entries/:id', (_req, res) => {
+    res.status(410).json({
+      ok: false,
+      reason: 'MIGRATED_TO_SUPABASE',
+      message: 'Financial entries are now stored exclusively in Supabase table financial_entries.',
+    });
   });
 
   // Base Commission Rates: STRICTLY Senior Admin ONLY
@@ -1133,221 +1221,36 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, accreditationFeeUsd: store.baseCommissions.accreditationFeeUsd ?? 25 });
   });
 
-  app.post(
-    '/api/accreditation-requests',
-    express.json({ limit: '1.8mb' }),
-    (req, res) => {
-      const ip = req.ip || req.socket.remoteAddress || 'unknown';
-      if (isAccRateLimited(ip)) {
-        res.status(429).json({ ok: false, reason: 'RATE_LIMITED' });
-        return;
-      }
-
-      const applicantName =
-        typeof req.body?.applicantName === 'string'
-          ? req.body.applicantName.trim().slice(0, 140)
-          : '';
-      const phoneWhatsapp =
-        typeof req.body?.phoneWhatsapp === 'string'
-          ? req.body.phoneWhatsapp.trim().slice(0, 32)
-          : '';
-      const email =
-        typeof req.body?.email === 'string' ? req.body.email.trim().slice(0, 160) : '';
-      const accreditationType = req.body?.accreditationType as AccreditationType;
-      const credentialNumber =
-        typeof req.body?.credentialNumber === 'string'
-          ? req.body.credentialNumber.trim().slice(0, 140)
-          : '';
-      const paymentMethod = req.body?.paymentMethod as PaymentMethod;
-      const transferReference =
-        typeof req.body?.transferReference === 'string'
-          ? req.body.transferReference.trim().slice(0, 80)
-          : '';
-
-      const credImg = parseSafeImageDataUrl(req.body?.credentialImageDataUrl);
-      const receiptImg = parseSafeImageDataUrl(req.body?.receiptImageDataUrl);
-
-      if (
-        applicantName.length < 3 ||
-        phoneWhatsapp.replace(/\D/g, '').length < 8 ||
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-        !ACC_TYPES.has(accreditationType) ||
-        credentialNumber.length < 2 ||
-        !ACC_PAYMENT_METHODS.has(paymentMethod) ||
-        transferReference.length < 3 ||
-        !credImg ||
-        !receiptImg
-      ) {
-        res.status(400).json({ ok: false, reason: 'INVALID_APPLICATION' });
-        return;
-      }
-
-      recordAccSubmit(ip);
-      const id = `acc_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-      const list = readAccStore();
-      const seq = String(list.length + 1).padStart(3, '0');
-      const year = new Date().getUTCFullYear();
-      const referenceCode = `ACC-${year}-${seq}`;
-
-      if (!fs.existsSync(ACC_UPLOADS_DIR)) {
-        fs.mkdirSync(ACC_UPLOADS_DIR, { recursive: true });
-      }
-      const credFile = `${id}_credential.${credImg.ext}`;
-      const receiptFile = `${id}_receipt.${receiptImg.ext}`;
-      fs.writeFileSync(path.join(ACC_UPLOADS_DIR, credFile), credImg.buffer);
-      fs.writeFileSync(path.join(ACC_UPLOADS_DIR, receiptFile), receiptImg.buffer);
-
-      const financialStore = readFinancialStore();
-      const nowIso = new Date().toISOString();
-      const record: AccreditationRequestRecord = {
-        id,
-        referenceCode,
-        applicantName,
-        phoneWhatsapp,
-        email,
-        accreditationType,
-        credentialNumber,
-        paymentMethod,
-        transferReference,
-        feeUsd: financialStore.baseCommissions.accreditationFeeUsd ?? 25,
-        credentialFileName: credFile,
-        credentialMime: credImg.mime,
-        receiptFileName: receiptFile,
-        receiptMime: receiptImg.mime,
-        status: 'pending_review',
-        reviewerNote: '',
-        postedToLedger: false,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      list.unshift(record);
-      writeAccStore(list.slice(0, 500));
-
-      res.status(201).json({ ok: true, id, referenceCode });
-    }
-  );
-
-  app.get('/api/accreditation-requests', (req, res) => {
-    const verified = extractPortalAuth(req);
-    if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
-      res.status(403).json({ ok: false, reason: 'FORBIDDEN' });
-      return;
-    }
-    const items = readAccStore().map((r) => ({
-      id: r.id,
-      referenceCode: r.referenceCode,
-      applicantName: r.applicantName,
-      phoneWhatsapp: r.phoneWhatsapp,
-      email: r.email,
-      accreditationType: r.accreditationType,
-      credentialNumber: r.credentialNumber,
-      paymentMethod: r.paymentMethod,
-      transferReference: r.transferReference,
-      feeUsd: r.feeUsd,
-      hasCredentialFile: Boolean(r.credentialFileName),
-      hasReceiptFile: Boolean(r.receiptFileName),
-      status: r.status,
-      reviewerNote: r.reviewerNote,
-      postedToLedger: Boolean(r.postedToLedger),
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt,
-    }));
-    res.json({ ok: true, items });
+  // Accreditation requests and documents migrated exclusively to Supabase (`accreditation_requests` + Storage bucket `elso-documents`).
+  app.post('/api/accreditation-requests', (_req, res) => {
+    res.status(410).json({
+      ok: false,
+      reason: 'MIGRATED_TO_SUPABASE',
+      message: 'Accreditation requests are now stored exclusively in Supabase.',
+    });
   });
 
-  app.get('/api/accreditation-requests/:id/file/:kind', (req, res) => {
-    const verified = extractPortalAuth(req);
-    if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
-      res.status(403).json({ ok: false, reason: 'FORBIDDEN' });
-      return;
-    }
-    const id = String(req.params.id || '').trim();
-    const kind = String(req.params.kind || '').trim();
-    if (!/^acc_[a-zA-Z0-9_]+$/.test(id) || (kind !== 'credential' && kind !== 'receipt')) {
-      res.status(400).json({ ok: false, reason: 'INVALID_REQUEST' });
-      return;
-    }
-    const rec = readAccStore().find((r) => r.id === id);
-    if (!rec) {
-      res.status(404).json({ ok: false, reason: 'NOT_FOUND' });
-      return;
-    }
-    const fileName = kind === 'credential' ? rec.credentialFileName : rec.receiptFileName;
-    const mime = kind === 'credential' ? rec.credentialMime : rec.receiptMime;
-    const safeName = path.basename(fileName);
-    const fullPath = path.join(ACC_UPLOADS_DIR, safeName);
-    if (!fullPath.startsWith(ACC_UPLOADS_DIR) || !fs.existsSync(fullPath)) {
-      res.status(404).json({ ok: false, reason: 'FILE_NOT_FOUND' });
-      return;
-    }
-    res.setHeader('Content-Type', mime || 'image/jpeg');
-    res.setHeader('Cache-Control', 'no-store');
-    res.sendFile(fullPath);
+  app.get('/api/accreditation-requests', (_req, res) => {
+    res.status(410).json({
+      ok: false,
+      reason: 'MIGRATED_TO_SUPABASE',
+      message: 'Accreditation requests are now stored exclusively in Supabase.',
+    });
   });
 
-  app.patch('/api/accreditation-requests/:id', (req, res) => {
-    const verified = extractPortalAuth(req);
-    if (!verified || (verified.category !== 'admin' && verified.category !== 'studies_partner')) {
-      res.status(403).json({ ok: false, reason: 'FORBIDDEN' });
-      return;
-    }
-    const id = String(req.params.id || '').trim();
-    const list = readAccStore();
-    const idx = list.findIndex((r) => r.id === id);
-    if (idx === -1) {
-      res.status(404).json({ ok: false, reason: 'NOT_FOUND' });
-      return;
-    }
-    const current = list[idx];
-    const nextStatus = req.body?.status;
-    if (
-      nextStatus !== undefined &&
-      nextStatus !== 'pending_review' &&
-      nextStatus !== 'approved' &&
-      nextStatus !== 'rejected'
-    ) {
-      res.status(400).json({ ok: false, reason: 'INVALID_STATUS' });
-      return;
-    }
-    const nextNote =
-      typeof req.body?.reviewerNote === 'string'
-        ? req.body.reviewerNote.trim().slice(0, 240)
-        : current.reviewerNote;
-    const nextPosted =
-      typeof req.body?.postedToLedger === 'boolean'
-        ? req.body.postedToLedger
-        : current.postedToLedger;
+  app.get('/api/accreditation-requests/:id/file/:kind', (_req, res) => {
+    res.status(410).json({
+      ok: false,
+      reason: 'MIGRATED_TO_SUPABASE',
+      message: 'Accreditation documents are now stored exclusively in Supabase Storage bucket elso-documents.',
+    });
+  });
 
-    const updated: AccreditationRequestRecord = {
-      ...current,
-      status: nextStatus ?? current.status,
-      reviewerNote: nextNote,
-      postedToLedger: nextPosted,
-      updatedAt: new Date().toISOString(),
-    };
-    list[idx] = updated;
-    writeAccStore(list);
-    res.json({
-      ok: true,
-      item: {
-        id: updated.id,
-        referenceCode: updated.referenceCode,
-        applicantName: updated.applicantName,
-        phoneWhatsapp: updated.phoneWhatsapp,
-        email: updated.email,
-        accreditationType: updated.accreditationType,
-        credentialNumber: updated.credentialNumber,
-        paymentMethod: updated.paymentMethod,
-        transferReference: updated.transferReference,
-        feeUsd: updated.feeUsd,
-        hasCredentialFile: Boolean(updated.credentialFileName),
-        hasReceiptFile: Boolean(updated.receiptFileName),
-        status: updated.status,
-        reviewerNote: updated.reviewerNote,
-        postedToLedger: Boolean(updated.postedToLedger),
-        createdAt: updated.createdAt,
-        updatedAt: updated.updatedAt,
-      },
+  app.patch('/api/accreditation-requests/:id', (_req, res) => {
+    res.status(410).json({
+      ok: false,
+      reason: 'MIGRATED_TO_SUPABASE',
+      message: 'Accreditation requests are now stored exclusively in Supabase.',
     });
   });
 

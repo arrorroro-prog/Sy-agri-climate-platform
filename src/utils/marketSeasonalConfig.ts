@@ -1034,9 +1034,12 @@ export function buildMarketPriceTrendSeries(params: {
   let points: PriceTrendPoint[] = [];
 
   if (hasEnoughReal) {
+    const currentYear = String(new Date().getFullYear());
     const filteredReal =
       range === 'monthly_2026'
-        ? sortedReal.filter((p) => p.date.startsWith('2026'))
+        ? sortedReal.filter(
+            (p) => p.date.startsWith(currentYear) || p.date.startsWith('2027')
+          )
         : sortedReal;
     const baseList = filteredReal.length >= 2 ? filteredReal : sortedReal;
     points = baseList.slice(-12).map((pt, idx, arr) => {
@@ -1067,7 +1070,7 @@ export function buildMarketPriceTrendSeries(params: {
           : Math.max(1, Math.round(anchorPrice * (factor + jitter(i))));
         return {
           label: isAr ? MONTH_LABELS_AR[i] : MONTH_LABELS_EN[i],
-          fullDate: `2026-${String(i + 1).padStart(2, '0')}`,
+          fullDate: `2027-${String(i + 1).padStart(2, '0')}`,
           price: val,
           isLivePoint: isLast,
         };
@@ -1089,7 +1092,7 @@ export function buildMarketPriceTrendSeries(params: {
         };
       });
     } else {
-      const years = ['2022', '2023', '2024', '2025', '2026'];
+      const years = ['2023', '2024', '2025', '2026', '2027'];
       const curve = [0.76, 0.84, 0.91, 0.95, 1.0];
       points = years.map((yr, i) => {
         const isLast = i === years.length - 1;

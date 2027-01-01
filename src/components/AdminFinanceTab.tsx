@@ -1,11 +1,4 @@
-import React, { useMemo, useState } from 'react';
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  serverTimestamp,
-} from 'firebase/firestore';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Check,
@@ -24,12 +17,19 @@ import {
   FinancialRecordType,
   Language,
 } from '../types';
-import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import { sanitizeText } from '../firebase';
+import {
+  createFinancialEntry,
+  deleteFinancialEntry,
+  fetchFinancialEntries,
+  isSupabaseConfigError,
+  mapFinancialEntryToRecord,
+} from '../supabaseClient';
 import { AdminFinancialCalculators } from './AdminFinancialCalculators';
 
 interface AdminFinanceTabProps {
   lang: Language;
-  financialRecords: FinancialRecord[];
+  financialRecords?: FinancialRecord[];
   exchangeRateSyp?: number;
   onNotify?: (msg: string) => void;
 }
@@ -215,11 +215,44 @@ interface MonthBucket {
 
 export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
   lang,
-  financialRecords,
   exchangeRateSyp = 145,
   onNotify,
 }) => {
   const isAr = lang === 'ar';
+
+  // Single source of truth: Supabase financial_entries table
+  const [entries, setEntries] = useState<FinancialRecord[]>([]);
+  const [loadingEntries, setLoadingEntries] = useState(false);
+  const [loadError, setLoadError] = useState('');
+
+  const loadFinancialEntries = useCallback(async () => {
+    setLoadingEntries(true);
+    setLoadError('');
+    try {
+      const rows = await fetchFinancialEntries();
+      setEntries(rows.map(mapFinancialEntryToRecord));
+    } catch (err) {
+      if (isSupabaseConfigError(err)) {
+        setLoadError(
+          isAr
+            ? 'يرجى ضبط متغيرات Supabase (VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY) لتحميل السجل المالي.'
+            : 'Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to load financial entries.'
+        );
+      } else {
+        setLoadError(
+          isAr
+            ? 'تعذر تحميل السجل المالي من جدول financial_entries في Supabase.'
+            : 'Unable to load financial entries from Supabase.'
+        );
+      }
+    } finally {
+      setLoadingEntries(false);
+    }
+  }, [isAr]);
+
+  useEffect(() => {
+    void loadFinancialEntries();
+  }, [loadFinancialEntries]);
 
   // Google Sheets Feasibility Study link state
   const [sheetUrl, setSheetUrl] = useState<string>(() => {
@@ -332,39 +365,42 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
     const validDate = /^\d{4}-\d{2}-\d{2}$/.test(recordDate)
       ? recordDate
       : getDamascusTodayIso();
-    const monthKey = validDate.slice(0, 7);
-    const currencyNote =
-      usdNum > 0 && sypNum > 0 ? 'USD+SYP' : usdNum > 0 ? 'USD' : 'SYP';
 
     setSubmitting(true);
     try {
-      await addDoc(collection(db, 'financialRecords'), {
+      const inserted = await createFinancialEntry({
         recordType,
         category,
         title: cleanTitle,
         amountUsd: Number(usdNum.toFixed(2)),
         amountSyp: Math.round(sypNum),
-        monthKey,
         recordDate: validDate,
-        currencyNote,
         notes: sanitizeText(notes, 400),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        createdByCategory: 'admin',
       });
+      setEntries((prev) => [mapFinancialEntryToRecord(inserted), ...prev]);
+      setLoadError('');
       setTitle('');
       setAmountUsd('');
       setAmountSyp('');
       setNotes('');
       onNotify?.(
         isAr
-          ? `تم حفظ المعاملة المالية «${cleanTitle}» بنجاح.`
-          : `Saved financial record "${cleanTitle}".`
+          ? `تم حفظ المعاملة المالية «${cleanTitle}» في Supabase بنجاح.`
+          : `Saved financial record "${cleanTitle}" to Supabase.`
       );
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, 'financialRecords');
-      setFormError(
-        isAr ? 'تعذّر حفظ المعاملة — تحققي من الاتصال والصلاحيات.' : 'Failed to save record.'
-      );
+    } catch (err) {
+      if (isSupabaseConfigError(err)) {
+        setFormError(
+          isAr
+            ? 'يرجى ضبط متغيرات Supabase (VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY).'
+            : 'Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'
+        );
+      } else {
+        setFormError(
+          isAr ? 'تعذّر حفظ المعاملة في Supabase — تحققي من إعداد جدول financial_entries.' : 'Failed to save record in Supabase.'
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -372,11 +408,14 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
 
   const handleDeleteRecord = async (id: string) => {
     try {
-      await deleteDoc(doc(db, 'financialRecords', id));
+      await deleteFinancialEntry(id);
+      setEntries((prev) => prev.filter((item) => item.id !== id));
       setConfirmDeleteId(null);
-      onNotify?.(isAr ? 'تم حذف السجل المالي بنجاح.' : 'Financial record deleted.');
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `financialRecords/${id}`);
+      onNotify?.(isAr ? 'تم حذف السجل المالي من Supabase بنجاح.' : 'Financial record deleted from Supabase.');
+    } catch {
+      setFormError(
+        isAr ? 'تعذّر حذف المعاملة من Supabase.' : 'Failed to delete record from Supabase.'
+      );
     }
   };
 
@@ -388,7 +427,7 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
     let allowanceUsd = 0;
     let allowanceSyp = 0;
 
-    for (const r of financialRecords) {
+    for (const r of entries) {
       if (r.recordType === 'income') {
         incomeUsd += Number(r.amountUsd) || 0;
         incomeSyp += Number(r.amountSyp) || 0;
@@ -419,7 +458,7 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
       roiUsdPct,
       roiSypPct,
     };
-  }, [financialRecords]);
+  }, [entries]);
 
   const incomeSourceData = useMemo(() => {
     const sums: Record<IncomeSliceKey, number> = {
@@ -429,7 +468,7 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
       other: 0,
     };
 
-    for (const r of financialRecords) {
+    for (const r of entries) {
       if (r.recordType !== 'income') continue;
       const val = chartCurrency === 'usd' ? Number(r.amountUsd) || 0 : Number(r.amountSyp) || 0;
       if (val <= 0) continue;
@@ -472,7 +511,7 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
       circumference,
       slices,
     };
-  }, [financialRecords, chartCurrency]);
+  }, [entries, chartCurrency]);
 
   const monthlyData = useMemo<MonthBucket[]>(() => {
     const currentMonthKey = getDamascusTodayIso().slice(0, 7);
@@ -480,7 +519,7 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
     for (let i = 5; i >= 0; i -= 1) {
       keysSet.add(shiftMonthKey(currentMonthKey, -i));
     }
-    for (const r of financialRecords) {
+    for (const r of entries) {
       if (typeof r.monthKey === 'string' && /^\d{4}-\d{2}$/.test(r.monthKey)) {
         keysSet.add(r.monthKey);
       }
@@ -511,7 +550,7 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
       });
     }
 
-    for (const r of financialRecords) {
+    for (const r of entries) {
       const bucket = map.get(r.monthKey);
       if (!bucket) continue;
       const val = chartCurrency === 'usd' ? Number(r.amountUsd) || 0 : Number(r.amountSyp) || 0;
@@ -526,7 +565,7 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
       const b = map.get(k)!;
       return { ...b, net: b.income - b.expense };
     });
-  }, [financialRecords, chartCurrency, isAr]);
+  }, [entries, chartCurrency, isAr]);
 
   const activeSeriesKeys = useMemo(
     () => (['income', 'expense', 'net'] as SeriesKey[]).filter((k) => visibleSeries[k]),
@@ -597,10 +636,10 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
   }, [monthlyData, activeSeriesKeys, chartCurrency]);
 
   const filteredRecords = useMemo(() => {
-    return [...financialRecords]
+    return [...entries]
       .filter((r) => (typeFilter === 'all' ? true : r.recordType === typeFilter))
       .sort((a, b) => (b.recordDate || '').localeCompare(a.recordDate || ''));
-  }, [financialRecords, typeFilter]);
+  }, [entries, typeFilter]);
 
   const handleExportCsv = () => {
     const headers = [
@@ -669,6 +708,14 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
 
   return (
     <div className="space-y-5">
+      {loadError && (
+        <div
+          role="alert"
+          className="rounded-xl bg-rose-500/15 border border-rose-400/40 px-4 py-2.5 text-xs font-bold text-rose-200"
+        >
+          {loadError}
+        </div>
+      )}
       {/* Top Confidential Header + Google Sheets Feasibility Link + CSV Export */}
       <div className="rounded-2xl bg-[#042316]/90 border border-emerald-400/30 p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -1549,7 +1596,11 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
           </div>
         </div>
 
-        {filteredRecords.length === 0 ? (
+        {loadingEntries && entries.length === 0 ? (
+          <div className="py-8 text-center text-xs text-white/60">
+            {isAr ? 'جاري تحميل السجل المالي...' : 'Loading financial ledger...'}
+          </div>
+        ) : filteredRecords.length === 0 ? (
           <div className="py-8 text-center text-xs text-white/60">
             {isAr
               ? 'لا توجد معاملات مالية مسجلة بعد — أضيفي أول اشتراك صيدلية أو عمولة أو مصروف تشغيلي من النموذج أعلاه.'
@@ -1657,7 +1708,7 @@ export const AdminFinanceTab: React.FC<AdminFinanceTabProps> = ({
       {/* Interactive Financial Calculators & Dynamic Pricing (strictly inside AdminFinanceTab) */}
       <AdminFinancialCalculators
         lang={lang}
-        financialRecords={financialRecords}
+        financialRecords={entries}
         exchangeRateSyp={exchangeRateSyp}
       />
     </div>

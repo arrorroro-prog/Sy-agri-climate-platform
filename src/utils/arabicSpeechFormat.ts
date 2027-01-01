@@ -141,14 +141,65 @@ function numberTokenToArabic(raw: string): string {
   return `${negPrefix}${integerToArabicWords(parsed)}`;
 }
 
+export interface BroadcastFormatOptions {
+  /** Prepends a warm short radio welcome phrase for standalone briefings or sequence opener */
+  includeIntro?: boolean;
+}
+
+const ARABIC_GREETING_PREFIX_RE = /^(?:أهلاً|أَهْلاً|مرحباً|مَرْحَباً|السلام|السَّلام|أسعد الله|أَسْعَدَ الله)/u;
+const ENGLISH_GREETING_PREFIX_RE = /^(?:welcome|hello|good (?:morning|afternoon|evening)|greetings)/i;
+
+const ARABIC_RADIO_INTRO =
+  'أَهْلاً بِكُمْ في النَّشْرَة الزِّراعِيَّة الذَّكِيَّة مِنْ مَنْظومَة إلْسُو... ';
+const ENGLISH_RADIO_INTRO =
+  'Welcome to the Smart Agricultural Bulletin from ELSO... ';
+
+/**
+ * Light, accurate diacritics (تشكيل خفيف) strictly on key agricultural and radio broadcast
+ * vocabulary so neural TTS voices articulate them crisply with natural flow.
+ */
+const ARABIC_DIACRITIC_RULES: Array<[RegExp, string]> = [
+  [/(?<![\p{L}])إلسو(?![\p{L}])/gu, 'إلْسُو'],
+  [/(?<![\p{L}])منظومة(?![\p{L}])/gu, 'مَنْظومَة'],
+  [/(?<![\p{L}])النشرة الزراعية(?![\p{L}])/gu, 'النَّشْرَة الزِّراعِيَّة'],
+  [/(?<![\p{L}])النشرة(?![\p{L}])/gu, 'النَّشْرَة'],
+  [/(?<![\p{L}])المحاصيل(?![\p{L}])/gu, 'المَحاصيل'],
+  [/(?<![\p{L}])الموسم(?![\p{L}])/gu, 'المَوْسِم'],
+  [/(?<![\p{L}])موسم الذروة(?![\p{L}])/gu, 'مَوْسِم الذَّرْوَة'],
+  [/(?<![\p{L}])مراكز الفرز(?![\p{L}])/gu, 'مَراكِز الفَرْز'],
+  [/(?<![\p{L}])المحافظات(?![\p{L}])/gu, 'المُحافَظات'],
+  [/(?<![\p{L}])الطقس(?![\p{L}])/gu, 'الطَّقْس'],
+  [/(?<![\p{L}])الرطوبة(?![\p{L}])/gu, 'الرُّطوبَة'],
+  [/(?<![\p{L}])الصقيع(?![\p{L}])/gu, 'الصَّقيع'],
+  [/(?<![\p{L}])الأمطار(?![\p{L}])/gu, 'الأمْطار'],
+  [/(?<![\p{L}])الحرارة(?![\p{L}])/gu, 'الحَرارَة'],
+  [/(?<![\p{L}])الرياح(?![\p{L}])/gu, 'الرِّياح'],
+  [/(?<![\p{L}])الأسعار(?![\p{L}])/gu, 'الأسْعار'],
+  [/(?<![\p{L}])تحديث(?![\p{L}])/gu, 'تَحْديث'],
+  [/(?<![\p{L}])مباشرة(?![\p{L}])/gu, 'مُباشَرَة'],
+  [/(?<![\p{L}])ليرة سورية(?![\p{L}])/gu, 'ليرَة سورِيَّة'],
+];
+
+function applyLightArabicDiacritics(text: string): string {
+  let result = text;
+  for (const [pattern, replacement] of ARABIC_DIACRITIC_RULES) {
+    result = result.replace(pattern, replacement);
+  }
+  return result;
+}
+
 /**
  * Formats Arabic news/weather/market text specifically for Neural Radio Broadcaster TTS:
  * - Strips visual symbols (#, —, –, ·, •, |, *, _, emojis, brackets)
  * - Expands currencies, units, and abbreviations into natural spoken Arabic words
  * - Converts numbers (including negative temperatures & decimals) to clear Arabic words
- * - Keeps punctuation paced naturally for warm broadcast cadence
+ * - Adds light diacritics on key terms and keeps gentle pauses (`،`, `...`, `.`)
+ * - Optionally opens with the ELSO Smart Agricultural Bulletin radio greeting
  */
-export function prepareArabicBroadcastText(rawText: string): string {
+export function prepareArabicBroadcastText(
+  rawText: string,
+  options?: BroadcastFormatOptions
+): string {
   if (!rawText) return '';
 
   let text = rawText
@@ -162,8 +213,8 @@ export function prepareArabicBroadcastText(rawText: string): string {
     .replace(/[#*_~`<>^{}\[\]\\]/g, ' ')
     // Replace smart parentheses with soft commas
     .replace(/[()]/g, ' ')
-    // Replace Arabic/English ellipsis variations
-    .replace(/\.{2,}/g, '، ')
+    // Normalize ellipsis into expressive three-dot broadcast breathing pause
+    .replace(/\.{2,}/g, ' __ELLIPSIS__ ')
     // Common platform acronyms & brands
     .replace(/\bELSO\b/gi, 'إلسو')
     .replace(/\bB2B\b/gi, 'للشركات والتجار')
@@ -201,12 +252,32 @@ export function prepareArabicBroadcastText(rawText: string): string {
     .replace(/,\s*,+/g, '، ')
     .replace(/\s+([،.!؟])/g, '$1')
     .replace(/([،.!؟])(?=[^\s،.!؟])/g, '$1 ')
+    .replace(/\s*__ELLIPSIS__\s*/g, '... ')
+    .replace(/(?:\.\.\.\s*){2,}/g, '... ')
     .replace(/\s+/g, ' ')
     .trim();
 
+  if (!text) return '';
+
+  text = applyLightArabicDiacritics(text);
+
+  const shouldPrependIntro =
+    options?.includeIntro === true &&
+    text.length >= 25 &&
+    !ARABIC_GREETING_PREFIX_RE.test(text);
+
+  if (shouldPrependIntro) {
+    text = `${ARABIC_RADIO_INTRO}${text}`;
+  }
+
+  // Ensure a clean finishing pause at the end of the broadcast script
+  if (!/[.؟!]$/.test(text)) {
+    text = `${text}.`;
+  }
+
   // Cap softly at word boundary if very long so server responds rapidly
-  if (text.length > 1150) {
-    const sliced = text.slice(0, 1150);
+  if (text.length > 1380) {
+    const sliced = text.slice(0, 1380);
     const lastEnd = Math.max(sliced.lastIndexOf('.'), sliced.lastIndexOf('،'), sliced.lastIndexOf(' '));
     text = (lastEnd > 400 ? sliced.slice(0, lastEnd) : sliced).trim();
   }
@@ -222,7 +293,10 @@ export function detectBroadcastLang(text: string, hint?: 'ar' | 'en'): 'ar' | 'e
 /**
  * Formats English economic/weather/market text for global Neural Radio Broadcaster TTS.
  */
-export function prepareEnglishBroadcastText(rawText: string): string {
+export function prepareEnglishBroadcastText(
+  rawText: string,
+  options?: BroadcastFormatOptions
+): string {
   if (!rawText) return '';
 
   let text = rawText
@@ -231,7 +305,7 @@ export function prepareEnglishBroadcastText(rawText: string): string {
     .replace(/[·•|]+/g, ', ')
     .replace(/[#*_~`<>^{}\[\]\\]/g, ' ')
     .replace(/[()]/g, ' ')
-    .replace(/\.{2,}/g, ', ')
+    .replace(/\.{2,}/g, ' __ELLIPSIS__ ')
     .replace(/\bELSO\b/gi, 'Elso')
     .replace(/\bB2B\b/gi, 'B-to-B')
     .replace(/\bQ1\s*2027\b/gi, 'the first quarter of 2027')
@@ -253,11 +327,28 @@ export function prepareEnglishBroadcastText(rawText: string): string {
     .replace(/,\s*,+/g, ', ')
     .replace(/\s+([,.!?])/g, '$1')
     .replace(/([,.!?])(?=[^\s,.!?])/g, '$1 ')
+    .replace(/\s*__ELLIPSIS__\s*/g, '... ')
+    .replace(/(?:\.\.\.\s*){2,}/g, '... ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (text.length > 1150) {
-    const sliced = text.slice(0, 1150);
+  if (!text) return '';
+
+  const shouldPrependIntro =
+    options?.includeIntro === true &&
+    text.length >= 25 &&
+    !ENGLISH_GREETING_PREFIX_RE.test(text);
+
+  if (shouldPrependIntro) {
+    text = `${ENGLISH_RADIO_INTRO}${text}`;
+  }
+
+  if (!/[.!?]$/.test(text)) {
+    text = `${text}.`;
+  }
+
+  if (text.length > 1380) {
+    const sliced = text.slice(0, 1380);
     const lastEnd = Math.max(sliced.lastIndexOf('.'), sliced.lastIndexOf(','), sliced.lastIndexOf(' '));
     text = (lastEnd > 400 ? sliced.slice(0, lastEnd) : sliced).trim();
   }
@@ -265,9 +356,13 @@ export function prepareEnglishBroadcastText(rawText: string): string {
   return text;
 }
 
-export function prepareBroadcastText(rawText: string, lang?: 'ar' | 'en'): string {
+export function prepareBroadcastText(
+  rawText: string,
+  lang?: 'ar' | 'en',
+  options?: BroadcastFormatOptions
+): string {
   const resolved = detectBroadcastLang(rawText, lang);
   return resolved === 'en'
-    ? prepareEnglishBroadcastText(rawText)
-    : prepareArabicBroadcastText(rawText);
+    ? prepareEnglishBroadcastText(rawText, options)
+    : prepareArabicBroadcastText(rawText, options);
 }
