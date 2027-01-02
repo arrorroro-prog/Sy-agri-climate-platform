@@ -164,11 +164,13 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
         }
         return;
       }
+      const rollingStartYear = new Date().getFullYear() - 5;
       try {
         const { data, error } = await supabase
           .from('climate_forecasts')
           .select('target_date, precip_sum')
           .eq('governorate', selectedGov.nameEn)
+          .gte('target_date', `${rollingStartYear}-01-01`)
           .order('target_date', { ascending: true })
           .limit(4000);
         if (cancelled) return;
@@ -322,13 +324,17 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
       dayMap.set(mmdd, arr);
     }
 
-    // Prefer prior years, else include any saved years matching the window
-    let matchedYearEntries = Array.from(byYearDay.entries()).filter(
-      ([yr]) => !forecastYearsSet.has(yr)
+    const currentYear = new Date().getFullYear();
+    const rollingStartYear = currentYear - 5;
+    const rollingEndYear = currentYear - 1;
+
+    // Strictly use baseline years within the rolling 5-year window [currentYear-5 .. currentYear-1]
+    const matchedYearEntries = Array.from(byYearDay.entries()).filter(
+      ([yr]) =>
+        yr >= rollingStartYear &&
+        yr <= rollingEndYear &&
+        !forecastYearsSet.has(yr)
     );
-    if (matchedYearEntries.length === 0) {
-      matchedYearEntries = Array.from(byYearDay.entries());
-    }
 
     let baselineCumulativeRain: number | null = null;
     let rainDeviationPct: number | null = null;
@@ -370,7 +376,7 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
       deficit: Number((d.et0Mm - d.rainMm).toFixed(2)),
     }));
 
-    // 6) December 12-18 Rainfall totals for 2021..2025 (from Supabase) + 2026 Current (from Forecast)
+    // 6) December 12-18 Rainfall totals for dynamic rolling 5-year window [currentYear-5..currentYear-1] vs currentYear
     const decTargetMmDd = new Set([
       '12-12',
       '12-13',
@@ -388,6 +394,7 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
       const val = Number(row.precip_sum);
       if (!Number.isFinite(val)) continue;
       const year = Number(row.target_date.slice(0, 4));
+      if (!Number.isFinite(year) || year < rollingStartYear || year > rollingEndYear) continue;
       let dayMap = decByYearDay.get(year);
       if (!dayMap) {
         dayMap = new Map<string, number[]>();
@@ -398,7 +405,10 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
       dayMap.set(mmdd, arr);
     }
 
-    const decBaselineYears = [2021, 2022, 2023, 2024, 2025];
+    const decBaselineYears = Array.from(
+      { length: 5 },
+      (_, idx) => rollingStartYear + idx
+    );
     const decBaselineBars = decBaselineYears.map((yr) => {
       const dayMap = decByYearDay.get(yr);
       if (!dayMap || dayMap.size === 0) {
@@ -416,17 +426,17 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
       };
     });
 
-    const dec2026Bars = forecast.filter((d) => decTargetMmDd.has(d.date.slice(5, 10)));
-    const dec2026Rain =
-      dec2026Bars.length > 0
-        ? Number(dec2026Bars.reduce((s, d) => s + d.rainMm, 0).toFixed(1))
+    const decCurrentBars = forecast.filter((d) => decTargetMmDd.has(d.date.slice(5, 10)));
+    const decCurrentRain =
+      decCurrentBars.length > 0
+        ? Number(decCurrentBars.reduce((s, d) => s + d.rainMm, 0).toFixed(1))
         : cumulativeForecastRain;
 
     const decemberPeriodBars = [
       ...decBaselineBars,
       {
-        year: 2026,
-        rainMm: dec2026Rain,
+        year: currentYear,
+        rainMm: decCurrentRain,
         hasData: forecast.length > 0,
         isCurrent: true,
       },
@@ -2275,22 +2285,30 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
               })()}
             </div>
 
-            {/* Bar Chart 2: Period Rainfall Total (Dec 12-18) 2021..2025 vs 2026 Current */}
+            {/* Bar Chart 2: Period Rainfall Total (Dec 12-18) rolling 5-year baseline vs current year */}
             <div className="p-5 rounded-2xl bg-white border border-[#1B3B2B]/10 shadow-[0_6px_22px_rgba(27,59,43,0.06)] hover:shadow-[0_10px_28px_rgba(27,59,43,0.09)] transition-shadow flex flex-col justify-between">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                 <div>
                   <h3 className="text-xs sm:text-sm font-extrabold text-[#1B3B2B] flex items-center gap-1.5">
                     <CloudRain className="w-4 h-4 text-emerald-700 shrink-0" />
                     <span>
-                      {isAr
-                        ? 'مجموع أمطار الفترة (12-12 إلى 12-18): 2021–2025 مقابل 2026'
-                        : 'Dec 12–18 Rainfall Total: 2021–2025 vs 2026 Current'}
+                      {(() => {
+                        const cy = new Date().getFullYear();
+                        const sy = cy - 5;
+                        const ey = cy - 1;
+                        return isAr
+                          ? `مجموع أمطار الفترة (12-12 إلى 12-18): ${sy}–${ey} مقابل ${cy}`
+                          : `Dec 12–18 Rainfall Total: ${sy}–${ey} vs ${cy} Current`;
+                      })()}
                     </span>
                   </h3>
                   <p className="text-[11px] text-[#052E1C]/65 mt-0.5">
-                    {isAr
-                      ? 'مقارنة مرجع السنوات الخمس المحفوظة في Supabase مع التوقع الحالي لعام 2026'
-                      : '5-year Supabase historical reference vs current 2026 forecast'}
+                    {(() => {
+                      const cy = new Date().getFullYear();
+                      return isAr
+                        ? `مقارنة مرجع السنوات الخمس (${cy - 5}–${cy - 1}) المحفوظة في Supabase مع التوقع الحالي لعام ${cy}`
+                        : `5-year rolling Supabase reference (${cy - 5}–${cy - 1}) vs current ${cy} forecast`;
+                    })()}
                   </p>
                 </div>
                 <span className="text-[11px] font-mono-tabular font-bold text-[#052E1C]/75">
@@ -2301,9 +2319,14 @@ export const ClimateForecastHeader: React.FC<ClimateForecastHeaderProps> = ({
               {userRole === 'admin' && !agriRiskIndicators.hasSyncedDecBaseline && !rainBaselineLoading && (
                 <div className="mb-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    {isAr
-                      ? 'تنبيه: بيانات 2021–2025 غير مزامنة بعد (تظهر بقيمة 0) — اضغط "مزامنة مرجع ديسمبر (5 سنوات)" في قسم الأرشيف التاريخي بالأسفل.'
-                      : 'Notice: 2021–2025 baseline not synced yet (shown as 0) — click "Sync Dec Baseline (5Y)" in Historical Archive below.'}
+                    {(() => {
+                      const cy = new Date().getFullYear();
+                      const sy = cy - 5;
+                      const ey = cy - 1;
+                      return isAr
+                        ? `تنبيه: بيانات ${sy}–${ey} غير مزامنة بعد (تظهر بقيمة 0) — اضغط "مزامنة مرجع ديسمبر (${sy}–${ey})" في قسم الأرشيف التاريخي بالأسفل.`
+                        : `Notice: ${sy}–${ey} baseline not synced yet (shown as 0) — click "Sync Dec Baseline (${sy}–${ey})" in Historical Archive below.`;
+                    })()}
                   </span>
                   <button
                     type="button"

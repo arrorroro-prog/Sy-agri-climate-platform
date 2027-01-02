@@ -69,6 +69,14 @@ function formatDateOffset(daysOffset: number): string {
   return `${year}-${month}-${day}`;
 }
 
+function getRollingFiveYearWindow(referenceDate = new Date()) {
+  const currentYear = referenceDate.getFullYear();
+  const startYear = currentYear - 5;
+  const endYear = currentYear - 1;
+  const baselineYears = Array.from({ length: 5 }, (_, idx) => startYear + idx);
+  return { currentYear, startYear, endYear, baselineYears };
+}
+
 export const DataHubSection: React.FC<DataHubSectionProps> = ({
   lang,
   config,
@@ -122,6 +130,9 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
   >('tempMax');
   const [hoveredCompIdx, setHoveredCompIdx] = useState<number | null>(null);
 
+  const [yearlySourceMode, setYearlySourceMode] = useState<'summary' | 'merged' | 'forecasts'>('summary');
+  const rollingWindow = getRollingFiveYearWindow();
+
   const fetchYearlySummaries = async () => {
     setYearlyLoading(true);
     setYearlyError(null);
@@ -133,16 +144,141 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
       setYearlyLoading(false);
       return;
     }
+    const { currentYear, startYear } = getRollingFiveYearWindow();
+    const minDate = `${startYear}-01-01`;
+    const maxDate = `${currentYear}-12-31`;
     try {
-      const { data, error } = await supabase
-        .from('climate_yearly_summary')
-        .select('*')
-        .limit(50);
-      if (error) {
-        setYearlyError(extractSupabaseError(error));
+      const [summaryRes, forecastRes] = await Promise.all([
+        supabase
+          .from('climate_yearly_summary')
+          .select('*')
+          .gte('year', startYear)
+          .lte('year', currentYear)
+          .order('year', { ascending: false })
+          .limit(100),
+        supabase
+          .from('climate_forecasts')
+          .select('governorate,target_date,temp_max,temp_min,precip_sum')
+          .gte('target_date', minDate)
+          .lte('target_date', maxDate)
+          .order('target_date', { ascending: false })
+          .limit(5000),
+      ]);
+
+      const mergedByKey = new Map<string, Record<string, unknown>>();
+      const summaryRows = (!summaryRes.error && Array.isArray(summaryRes.data)
+        ? (summaryRes.data as Record<string, unknown>[])
+        : []);
+      const forecastRows = (!forecastRes.error && Array.isArray(forecastRes.data)
+        ? (forecastRes.data as Record<string, unknown>[])
+        : []);
+
+      // 1) Seed with rows from public.climate_yearly_summary within the dynamic rolling window [startYear..currentYear]
+      summaryRows.forEach((row) => {
+        const gov = String(row.governorate ?? '').trim();
+        const year = Number(row.year);
+        if (!gov || !Number.isFinite(year) || year < startYear || year > currentYear) return;
+        mergedByKey.set(`${gov}::${year}`, {
+          governorate: gov,
+          year,
+          days_count: row.days_count ?? null,
+          avg_temp_max:
+            row.avg_temp_max !== null && row.avg_temp_max !== undefined
+              ? Number(row.avg_temp_max)
+              : null,
+          avg_temp_min:
+            row.avg_temp_min !== null && row.avg_temp_min !== undefined
+              ? Number(row.avg_temp_min)
+              : null,
+          total_precip_sum:
+            row.total_precip_sum !== null && row.total_precip_sum !== undefined
+              ? Number(row.total_precip_sum)
+              : null,
+        });
+      });
+
+      // 2) Compute live annual summaries directly from public.climate_forecasts within [startYear..currentYear]
+      const aggMap = new Map<
+        string,
+        {
+          governorate: string;
+          year: number;
+          count: number;
+          sumMax: number;
+          countMax: number;
+          sumMin: number;
+          countMin: number;
+          sumPrecip: number;
+        }
+      >();
+      forecastRows.forEach((row) => {
+        const gov = String(row.governorate ?? '').trim();
+        const dateStr = String(row.target_date ?? '').trim();
+        const year = Number(dateStr.slice(0, 4));
+        if (!gov || !Number.isFinite(year) || year < startYear || year > currentYear) return;
+        const key = `${gov}::${year}`;
+        const acc = aggMap.get(key) || {
+          governorate: gov,
+          year,
+          count: 0,
+          sumMax: 0,
+          countMax: 0,
+          sumMin: 0,
+          countMin: 0,
+          sumPrecip: 0,
+        };
+        acc.count += 1;
+        const tMax = row.temp_max !== null && row.temp_max !== undefined ? Number(row.temp_max) : NaN;
+        const tMin = row.temp_min !== null && row.temp_min !== undefined ? Number(row.temp_min) : NaN;
+        const precip =
+          row.precip_sum !== null && row.precip_sum !== undefined ? Number(row.precip_sum) : NaN;
+        if (Number.isFinite(tMax)) {
+          acc.sumMax += tMax;
+          acc.countMax += 1;
+        }
+        if (Number.isFinite(tMin)) {
+          acc.sumMin += tMin;
+          acc.countMin += 1;
+        }
+        if (Number.isFinite(precip)) {
+          acc.sumPrecip += precip;
+        }
+        aggMap.set(key, acc);
+      });
+
+      aggMap.forEach((acc, key) => {
+        mergedByKey.set(key, {
+          governorate: acc.governorate,
+          year: acc.year,
+          days_count: acc.count,
+          avg_temp_max: acc.countMax > 0 ? acc.sumMax / acc.countMax : null,
+          avg_temp_min: acc.countMin > 0 ? acc.sumMin / acc.countMin : null,
+          total_precip_sum: acc.sumPrecip,
+        });
+      });
+
+      if (summaryRes.error && forecastRes.error) {
+        setYearlyError(extractSupabaseError(summaryRes.error));
+        setYearlySummaries([]);
         return;
       }
-      setYearlySummaries((data as Record<string, unknown>[]) || []);
+
+      if (summaryRes.error && aggMap.size > 0) {
+        setYearlySourceMode('forecasts');
+      } else if (aggMap.size > 0 && summaryRows.length > 0) {
+        setYearlySourceMode('merged');
+      } else if (aggMap.size > 0) {
+        setYearlySourceMode('forecasts');
+      } else {
+        setYearlySourceMode('summary');
+      }
+
+      const sorted = Array.from(mergedByKey.values()).sort((a, b) => {
+        const yearDiff = Number(b.year) - Number(a.year);
+        if (yearDiff !== 0) return yearDiff;
+        return String(a.governorate).localeCompare(String(b.governorate));
+      });
+      setYearlySummaries(sorted);
     } catch (err) {
       setYearlyError(extractSupabaseError(err));
     } finally {
@@ -162,11 +298,14 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
       setBaselineLoading(false);
       return;
     }
+    const { startYear, endYear } = getRollingFiveYearWindow();
     try {
       const { data, error } = await supabase
         .from('climate_forecasts')
         .select('*')
         .eq('governorate', govNameEn)
+        .gte('target_date', `${startYear}-01-01`)
+        .lte('target_date', `${endYear}-12-31`)
         .order('target_date', { ascending: true })
         .limit(4000);
       if (error) {
@@ -307,7 +446,7 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
 
   const handleSyncDecemberBaseline = async () => {
     if (!isAdmin) return;
-    const years = [2021, 2022, 2023, 2024, 2025];
+    const { startYear, endYear, baselineYears: years } = getRollingFiveYearWindow();
     const targetGov = selectedArchiveGov;
     setSyncingDecBaseline(true);
     setSyncingDecYear(null);
@@ -362,8 +501,8 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
       setSupabaseFeedback({
         type: 'ok',
         msg: isAr
-          ? `تمت مزامنة ${rows.length} صفاً لمرجع ديسمبر (2021–2025، من 12-12 إلى 12-18) لمحافظة ${targetGov.nameAr} في Supabase وتحديث مؤشرات المخاطر الزراعية.`
-          : `Synced ${rows.length} rows for Dec baseline (2021–2025, 12-12 to 12-18) for ${targetGov.nameEn} to Supabase and refreshed Risk Indicators.`,
+          ? `تمت مزامنة ${rows.length} صفاً لمرجع ديسمبر (${startYear}–${endYear}، من 12-12 إلى 12-18) لمحافظة ${targetGov.nameAr} في Supabase وتحديث مؤشرات المخاطر الزراعية.`
+          : `Synced ${rows.length} rows for Dec baseline (${startYear}–${endYear}, 12-12 to 12-18) for ${targetGov.nameEn} to Supabase and refreshed Risk Indicators.`,
       });
       void fetchYearlySummaries();
       void fetchFiveYearBaseline(targetGov.nameEn);
@@ -604,16 +743,19 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
     };
     const colName = fieldMap[comparisonMetric];
 
-    // Index baseline rows by calendar MM-DD -> year -> numeric values
+    const { startYear, endYear } = getRollingFiveYearWindow();
+
+    // Index baseline rows strictly within the dynamic 5-year rolling window [currentYear-5 .. currentYear-1]
     const byMmDd = new Map<string, Map<number, number[]>>();
     for (const r of baselineRows) {
       const tDate = typeof r.target_date === 'string' ? r.target_date.slice(0, 10) : '';
       if (tDate.length < 10) continue;
+      const year = Number(tDate.slice(0, 4));
+      if (!Number.isFinite(year) || year < startYear || year > endYear) continue;
       const rawVal = r[colName];
       const numVal = typeof rawVal === 'number' ? rawVal : Number(rawVal);
       if (!Number.isFinite(numVal)) continue;
 
-      const year = Number(tDate.slice(0, 4));
       const mmdd = tDate.slice(5, 10);
       let yearMap = byMmDd.get(mmdd);
       if (!yearMap) {
@@ -646,22 +788,10 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
         return { date: d.date, current, avg5y: null, yearsUsed: 0 };
       }
 
-      // Prefer the 5 preceding years [curYear-5 .. curYear-1]; fallback to up to 5 most recent prior years
-      let candidateYears = Array.from(yearMap.keys())
-        .filter((y) => y < curYear && y >= curYear - 5)
+      // Strictly use the rolling 5-year baseline [currentYear-5 .. currentYear-1], excluding self-year
+      const candidateYears = Array.from(yearMap.keys())
+        .filter((y) => y >= startYear && y <= endYear && y !== curYear)
         .sort((a, b) => b - a);
-      if (candidateYears.length === 0) {
-        candidateYears = Array.from(yearMap.keys())
-          .filter((y) => y < curYear)
-          .sort((a, b) => b - a)
-          .slice(0, 5);
-      }
-      if (candidateYears.length === 0) {
-        candidateYears = Array.from(yearMap.keys())
-          .filter((y) => y !== curYear)
-          .sort((a, b) => b - a)
-          .slice(0, 5);
-      }
 
       if (candidateYears.length === 0) {
         return { date: d.date, current, avg5y: null, yearsUsed: 0 };
@@ -1233,22 +1363,22 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                           <TrendingUp className="w-4 h-4" />
                           <span>
                             {isAr
-                              ? 'منحنى المقارنة: المؤشر اليومي الحالي مقابل متوسط 5 سنوات (Supabase)'
-                              : 'Comparison Curve: Current Daily vs 5-Year Average (Supabase)'}
+                              ? `منحنى المقارنة: المؤشر اليومي الحالي (${rollingWindow.currentYear}) مقابل متوسط 5 سنوات (${rollingWindow.startYear}–${rollingWindow.endYear})`
+                              : `Comparison Curve: Current Daily (${rollingWindow.currentYear}) vs 5-Year Average (${rollingWindow.startYear}–${rollingWindow.endYear})`}
                           </span>
                         </div>
                         <p className="text-[11px] text-[#052E1C]/65 mt-0.5">
                           {baselineLoading
                             ? isAr
-                              ? 'جاري حساب متوسط نفس الفترة من السنوات الخمس المحفوظة في Supabase...'
-                              : 'Computing 5-year same-period baseline from Supabase...'
+                              ? `جاري حساب متوسط نفس الفترة من النافذة المتحركة (${rollingWindow.startYear}–${rollingWindow.endYear}) في Supabase...`
+                              : `Computing 5-year rolling baseline (${rollingWindow.startYear}–${rollingWindow.endYear}) from Supabase...`
                             : comparisonData.matchedYears.length > 0
                               ? isAr
-                                ? `السنوات المطابقة لنفس الفترة: ${comparisonData.matchedYears.join('، ')}`
-                                : `Matched baseline years: ${comparisonData.matchedYears.join(', ')}`
+                                ? `السنوات المطابقة ضمن المرجع (${rollingWindow.startYear}–${rollingWindow.endYear}): ${comparisonData.matchedYears.join('، ')}`
+                                : `Matched years within rolling window (${rollingWindow.startYear}–${rollingWindow.endYear}): ${comparisonData.matchedYears.join(', ')}`
                               : isAr
-                                ? 'لا توجد سجلات محفوظة لنفس الفترة في السنوات الخمس لـ ' + selectedArchiveGov.nameAr + ' بعد.'
-                                : `No 5-year same-period records saved in Supabase for ${selectedArchiveGov.nameEn} yet.`}
+                                ? `لا توجد سجلات محفوظة لنفس الفترة ضمن (${rollingWindow.startYear}–${rollingWindow.endYear}) لـ ${selectedArchiveGov.nameAr} بعد.`
+                                : `No same-period records within (${rollingWindow.startYear}–${rollingWindow.endYear}) saved in Supabase for ${selectedArchiveGov.nameEn} yet.`}
                         </p>
                       </div>
 
@@ -1529,13 +1659,13 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
                               ? isAr
                                 ? syncingDecYear
                                   ? `جاري المزامنة (${syncingDecYear})...`
-                                  : 'جاري المزامنة (2021–2025)...'
+                                  : `جاري المزامنة (${rollingWindow.startYear}–${rollingWindow.endYear})...`
                                 : syncingDecYear
                                   ? `Syncing (${syncingDecYear})...`
-                                  : 'Sync Dec Baseline (5Y)'
+                                  : `Sync Dec Baseline (${rollingWindow.startYear}–${rollingWindow.endYear})`
                               : isAr
-                                ? 'مزامنة مرجع ديسمبر (5 سنوات)'
-                                : 'Sync Dec Baseline (5Y)'}
+                                ? `مزامنة مرجع ديسمبر (${rollingWindow.startYear}–${rollingWindow.endYear})`
+                                : `Sync Dec Baseline (${rollingWindow.startYear}–${rollingWindow.endYear})`}
                           </span>
                         </button>
                       </>
@@ -1807,19 +1937,30 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
           </div>
         </div>
 
-        {/* Saved Yearly Summaries from Supabase (public.climate_yearly_summary) */}
+        {/* Saved Yearly Summaries from Supabase (climate_yearly_summary + live climate_forecasts) */}
         <div className="mt-6 bg-white border border-[#052E1C]/10 rounded-2xl p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 mb-0.5">
                 <Database className="w-4 h-4" />
-                <span>Supabase · public.climate_yearly_summary</span>
+                <span>
+                  {yearlySourceMode === 'merged'
+                    ? 'Supabase · climate_yearly_summary + climate_forecasts'
+                    : yearlySourceMode === 'forecasts'
+                      ? 'Supabase · climate_forecasts (Live Aggregate)'
+                      : 'Supabase · public.climate_yearly_summary'}
+                </span>
               </div>
               <h3 className="text-lg font-extrabold text-[#052E1C]">
                 {isAr
                   ? 'الملخصات السنوية المناخية المحفوظة'
                   : 'Saved Yearly Climate Summaries'}
               </h3>
+              <p className="text-[11px] text-[#052E1C]/65 mt-0.5">
+                {isAr
+                  ? `النافذة الزمنية المتحركة لآخر 5 سنوات: ${rollingWindow.startYear}–${rollingWindow.endYear} + سنة المقارنة الحالية ${rollingWindow.currentYear} (السنوات الأقدم محفوظة في الأرشيف فقط).`
+                  : `5-Year Rolling Window: ${rollingWindow.startYear}–${rollingWindow.endYear} + current comparison year ${rollingWindow.currentYear} (older years remain archived in Supabase).`}
+              </p>
             </div>
 
             <button
@@ -1853,45 +1994,71 @@ export const DataHubSection: React.FC<DataHubSectionProps> = ({
           ) : yearlySummaries.length === 0 ? (
             <div className="p-5 rounded-xl bg-[#FBF9F5] border border-[#052E1C]/10 text-xs text-[#052E1C]/70">
               {isAr
-                ? 'لا توجد ملخصات سنوية معروضة حالياً في public.climate_yearly_summary. استخدم زر "حفظ في Supabase" لإرسال بيانات المحافظة أعلاه.'
-                : 'No yearly summaries found in public.climate_yearly_summary yet. Use "Save to Supabase" above to insert forecast/archive records.'}
+                ? 'لا توجد ملخصات سنوية معروضة حالياً. استخدم زر "حفظ في Supabase" لإرسال بيانات المحافظة أعلاه.'
+                : 'No yearly summaries found yet. Use "Save to Supabase" above to insert forecast/archive records.'}
             </div>
           ) : (
             <div className="overflow-x-auto border border-[#052E1C]/10 rounded-xl">
               <table className="w-full text-start border-collapse text-xs sm:text-sm">
                 <thead className="bg-[#FBF9F5] border-b border-[#052E1C]/15 text-[#052E1C]/75">
                   <tr>
-                    {Object.keys(yearlySummaries[0]).map((col) => (
-                      <th key={col} className="py-2.5 px-3 text-start font-bold whitespace-nowrap">
-                        {col}
+                    {[
+                      { key: 'governorate', ar: 'المحافظة', en: 'Governorate' },
+                      { key: 'year', ar: 'السنة', en: 'Year' },
+                      { key: 'days_count', ar: 'عدد الأيام المسجلة', en: 'Recorded Days' },
+                      { key: 'avg_temp_max', ar: 'متوسط العظمى (°م)', en: 'Avg Max (°C)' },
+                      { key: 'avg_temp_min', ar: 'متوسط الصغرى (°م)', en: 'Avg Min (°C)' },
+                      { key: 'total_precip_sum', ar: 'إجمالي الأمطار (ملم)', en: 'Total Rain (mm)' },
+                    ].map((col) => (
+                      <th key={col.key} className="py-2.5 px-3 text-start font-bold whitespace-nowrap">
+                        {isAr ? col.ar : col.en}
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#052E1C]/10">
-                  {yearlySummaries.map((row, idx) => (
-                    <tr key={idx} className="hover:bg-[#FBF9F5]">
-                      {Object.keys(yearlySummaries[0]).map((col) => {
-                        const val = row[col];
-                        const formatted =
-                          typeof val === 'number'
-                            ? Number.isInteger(val)
-                              ? String(val)
-                              : val.toFixed(2)
-                            : val === null || val === undefined
-                              ? '—'
-                              : String(val);
-                        return (
-                          <td
-                            key={col}
-                            className="py-2 px-3 font-mono-tabular text-[#052E1C] whitespace-nowrap"
-                          >
-                            {formatted}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
+                  {yearlySummaries.map((row, idx) => {
+                    const govEn = String(row.governorate ?? '');
+                    const matchedGov = ARCHIVE_GOVERNORATES.find(
+                      (g) => g.nameEn.toLowerCase() === govEn.toLowerCase()
+                    );
+                    const govLabel = isAr && matchedGov ? matchedGov.nameAr : govEn || '—';
+                    const formatNum = (val: unknown, decimals = 1) =>
+                      typeof val === 'number' && Number.isFinite(val)
+                        ? Number.isInteger(val)
+                          ? String(val)
+                          : val.toFixed(decimals)
+                        : '—';
+                    return (
+                      <tr key={`${govEn}-${String(row.year)}-${idx}`} className="hover:bg-[#FBF9F5]">
+                        <td className="py-2 px-3 font-bold text-[#052E1C] whitespace-nowrap">
+                          {govLabel}
+                        </td>
+                        <td className="py-2 px-3 font-mono-tabular font-bold text-[#052E1C] whitespace-nowrap">
+                          <span>
+                            {row.year !== null && row.year !== undefined ? String(row.year) : '—'}
+                          </span>
+                          {Number(row.year) === rollingWindow.currentYear && (
+                            <span className="ms-1.5 text-[10px] font-bold text-emerald-700">
+                              {isAr ? '(الحالية)' : '(Current)'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 font-mono-tabular text-[#052E1C]/80 whitespace-nowrap">
+                          {formatNum(row.days_count, 0)}
+                        </td>
+                        <td className="py-2 px-3 font-mono-tabular text-[#052E1C] whitespace-nowrap">
+                          {formatNum(row.avg_temp_max, 1)}
+                        </td>
+                        <td className="py-2 px-3 font-mono-tabular text-[#052E1C] whitespace-nowrap">
+                          {formatNum(row.avg_temp_min, 1)}
+                        </td>
+                        <td className="py-2 px-3 font-mono-tabular text-sky-800 font-semibold whitespace-nowrap">
+                          {formatNum(row.total_precip_sum, 1)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
