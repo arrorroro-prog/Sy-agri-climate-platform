@@ -118,6 +118,7 @@ interface DirectMarketSectionProps {
   lang: Language;
   user: User | null;
   isSuperAdmin: boolean;
+  isAdminMode?: boolean;
   approvedRole?: ApprovedRoleRecord | null;
   listings: MarketListingRecord[];
   dealActivity?: PublicDealActivityRecord[];
@@ -318,6 +319,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   lang,
   user,
   isSuperAdmin,
+  isAdminMode,
   approvedRole = null,
   listings,
   dealActivity = [],
@@ -337,8 +339,9 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   embedded = false,
 }) => {
   const isAr = lang === 'ar';
+  const effectiveAdminMode = Boolean(isAdminMode ?? isSuperAdmin);
   const isApprovedMerchant = approvedRole?.role === 'merchant';
-  const canPostMerchantDemand = isSuperAdmin || isApprovedMerchant;
+  const canPostMerchantDemand = effectiveAdminMode || isApprovedMerchant;
   const tts = useArabicTts();
   const marketBriefing = useGeminiAudioBriefing();
   const marketFemaleVoice = MARKET_FEMALE_VOICES[lang];
@@ -1405,7 +1408,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           : 'active');
     const isDealClosed = liveDealStatus === 'closed';
     const canManageListing =
-      isSuperAdmin || Boolean(user && item.ownerUid && item.ownerUid === user.uid);
+      effectiveAdminMode ||
+      Boolean(user?.uid && item.ownerUid && item.ownerUid === user.uid);
     const safeImg = getSafeImageSrc(item.imageDataUrl);
     const gradeText =
       !isDemand && item.qualityGrade === 'grade_2'
@@ -1451,6 +1455,46 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
               <span>{isAr ? 'عرض مميز ⭐' : 'Featured ⭐'}</span>
             </span>
             <span>{isAr ? 'في صدارة القائمة' : 'Top Spotlight'}</span>
+          </div>
+        )}
+
+        {/* Admin / Owner Top Action Bar — Prominent Blue Edit & Red Delete */}
+        {canManageListing && (
+          <div className="px-3 py-2 bg-slate-50 border-b border-[#052E1C]/12 flex items-center justify-between gap-2 z-20">
+            <span className="text-[11px] font-bold text-[#052E1C]/70 truncate">
+              {effectiveAdminMode
+                ? isAr
+                  ? 'تحكم الإدارة بالعرض'
+                  : 'Admin Controls'
+                : isAr
+                  ? 'إدارة عرضك'
+                  : 'Manage Offer'}
+            </span>
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => openEditListingModal(item)}
+                title={isAr ? 'تعديل العرض' : 'Edit listing'}
+                aria-label={isAr ? 'تعديل العرض' : 'Edit listing'}
+                className="h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-sm border border-blue-500 cursor-pointer transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? 'تعديل' : 'Edit'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteError('');
+                  setDeletingListing(item);
+                }}
+                title={isAr ? 'حذف العرض' : 'Delete listing'}
+                aria-label={isAr ? 'حذف العرض' : 'Delete listing'}
+                className="h-7 px-2.5 rounded-lg bg-red-600 hover:bg-red-700 active:bg-red-800 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-sm border border-red-500 cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? 'حذف' : 'Delete'}</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -1525,32 +1569,6 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                   <span>{gradeText}</span>
                 </span>
               ) : null}
-
-              {canManageListing && (
-                <div className="inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => openEditListingModal(item)}
-                    title={isAr ? 'تعديل العرض' : 'Edit listing'}
-                    aria-label={isAr ? 'تعديل العرض' : 'Edit listing'}
-                    className="w-7 h-7 rounded-lg bg-white/95 hover:bg-emerald-50 border border-[#052E1C]/20 text-[#052E1C] flex items-center justify-center shadow-xs cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDeleteError('');
-                      setDeletingListing(item);
-                    }}
-                    title={isAr ? 'حذف العرض' : 'Delete listing'}
-                    aria-label={isAr ? 'حذف العرض' : 'Delete listing'}
-                    className="w-7 h-7 rounded-lg bg-white/95 hover:bg-red-50 border border-red-300 text-red-700 flex items-center justify-center shadow-xs cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
             </div>
           </div>
         </div>
@@ -3119,7 +3137,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       <MarketPriceUpdateModal
         isOpen={priceModalOpen}
         lang={lang}
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={effectiveAdminMode}
         defaultGovId={govFilter}
         defaultCropId={
           ALL_SEASONAL_CROP_GROUPS.find((g) => g.id === trendGroupId)?.defaultCropId || 'citrus'

@@ -524,6 +524,12 @@ function MainPlatform() {
   const hasPortalStudies = Boolean(
     portalGrant && portalGrant.expiresAt > Date.now() && portalGrant.grantedTabs.includes('studies')
   );
+  const isPortalAdmin = Boolean(
+    portalGrant &&
+      portalGrant.expiresAt > Date.now() &&
+      portalGrant.category === 'admin'
+  );
+  const isMarketAdminMode = isSuperAdmin || isPortalAdmin;
 
   const canAccessClimate = hasPortalClimate || (Boolean(user) && isSuperAdmin);
 
@@ -3166,6 +3172,7 @@ function MainPlatform() {
                     lang={lang}
                     user={user}
                     isSuperAdmin={isSuperAdmin}
+                    isAdminMode={isMarketAdminMode}
                     approvedRole={approvedRole}
                     listings={marketListings}
                     dealActivity={publicDealActivity}
