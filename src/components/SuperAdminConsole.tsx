@@ -151,6 +151,7 @@ interface SuperAdminConsoleProps {
   usersLoading?: boolean;
   onRefreshUsers?: () => void;
   marketListings: MarketListingRecord[];
+  onListingsChanged?: () => void;
   referencePrices?: ReferencePriceRecord[];
   localPriceHistory?: MarketPriceHistoryEntry[];
   onSaveManualMarketPrice?: (entry: MarketPriceHistoryEntry, replaceEntryId?: string) => void;
@@ -230,6 +231,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
   usersLoading = false,
   onRefreshUsers,
   marketListings,
+  onListingsChanged,
   referencePrices = [],
   localPriceHistory = [],
   onSaveManualMarketPrice,
@@ -3649,6 +3651,7 @@ export const SuperAdminConsole: React.FC<SuperAdminConsoleProps> = ({
             exchangeRateSyp={dataHubConfig.exchangeRateSyp ?? 145}
             transportPartners={transportPartners}
             onSaveMarketPricesCsvUrl={handleSaveMarketPricesCsvUrl}
+            onListingsChanged={onListingsChanged}
             onStatusMessage={(msg) => setStatusMsg(msg)}
           />
         )}

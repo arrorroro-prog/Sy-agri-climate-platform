@@ -3320,6 +3320,7 @@ function MainPlatform() {
                       usersLoading={usersLoading}
                       onRefreshUsers={() => void handleRefreshRegisteredUsers()}
                       marketListings={allMarketListings}
+                      onListingsChanged={() => void refreshMarketListings()}
                       referencePrices={referencePrices}
                       localPriceHistory={localPriceHistory}
                       onSaveManualMarketPrice={handleSaveManualMarketPrice}

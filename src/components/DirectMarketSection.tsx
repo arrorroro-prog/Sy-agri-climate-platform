@@ -1460,8 +1460,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
 
         {/* Admin / Owner Top Action Bar — Prominent Blue Edit & Red Delete */}
         {canManageListing && (
-          <div className="px-3 py-2 bg-slate-50 border-b border-[#052E1C]/12 flex items-center justify-between gap-2 z-20">
-            <span className="text-[11px] font-bold text-[#052E1C]/70 truncate">
+          <div className="relative z-30 shrink-0 px-3 py-2 bg-slate-100 border-b border-[#052E1C]/15 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold text-[#052E1C]/80 truncate">
               {effectiveAdminMode
                 ? isAr
                   ? 'تحكم الإدارة بالعرض'

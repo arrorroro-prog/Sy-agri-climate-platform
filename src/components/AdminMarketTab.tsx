@@ -10,9 +10,11 @@ import {
   ExternalLink,
   FileSignature,
   FileSpreadsheet,
+  Loader2,
   MapPin,
   MessageCircle,
   Package,
+  Pencil,
   PhoneCall,
   Plus,
   Printer,
@@ -31,6 +33,7 @@ import {
   CropType,
   Language,
   MarketListingRecord,
+  MarketOfferStatus,
   MarketOrderRecord,
   MarketOrderStatus,
   MarketPriceCurrency,
@@ -112,6 +115,7 @@ interface AdminMarketTabProps {
   exchangeRateSyp?: number;
   transportPartners?: TransportPartnerOption[];
   onSaveMarketPricesCsvUrl?: (url: string) => Promise<void>;
+  onListingsChanged?: () => void;
   onStatusMessage: (msg: string) => void;
 }
 
@@ -121,6 +125,19 @@ function getSafeImageSrc(dataUrl?: string): string | null {
     return dataUrl;
   }
   return null;
+}
+
+function getEffectiveOfferStatus(item: MarketListingRecord): MarketOfferStatus {
+  if (
+    item.offerStatus === 'available' ||
+    item.offerStatus === 'negotiating' ||
+    item.offerStatus === 'closed'
+  ) {
+    return item.offerStatus;
+  }
+  if (item.dealStatus === 'closed') return 'closed';
+  if (item.dealStatus === 'in_progress') return 'negotiating';
+  return 'available';
 }
 
 export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
@@ -136,6 +153,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   exchangeRateSyp = 145,
   transportPartners = [],
   onSaveMarketPricesCsvUrl,
+  onListingsChanged,
   onStatusMessage,
 }) => {
   const isAr = lang === 'ar';
@@ -581,6 +599,16 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   const [priceError, setPriceError] = useState('');
   const [previewImg, setPreviewImg] = useState<{ src: string; title: string } | null>(null);
   const [busyListingId, setBusyListingId] = useState<string | null>(null);
+  const [editingListing, setEditingListing] = useState<MarketListingRecord | null>(null);
+  const [editPriceSyp, setEditPriceSyp] = useState('');
+  const [editQtyTons, setEditQtyTons] = useState('');
+  const [editGovId, setEditGovId] = useState('damascus');
+  const [editOfferStatus, setEditOfferStatus] = useState<MarketOfferStatus>('available');
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [deletingListing, setDeletingListing] = useState<MarketListingRecord | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const suggestedRegions = useMemo(() => getSuggestedRegions(priceGov), [priceGov]);
 
   const sortedListings = useMemo(() => {
@@ -731,6 +759,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
       await updateMarketListing(item.id, {
         isApproved: nextApproved,
       });
+      onListingsChanged?.();
       onStatusMessage(
         nextApproved
           ? isAr
@@ -759,6 +788,7 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
       await updateMarketListing(item.id, {
         isFeatured: nextFeatured,
       });
+      onListingsChanged?.();
       onStatusMessage(
         nextFeatured
           ? isAr
@@ -780,22 +810,83 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
     }
   };
 
-  const handleDeleteListing = async (item: MarketListingRecord) => {
-    setBusyListingId(item.id);
+  const openEditListingModal = (item: MarketListingRecord) => {
+    setEditError('');
+    setEditingListing(item);
+    setEditPriceSyp(
+      typeof item.pricePerKgSyp === 'number' && item.pricePerKgSyp > 0
+        ? String(item.pricePerKgSyp)
+        : ''
+    );
+    setEditQtyTons(String(item.quantityTons || 1));
+    setEditGovId(item.governorateId || 'damascus');
+    setEditOfferStatus(getEffectiveOfferStatus(item));
+  };
+
+  const handleSaveListingEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingListing) return;
+    setEditError('');
+    const parsedPrice = editPriceSyp.trim() ? Number(editPriceSyp.replace(/,/g, '')) : 0;
+    const parsedQty = Number(editQtyTons);
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+      setEditError(isAr ? 'يرجى إدخال كمية صالحة بالطن.' : 'Enter a valid quantity in tons.');
+      return;
+    }
+    if (editPriceSyp.trim() && (!Number.isFinite(parsedPrice) || parsedPrice <= 0)) {
+      setEditError(isAr ? 'يرجى إدخال سعر صالح أكبر من صفر.' : 'Enter a valid price greater than zero.');
+      return;
+    }
+    setEditSaving(true);
     try {
-      await deleteMarketListing(item.id);
+      await updateMarketListing(editingListing.id, {
+        pricePerKgSyp: parsedPrice > 0 ? Math.round(parsedPrice) : undefined,
+        quantityTons: Number(parsedQty.toFixed(2)),
+        quantityLabel: `${Number(parsedQty.toFixed(2))} ${isAr ? 'طن' : 'Tons'}`,
+        governorateId: editGovId,
+        offerStatus: editOfferStatus,
+      });
+      const seller = editingListing.sellerName;
+      setEditingListing(null);
+      onListingsChanged?.();
       onStatusMessage(
-        isAr ? `تم حذف عرض "${item.sellerName}" من Supabase.` : `Deleted "${item.sellerName}" from Supabase.`
+        isAr
+          ? `تم تعديل عرض "${seller}" وحفظه في Supabase.`
+          : `Updated "${seller}" in Supabase.`
       );
     } catch (error) {
       const parsed = extractSupabaseError(error);
+      setEditError(
+        isAr
+          ? `فشل التحديث (${parsed.code}): ${parsed.message}`
+          : `Update failed (${parsed.code}): ${parsed.message}`
+      );
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleConfirmDeleteListing = async () => {
+    if (!deletingListing) return;
+    setDeleteBusy(true);
+    setDeleteError('');
+    try {
+      await deleteMarketListing(deletingListing.id);
+      const seller = deletingListing.sellerName;
+      setDeletingListing(null);
+      onListingsChanged?.();
       onStatusMessage(
+        isAr ? `تم حذف عرض "${seller}" من Supabase.` : `Deleted "${seller}" from Supabase.`
+      );
+    } catch (error) {
+      const parsed = extractSupabaseError(error);
+      setDeleteError(
         isAr
           ? `فشل حذف العرض (${parsed.code}): ${parsed.message}`
           : `Failed to delete listing (${parsed.code}): ${parsed.message}`
       );
     } finally {
-      setBusyListingId(null);
+      setDeleteBusy(false);
     }
   };
 
@@ -2118,6 +2209,32 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                               ? 'بانتظار الاعتماد'
                               : 'Pending Review'}
                         </span>
+                        {(() => {
+                          const eff = getEffectiveOfferStatus(item);
+                          return (
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                                eff === 'closed'
+                                  ? 'bg-slate-500/25 text-slate-200 border-slate-400/40'
+                                  : eff === 'negotiating'
+                                    ? 'bg-orange-500/20 text-orange-200 border-orange-400/40'
+                                    : 'bg-sky-500/20 text-sky-200 border-sky-400/35'
+                              }`}
+                            >
+                              {eff === 'closed'
+                                ? isAr
+                                  ? 'مغلقة'
+                                  : 'Closed'
+                                : eff === 'negotiating'
+                                  ? isAr
+                                    ? 'قيد التفاوض'
+                                    : 'Negotiating'
+                                  : isAr
+                                    ? 'متاحة'
+                                    : 'Available'}
+                            </span>
+                          );
+                        })()}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/80">
@@ -2166,7 +2283,17 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                   </div>
 
                   {/* Admin Action Buttons */}
-                  <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+                  <div className="relative z-20 flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => openEditListingModal(item)}
+                      className="px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-sm border border-blue-400 transition-colors"
+                      aria-label={isAr ? 'تعديل العرض' : 'Edit listing'}
+                    >
+                      <Pencil className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'تعديل' : 'Edit'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -2244,11 +2371,14 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => void handleDeleteListing(item)}
-                      className="px-2.5 py-2 rounded-lg bg-red-500/20 hover:bg-red-500/35 text-red-200 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      onClick={() => {
+                        setDeleteError('');
+                        setDeletingListing(item);
+                      }}
+                      className="px-3 py-2 rounded-lg bg-red-600 hover:bg-red-700 active:bg-red-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-sm border border-red-400 transition-colors"
                       aria-label={isAr ? 'حذف العرض' : 'Delete listing'}
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
                       <span>{isAr ? 'حذف' : 'Delete'}</span>
                     </button>
                   </div>
@@ -2309,6 +2439,158 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
         deal={printableDeal}
         onClose={() => setPrintableDeal(null)}
       />
+
+      {/* Edit Market Listing Modal (Supabase market_listings) */}
+      {editingListing && (
+        <div className="fixed inset-0 z-[80] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#052E1C]/15 max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold text-[#052E1C]">
+                  {isAr ? 'تعديل بيانات العرض' : 'Edit Market Listing'}
+                </h3>
+                <p className="text-xs text-[#052E1C]/65 mt-0.5">
+                  {editingListing.sellerName} · {getExchangeCropMeta(editingListing.crop)[isAr ? 'ar' : 'en']}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingListing(null)}
+                className="p-1 rounded-lg hover:bg-[#F3EFE6] text-[#052E1C]/70 cursor-pointer"
+                aria-label={isAr ? 'إغلاق' : 'Close'}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {editError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-red-800">
+                {editError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveListingEdit} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-[#052E1C] mb-1">
+                  {isAr ? 'السعر (ل.س جديدة / كغ)' : 'Price (New SYP / kg)'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={editPriceSyp}
+                  onChange={(e) => setEditPriceSyp(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular text-[#052E1C]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#052E1C] mb-1">
+                  {isAr ? 'الكمية (طن)' : 'Quantity (Tons)'}
+                </label>
+                <input
+                  type="number"
+                  min={0.01}
+                  step={0.01}
+                  required
+                  value={editQtyTons}
+                  onChange={(e) => setEditQtyTons(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular text-[#052E1C]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#052E1C] mb-1">
+                  {isAr ? 'المحافظة' : 'Governorate'}
+                </label>
+                <select
+                  value={editGovId}
+                  onChange={(e) => setEditGovId(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-bold text-[#052E1C]"
+                >
+                  {SYRIA_GOVERNORATES.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {isAr ? g.nameAr : g.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#052E1C] mb-1">
+                  {isAr ? 'حالة العرض' : 'Offer Status'}
+                </label>
+                <select
+                  value={editOfferStatus}
+                  onChange={(e) => setEditOfferStatus(e.target.value as MarketOfferStatus)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-bold text-[#052E1C]"
+                >
+                  <option value="available">{isAr ? '🟢 متاحة (available)' : '🟢 Available'}</option>
+                  <option value="negotiating">{isAr ? '🟠 قيد التفاوض (negotiating)' : '🟠 Negotiating'}</option>
+                  <option value="closed">{isAr ? '🔒 مغلقة (closed)' : '🔒 Closed'}</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingListing(null)}
+                  className="px-4 py-2 rounded-lg border border-[#052E1C]/20 text-xs font-bold text-[#052E1C] cursor-pointer"
+                >
+                  {isAr ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSaving}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {editSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isAr ? 'حفظ التعديلات في Supabase' : 'Save Changes'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Listing Confirmation Modal */}
+      {deletingListing && (
+        <div className="fixed inset-0 z-[80] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-red-200 max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
+            <h3 className="text-base font-extrabold text-red-900">
+              {isAr ? 'تأكيد حذف العرض' : 'Confirm Delete Listing'}
+            </h3>
+            <p className="text-xs text-[#052E1C]/80 leading-relaxed">
+              {isAr
+                ? `هل أنت متأكد من حذف عرض "${deletingListing.sellerName}" (${getExchangeCropMeta(deletingListing.crop).ar}) نهائياً من جدول market_listings في Supabase؟`
+                : `Are you sure you want to permanently delete "${deletingListing.sellerName}" (${getExchangeCropMeta(deletingListing.crop).en}) from Supabase market_listings?`}
+            </p>
+            {deleteError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-red-800">
+                {deleteError}
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingListing(null)}
+                className="px-4 py-2 rounded-lg border border-[#052E1C]/20 text-xs font-bold text-[#052E1C] cursor-pointer"
+              >
+                {isAr ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDeleteListing()}
+                disabled={deleteBusy}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {deleteBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isAr ? 'تأكيد الحذف' : 'Delete'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
