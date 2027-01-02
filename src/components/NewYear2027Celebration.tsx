@@ -492,18 +492,6 @@ export const NewYear2027Celebration: React.FC<NewYear2027CelebrationProps> = ({ 
           </div>
         </div>
       )}
-
-      {/* Floating Bottom Replay Celebration Button */}
-      <button
-        type="button"
-        onClick={() => startFireworksShow()}
-        className="elso-no-print fixed bottom-5 start-5 z-[60] h-10 px-3.5 sm:px-4 rounded-full border border-amber-300/75 bg-gradient-to-l from-[#052E1C] via-[#0B4A2D] to-[#052E1C] hover:border-amber-200 text-amber-100 text-xs font-extrabold shadow-[0_8px_24px_rgba(0,0,0,0.38),0_0_14px_rgba(251,191,36,0.28)] inline-flex items-center gap-1.5 cursor-pointer transition-transform hover:-translate-y-0.5 active:scale-95 whitespace-nowrap"
-        title={isAr ? 'إعادة تشغيل الألعاب النارية' : 'Replay 2027 fireworks'}
-      >
-        <span>
-          {isAr ? '🎉 أطلق الاحتفال مجدداً' : '🎉 Replay Celebration'}
-        </span>
-      </button>
     </>
   );
 };

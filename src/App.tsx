@@ -122,6 +122,10 @@ import {
   loadLocalPriceHistory,
   removeLocalPriceHistoryEntry,
 } from './utils/marketSeasonalConfig';
+import {
+  fetchMarketListings,
+  isSupabaseConfigured,
+} from './supabaseClient';
 import { LiveDealActivityTicker } from './components/PublicDealActivityWidgets';
 import { HomeAudioBriefingCard } from './components/HomeAudioBriefingCard';
 import { FeaturedPartnerBanner } from './components/FeaturedPartnerBanner';
@@ -328,6 +332,34 @@ function MainPlatform() {
   // Super Admin collections (strictly populated ONLY when isSuperAdmin is true)
   const [allRegistrations, setAllRegistrations] = useState<RegistrationRecord[]>([]);
   const [allMarketListings, setAllMarketListings] = useState<MarketListingRecord[]>([]);
+  const refreshMarketListings = useCallback(async () => {
+    if (!isSupabaseConfigured) {
+      setAllMarketListings([]);
+      setMarketListings([]);
+      return;
+    }
+    try {
+      const rows = await fetchMarketListings({ limitCount: 200 });
+      setAllMarketListings(rows);
+      setMarketListings(rows.filter((r) => r.isApproved));
+    } catch (err) {
+      console.warn('Supabase market_listings fetch failed:', err);
+      setAllMarketListings([]);
+      setMarketListings([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshMarketListings();
+  }, [refreshMarketListings]);
+
+  useEffect(() => {
+    setAgronomyListings(allMarketListings);
+    setMyDataEntryListings(
+      user?.uid ? allMarketListings.filter((l) => l.ownerUid === user.uid) : []
+    );
+  }, [allMarketListings, user?.uid]);
+
   const [marketOrders, setMarketOrders] = useState<MarketOrderRecord[]>([]);
   const [elsoLeads, setElsoLeads] = useState<ElsoLeadRecord[]>([]);
   const [dealTickets, setDealTickets] = useState<DealTicketRecord[]>([]);
@@ -799,30 +831,7 @@ function MainPlatform() {
       (err) => handleSnapshotError(err, OperationType.LIST, 'advisories', schedulePublicStreamRetry)
     );
 
-    const marketQuery = query(
-      collection(db, 'marketListings'),
-      where('isApproved', '==', true),
-      limit(30)
-    );
-    const unsubMarket = onSnapshot(
-      marketQuery,
-      (snap) => {
-        const toMs = (val: unknown): number => {
-          if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
-            return (val as { toMillis: () => number }).toMillis();
-          }
-          return 0;
-        };
-        const items = snap.docs
-          .map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<MarketListingRecord, 'id'>),
-          }))
-          .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
-        setMarketListings(items);
-      },
-      (err) => handleSnapshotError(err, OperationType.LIST, 'marketListings', schedulePublicStreamRetry)
-    );
+    // marketListings are now fetched exclusively from Supabase `market_listings` via refreshMarketListings().
 
     const notifQuery = query(
       collection(db, 'notifications'),
@@ -954,7 +963,6 @@ function MainPlatform() {
       }
       unsubMarkers();
       unsubAdvisories();
-      unsubMarket();
       unsubNotif();
       unsubDataHub();
       unsubRefPrices();
@@ -1171,20 +1179,7 @@ function MainPlatform() {
     const uid = user.uid;
 
     if (isDataEntryRole || (isSuperAdmin && activeRole === 'data_entry')) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'marketListings'), where('ownerUid', '==', uid), limit(50)),
-          (snap) => {
-            setMyDataEntryListings(
-              snap.docs.map((d) => ({
-                id: d.id,
-                ...(d.data() as Omit<MarketListingRecord, 'id'>),
-              }))
-            );
-          },
-          (err) => handleSnapshotError(err, OperationType.LIST, 'marketListings(data_entry)')
-        )
-      );
+      setMyDataEntryListings(allMarketListings.filter((l) => l.ownerUid === uid));
     } else {
       setMyDataEntryListings([]);
     }
@@ -1204,20 +1199,7 @@ function MainPlatform() {
           (err) => handleSnapshotError(err, OperationType.LIST, 'chatThreads(agronomy_lead)')
         )
       );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'marketListings'), limit(100)),
-          (snap) => {
-            setAgronomyListings(
-              snap.docs.map((d) => ({
-                id: d.id,
-                ...(d.data() as Omit<MarketListingRecord, 'id'>),
-              }))
-            );
-          },
-          (err) => handleSnapshotError(err, OperationType.LIST, 'marketListings(agronomy_lead)')
-        )
-      );
+      setAgronomyListings(allMarketListings);
     } else {
       setAgronomyThreads([]);
       setAgronomyListings([]);
@@ -1571,18 +1553,7 @@ function MainPlatform() {
       (err) => handleSnapshotError(err, OperationType.LIST, 'registrations(admin)')
     );
 
-    const unsubAllMarket = onSnapshot(
-      query(collection(db, 'marketListings'), limit(100)),
-      (snap) => {
-        setAllMarketListings(
-          snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<MarketListingRecord, 'id'>),
-          }))
-        );
-      },
-      (err) => handleSnapshotError(err, OperationType.LIST, 'marketListings(admin)')
-    );
+    // Admin marketListings are loaded exclusively from Supabase `market_listings` via refreshMarketListings().
 
     const unsubVisitors = onSnapshot(
       query(
@@ -1776,7 +1747,6 @@ function MainPlatform() {
 
     return () => {
       unsubAllReg();
-      unsubAllMarket();
       unsubVisitors();
       unsubFeedback();
       unsubUsers();
@@ -3219,6 +3189,7 @@ function MainPlatform() {
                         listing.ownerUid
                       )
                     }
+                    onListingsChanged={() => void refreshMarketListings()}
                     embedded={true}
                   />
                 </div>

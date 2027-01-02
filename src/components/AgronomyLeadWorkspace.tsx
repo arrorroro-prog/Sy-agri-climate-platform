@@ -12,6 +12,7 @@ import { ChatThreadRecord, Language, MarketListingRecord } from '../types';
 import { getGovernorateById } from '../data/syriaData';
 import { getExchangeCropMeta } from '../data/marketCrops';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import { extractSupabaseError, updateMarketListing } from '../supabaseClient';
 
 interface AgronomyLeadWorkspaceProps {
   lang: Language;
@@ -47,18 +48,22 @@ export const AgronomyLeadWorkspace: React.FC<AgronomyLeadWorkspaceProps> = ({
     setSavingId(listing.id);
     setStatusMsg('');
     try {
-      await updateDoc(doc(db, 'marketListings', listing.id), {
+      await updateMarketListing(listing.id, {
         qualityGrade: nextGrade,
         notesAr: nextNotes,
-        updatedAt: serverTimestamp(),
       });
       setStatusMsg(
         isAr
-          ? `تم حفظ تقييم جودة المحصول ودرجة الفرز لـ «${listing.sellerName}».`
-          : `Saved crop quality & sorting grade for ${listing.sellerName}.`
+          ? `تم حفظ تقييم جودة المحصول ودرجة الفرز لـ «${listing.sellerName}» في Supabase.`
+          : `Saved crop quality & sorting grade for ${listing.sellerName} in Supabase.`
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `marketListings/${listing.id}`);
+      const parsed = extractSupabaseError(error);
+      setStatusMsg(
+        isAr
+          ? `تعذر حفظ التقييم (${parsed.code}): ${parsed.message}`
+          : `Failed to save quality review (${parsed.code}): ${parsed.message}`
+      );
     } finally {
       setSavingId(null);
     }

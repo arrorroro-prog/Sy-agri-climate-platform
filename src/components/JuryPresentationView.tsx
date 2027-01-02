@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { SYRIA_GOVERNORATES } from '../data/syriaData';
 import { fetchGovernorateForecast } from '../services/climateService';
-import { supabase } from '../supabaseClient';
+import { fetchMarketListings, isSupabaseConfigured, supabase } from '../supabaseClient';
 import { db } from '../firebase';
 import { JurySnapshotRecord, Language, MapMarkerRecord } from '../types';
 
@@ -115,11 +115,13 @@ export const JuryPresentationView: React.FC<JuryPresentationViewProps> = ({
   const loadLiveJuryData = useCallback(async () => {
     setLoading(true);
     try {
-      // 1. Strictly zero-PII public reads from Firestore
+      // 1. Strictly zero-PII public reads from Firestore + market listings count from Supabase
       const [snapshotRes, markersRes, marketRes] = await Promise.allSettled([
         getDoc(doc(db, 'publicStats', 'jurySnapshot')),
         getDocs(query(collection(db, 'mapMarkers'), where('isActive', '==', true), limit(300))),
-        getDocs(query(collection(db, 'marketListings'), where('isApproved', '==', true), limit(300))),
+        isSupabaseConfigured
+          ? fetchMarketListings({ onlyApproved: true, limitCount: 300 })
+          : Promise.resolve([]),
       ]);
 
       if (snapshotRes.status === 'fulfilled' && snapshotRes.value.exists()) {
@@ -138,7 +140,7 @@ export const JuryPresentationView: React.FC<JuryPresentationViewProps> = ({
       }
 
       if (marketRes.status === 'fulfilled') {
-        setPublicMarketCount(marketRes.value.size);
+        setPublicMarketCount(marketRes.value.length);
       }
 
       // 2. Live climate comparison across 3 representative Syrian regions from Supabase (fallback to Open-Meteo if empty)

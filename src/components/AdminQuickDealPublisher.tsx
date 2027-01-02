@@ -41,6 +41,11 @@ import { OperationType, auth, db, handleFirestoreError, sanitizeText } from '../
 import { buildWhatsAppUrl } from '../utils/imageCompress';
 import { downloadCsvUtf8Bom, getDamascusDateStamp } from '../utils/csvExport';
 import { getTieredCommissionPct } from '../utils/orderPricing';
+import {
+  createMarketListing,
+  deleteMarketListing,
+  updateMarketListing,
+} from '../supabaseClient';
 import { BrokerageContractModal } from './BrokerageContractModal';
 import {
   PrintableBrokerageContractModal,
@@ -336,7 +341,6 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
     try {
       const counterRef = doc(db, 'counters', 'dealTicketSeq');
       const ticketRef = doc(collection(db, 'dealTickets'));
-      const marketRef = isCropPublic ? doc(collection(db, 'marketListings')) : null;
 
       const createdCode = await runTransaction(db, async (tx) => {
         const counterSnap = await tx.get(counterRef);
@@ -346,7 +350,7 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
         tx.set(counterRef, { seq: nextSeq });
 
         const dealCode = `ELSO-DEAL-${nextSeq}`;
-        const marketListingId = marketRef ? marketRef.id : '';
+        const marketListingId = '';
         const monthKey = getDamascusMonthKey();
 
         tx.set(ticketRef, {
@@ -378,35 +382,39 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
           updatedAt: serverTimestamp(),
         });
 
-        // CRITICAL: Publish strictly PII-FREE listing to public Market for crop deals only!
-        if (marketRef) {
-          const quantityTons =
-            quantityUnit === 'kg'
-              ? Math.max(0.01, Math.min(100000, Number((parsedQty / 1000).toFixed(3))))
-              : Math.max(0.01, Math.min(100000, Number(parsedQty.toFixed(3))));
-          const numericPriceOnly = Number(cleanPriceRaw.replace(/[^\d.]/g, ''));
-          const pricePerKgSyp =
-            priceCurrency === 'syp' &&
-            Number.isFinite(numericPriceOnly) &&
-            numericPriceOnly > 0 &&
-            numericPriceOnly <= 100_000_000
-              ? Math.round(numericPriceOnly)
-              : 0;
-          const qtyLabel = sanitizeText(
-            `${parsedQty} ${formatUnitLabel(quantityUnit, true)}`,
-            80
-          );
-          const publicNotesAr = sanitizeText(
-            [
-              `صفقة موثقة برقم مرجعي (${dealCode}) — التواصل وإتمام الاتفاق حصراً عبر إدارة ELSO.`,
-              cleanNotes,
-            ]
-              .filter(Boolean)
-              .join(' '),
-            400
-          );
+        return { dealCode, marketListingId };
+      });
 
-          tx.set(marketRef, {
+      // Publish strictly PII-FREE listing to Supabase market_listings for crop deals only
+      let supabaseListingId = '';
+      if (isCropPublic) {
+        const quantityTons =
+          quantityUnit === 'kg'
+            ? Math.max(0.01, Math.min(100000, Number((parsedQty / 1000).toFixed(3))))
+            : Math.max(0.01, Math.min(100000, Number(parsedQty.toFixed(3))));
+        const numericPriceOnly = Number(cleanPriceRaw.replace(/[^\d.]/g, ''));
+        const pricePerKgSyp =
+          priceCurrency === 'syp' &&
+          Number.isFinite(numericPriceOnly) &&
+          numericPriceOnly > 0 &&
+          numericPriceOnly <= 100_000_000
+            ? Math.round(numericPriceOnly)
+            : 0;
+        const qtyLabel = sanitizeText(
+          `${parsedQty} ${formatUnitLabel(quantityUnit, true)}`,
+          80
+        );
+        const publicNotesAr = sanitizeText(
+          [
+            `صفقة موثقة برقم مرجعي (${createdCode.dealCode}) — التواصل وإتمام الاتفاق حصراً عبر إدارة ELSO.`,
+            cleanNotes,
+          ]
+            .filter(Boolean)
+            .join(' '),
+          400
+        );
+        try {
+          const createdListing = await createMarketListing({
             ownerUid: currentUid,
             sellerName:
               dealType === 'crop_demand'
@@ -423,26 +431,26 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
             harvestWindow: 'تنسيق مباشر عبر إدارة ELSO',
             notesAr: publicNotesAr,
             notesEn: sanitizeText(
-              `Admin-verified deal (${dealCode}). Contact & settlement handled exclusively via ELSO.`,
+              `Admin-verified deal (${createdCode.dealCode}). Contact & settlement handled exclusively via ELSO.`,
               400
             ),
-            whatsappPhone: '', // STRICTLY EMPTY — Owner phone is never published publicly!
+            whatsappPhone: '',
             isApproved: true,
-            status: 'approved',
+            offerStatus: 'available',
             isFeatured: true,
             isMerchantVerified: dealType === 'crop_demand',
             isAdminVerifiedDeal: true,
-            dealCode,
+            dealCode: createdCode.dealCode,
             dealStatus: 'active',
             deliveryOption: 'تنسيق الشحن والتسليم عبر ELSO',
             paymentMethod: 'اتفاق موثق عبر الإدارة',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
           });
+          supabaseListingId = createdListing.id;
+        } catch (sbErr) {
+          console.warn('Supabase market_listings sync failed for deal:', sbErr);
         }
-
-        return { dealCode, marketListingId };
-      });
+      }
+      createdCode.marketListingId = supabaseListingId;
 
       const createdRecord: DealTicketRecord = {
         id: ticketRef.id,
@@ -516,15 +524,20 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
           updatedAt: serverTimestamp(),
         });
 
-        if (ticket.publishedToMarket && ticket.marketListingId) {
-          batch.update(doc(db, 'marketListings', ticket.marketListingId), {
-            dealStatus: nextStatus,
-            updatedAt: serverTimestamp(),
-          });
-        }
       }
 
       await batch.commit();
+      if (ticket.publishedToMarket && ticket.marketListingId) {
+        await updateMarketListing(ticket.marketListingId, {
+          offerStatus:
+            nextStatus === 'closed'
+              ? 'closed'
+              : nextStatus === 'in_progress'
+                ? 'negotiating'
+                : 'available',
+          dealStatus: nextStatus,
+        }).catch(() => undefined);
+      }
       onStatusMessage(
         isAr
           ? `تم تحديث حالة الصفقة ${ticket.dealCode} إلى «${DEAL_STATUS_META[nextStatus].ar}» ومزامنتها مع الواجهة العامة.`
@@ -543,10 +556,10 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
       const batch = writeBatch(db);
       batch.delete(doc(db, 'dealTickets', ticket.id));
       batch.delete(doc(db, 'publicDealActivity', ticket.id));
-      if (ticket.publishedToMarket && ticket.marketListingId) {
-        batch.delete(doc(db, 'marketListings', ticket.marketListingId));
-      }
       await batch.commit();
+      if (ticket.publishedToMarket && ticket.marketListingId) {
+        await deleteMarketListing(ticket.marketListingId).catch(() => undefined);
+      }
 
       setConfirmDeleteId(null);
       if (lastCreatedTicket?.id === ticket.id) {
@@ -584,14 +597,21 @@ export const AdminQuickDealPublisher: React.FC<AdminQuickDealPublisherProps> = (
             monthKey: getTicketMonthKey(ticket),
             updatedAt: serverTimestamp(),
           });
-          if (ticket.publishedToMarket && ticket.marketListingId) {
-            batch.update(doc(db, 'marketListings', ticket.marketListingId), {
-              dealStatus: ticket.status,
-              updatedAt: serverTimestamp(),
-            });
-          }
         });
         await batch.commit();
+        for (const ticket of chunk) {
+          if (ticket.publishedToMarket && ticket.marketListingId) {
+            await updateMarketListing(ticket.marketListingId, {
+              offerStatus:
+                ticket.status === 'closed'
+                  ? 'closed'
+                  : ticket.status === 'in_progress'
+                    ? 'negotiating'
+                    : 'available',
+              dealStatus: ticket.status,
+            }).catch(() => undefined);
+          }
+        }
       }
       onStatusMessage(
         isAr

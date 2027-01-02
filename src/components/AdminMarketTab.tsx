@@ -88,6 +88,11 @@ import {
   buildMergedMarketPrices,
   removeLocalPriceHistoryEntry,
 } from '../utils/marketSeasonalConfig';
+import {
+  deleteMarketListing,
+  extractSupabaseError,
+  updateMarketListing,
+} from '../supabaseClient';
 
 interface AdminMarketTabProps {
   lang: Language;
@@ -723,22 +728,25 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
     setBusyListingId(item.id);
     const nextApproved = !item.isApproved;
     try {
-      await updateDoc(doc(db, 'marketListings', item.id), {
+      await updateMarketListing(item.id, {
         isApproved: nextApproved,
-        status: nextApproved ? 'approved' : 'pending',
-        updatedAt: serverTimestamp(),
       });
       onStatusMessage(
         nextApproved
           ? isAr
-            ? `تم اعتماد ونشر عرض "${item.sellerName}" في بورصة المحاصيل.`
-            : `Approved and published "${item.sellerName}".`
+            ? `تم اعتماد ونشر عرض "${item.sellerName}" في Supabase.`
+            : `Approved and published "${item.sellerName}" in Supabase.`
           : isAr
             ? `تم إخفاء عرض "${item.sellerName}" وإعادته لقيد المراجعة.`
             : `Unpublished "${item.sellerName}".`
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `marketListings/${item.id}`);
+      const parsed = extractSupabaseError(error);
+      onStatusMessage(
+        isAr
+          ? `فشل تحديث حالة العرض (${parsed.code}): ${parsed.message}`
+          : `Failed to update listing (${parsed.code}): ${parsed.message}`
+      );
     } finally {
       setBusyListingId(null);
     }
@@ -748,9 +756,8 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
     setBusyListingId(item.id);
     const nextFeatured = !item.isFeatured;
     try {
-      await updateDoc(doc(db, 'marketListings', item.id), {
+      await updateMarketListing(item.id, {
         isFeatured: nextFeatured,
-        updatedAt: serverTimestamp(),
       });
       onStatusMessage(
         nextFeatured
@@ -762,7 +769,12 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
             : `Removed featured status from "${item.sellerName}".`
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `marketListings/${item.id}`);
+      const parsed = extractSupabaseError(error);
+      onStatusMessage(
+        isAr
+          ? `فشل تمييز العرض (${parsed.code}): ${parsed.message}`
+          : `Failed to update featured flag (${parsed.code}): ${parsed.message}`
+      );
     } finally {
       setBusyListingId(null);
     }
@@ -771,12 +783,17 @@ export const AdminMarketTab: React.FC<AdminMarketTabProps> = ({
   const handleDeleteListing = async (item: MarketListingRecord) => {
     setBusyListingId(item.id);
     try {
-      await deleteDoc(doc(db, 'marketListings', item.id));
+      await deleteMarketListing(item.id);
       onStatusMessage(
-        isAr ? `تم حذف عرض "${item.sellerName}".` : `Deleted "${item.sellerName}".`
+        isAr ? `تم حذف عرض "${item.sellerName}" من Supabase.` : `Deleted "${item.sellerName}" from Supabase.`
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `marketListings/${item.id}`);
+      const parsed = extractSupabaseError(error);
+      onStatusMessage(
+        isAr
+          ? `فشل حذف العرض (${parsed.code}): ${parsed.message}`
+          : `Failed to delete listing (${parsed.code}): ${parsed.message}`
+      );
     } finally {
       setBusyListingId(null);
     }

@@ -22,6 +22,7 @@ import {
   sanitizeText,
 } from '../firebase';
 import { buildWhatsAppUrl } from '../utils/imageCompress';
+import { createMarketListing } from '../supabaseClient';
 
 interface AdminQuickMerchantToolProps {
   lang: Language;
@@ -176,7 +177,6 @@ export const AdminQuickMerchantTool: React.FC<AdminQuickMerchantToolProps> = ({
     const regId = buildProxyMerchantRegId();
     const regRef = doc(db, 'registrations', regId);
     const markerRef = doc(db, 'mapMarkers', regId);
-    const listingRef = doc(collection(db, 'marketListings'));
 
     const isDemand = listingType === 'factory_demand';
 
@@ -226,8 +226,10 @@ export const AdminQuickMerchantTool: React.FC<AdminQuickMerchantToolProps> = ({
         updatedAt: serverTimestamp(),
       });
 
-      // 3. Immediately published listing in Merchants Portal / Crop Exchange
-      batch.set(listingRef, {
+      await batch.commit();
+
+      // 3. Immediately publish listing in Supabase market_listings
+      await createMarketListing({
         ownerUid: currentUser.uid,
         sellerName: cleanName,
         listingType,
@@ -259,12 +261,8 @@ export const AdminQuickMerchantTool: React.FC<AdminQuickMerchantToolProps> = ({
           400
         ),
         isApproved: true,
-        status: 'approved',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        offerStatus: 'available',
       });
-
-      await batch.commit();
 
       const waUrl = buildWhatsAppUrl(
         cleanPhone,

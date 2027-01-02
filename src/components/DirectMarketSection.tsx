@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import {
   Award,
   BadgeCheck,
@@ -19,6 +18,7 @@ import {
   MessageSquare,
   Package,
   PackageCheck,
+  Pencil,
   Plus,
   RefreshCw,
   Scale,
@@ -27,6 +27,7 @@ import {
   Square,
   Star,
   Store,
+  Trash2,
   TrendingDown,
   TrendingUp,
   Truck,
@@ -38,6 +39,7 @@ import {
   DealTicketStatus,
   Language,
   MarketListingRecord,
+  MarketOfferStatus,
   PublicDealActivityRecord,
   ReferencePriceRecord,
   SponsoredBannerRecord,
@@ -56,11 +58,15 @@ import {
   getExchangeCropMeta,
   getSuggestedRegions,
 } from '../data/marketCrops';
-import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
+import { sanitizeText } from '../firebase';
 import {
   MarketPriceHistoryRow,
+  createMarketListing,
+  deleteMarketListing,
+  extractSupabaseError,
   fetchMarketPricesHistory,
   isSupabaseConfigured,
+  updateMarketListing,
 } from '../supabaseClient';
 import { buildWhatsAppUrl, compressMarketImage } from '../utils/imageCompress';
 import { useArabicTts } from '../utils/arabicTts';
@@ -127,6 +133,7 @@ interface DirectMarketSectionProps {
   adminWhatsappPhone?: string;
   onRequireSignIn: () => void;
   onStartMarketChat: (listing: MarketListingRecord) => void;
+  onListingsChanged?: () => void;
   embedded?: boolean;
 }
 
@@ -230,6 +237,83 @@ function getSafeImageSrc(dataUrl?: string): string | null {
   return null;
 }
 
+function getEffectiveOfferStatus(item: MarketListingRecord): MarketOfferStatus {
+  if (
+    item.offerStatus === 'available' ||
+    item.offerStatus === 'negotiating' ||
+    item.offerStatus === 'closed'
+  ) {
+    return item.offerStatus;
+  }
+  if (item.dealStatus === 'closed') return 'closed';
+  if (item.dealStatus === 'in_progress') return 'negotiating';
+  return 'available';
+}
+
+function computeWeightedFarmerStats(
+  offers: MarketListingRecord[],
+  guidePriceSypKg: number | null
+): {
+  weightedAvg: number | null;
+  minPrice: number | null;
+  maxPrice: number | null;
+  includedCount: number;
+  excludedOutlierCount: number;
+  totalTons: number;
+} {
+  const availableValid = offers.filter((o) => {
+    if (o.listingType !== 'supply_harvest' || !o.isApproved) return false;
+    if (getEffectiveOfferStatus(o) !== 'available') return false;
+    const price = Number(o.pricePerKgSyp);
+    const qty = Number(o.quantityTons);
+    return Number.isFinite(price) && price > 0 && Number.isFinite(qty) && qty > 0;
+  });
+
+  let excludedOutlierCount = 0;
+  const filtered = availableValid.filter((o) => {
+    if (
+      guidePriceSypKg &&
+      guidePriceSypKg > 0 &&
+      Number(o.pricePerKgSyp) > guidePriceSypKg * 3
+    ) {
+      excludedOutlierCount += 1;
+      return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    return {
+      weightedAvg: null,
+      minPrice: null,
+      maxPrice: null,
+      includedCount: 0,
+      excludedOutlierCount,
+      totalTons: 0,
+    };
+  }
+
+  let weightedSum = 0;
+  let totalTons = 0;
+  const prices: number[] = [];
+  for (const o of filtered) {
+    const p = Number(o.pricePerKgSyp) || 0;
+    const q = Number(o.quantityTons) || 0;
+    weightedSum += p * q;
+    totalTons += q;
+    prices.push(p);
+  }
+
+  return {
+    weightedAvg: totalTons > 0 ? Math.round(weightedSum / totalTons) : null,
+    minPrice: Math.round(Math.min(...prices)),
+    maxPrice: Math.round(Math.max(...prices)),
+    includedCount: filtered.length,
+    excludedOutlierCount,
+    totalTons: Number(totalTons.toFixed(2)),
+  };
+}
+
 export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   lang,
   user,
@@ -249,6 +333,7 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   adminWhatsappPhone = '',
   onRequireSignIn,
   onStartMarketChat,
+  onListingsChanged,
   embedded = false,
 }) => {
   const isAr = lang === 'ar';
@@ -664,6 +749,19 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
   const [submitError, setSubmitError] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  // Edit / Delete Listing state (Supabase market_listings)
+  const [editingListing, setEditingListing] = useState<MarketListingRecord | null>(null);
+  const [editPriceSyp, setEditPriceSyp] = useState('');
+  const [editQtyTons, setEditQtyTons] = useState('');
+  const [editGovId, setEditGovId] = useState('damascus');
+  const [editOfferStatus, setEditOfferStatus] = useState<MarketOfferStatus>('available');
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [deletingListing, setDeletingListing] = useState<MarketListingRecord | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [manageFeedback, setManageFeedback] = useState('');
+
   const farmerOffers = useMemo(() => {
     return listings
       .filter((l) => l.listingType === 'supply_harvest')
@@ -745,17 +843,12 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       const matchingFarmers = approvedSupply.filter(
         (l) =>
           l.crop === cropId &&
-          (govFilter === 'all' || l.governorateId === govFilter) &&
-          typeof l.pricePerKgSyp === 'number' &&
-          l.pricePerKgSyp > 0
+          (govFilter === 'all' || l.governorateId === govFilter)
       );
-      const farmerPrices = matchingFarmers.map((l) => l.pricePerKgSyp || 0);
-      const farmerAvg =
-        farmerPrices.length > 0
-          ? Math.round(farmerPrices.reduce((sum, p) => sum + p, 0) / farmerPrices.length)
-          : null;
-      const farmerMin = farmerPrices.length > 0 ? Math.round(Math.min(...farmerPrices)) : null;
-      const farmerMax = farmerPrices.length > 0 ? Math.round(Math.max(...farmerPrices)) : null;
+      const weighted = computeWeightedFarmerStats(matchingFarmers, officialAvg);
+      const farmerAvg = weighted.weightedAvg;
+      const farmerMin = weighted.minPrice;
+      const farmerMax = weighted.maxPrice;
 
       const diffPct =
         officialAvg && farmerAvg
@@ -779,7 +872,9 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         farmerAvg,
         farmerMin,
         farmerMax,
-        farmerCount: matchingFarmers.length,
+        farmerCount: weighted.includedCount,
+        excludedOutlierCount: weighted.excludedOutlierCount,
+        totalTons: weighted.totalTons,
         diffPct,
         regions,
       };
@@ -857,21 +952,17 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
             : isAr ? 'طرطوس / سهل عكار · حمضيات ساحلية' : 'Tartus / Akkar Plain';
         }
 
-        // Live approved farmer offers average for comparison
+        // Live available farmer offers — quantity-weighted average excluding outliers > 3x guide price
         const matchingFarmers = approvedSupply.filter((l) => {
           if (normalizeMarketGovId(l.governorateId) !== gId) return false;
-          if (typeof l.pricePerKgSyp !== 'number' || l.pricePerKgSyp <= 0) return false;
           const lGroup =
             matchSeasonalGroup(l.crop) ||
             matchSeasonalGroup(getExchangeCropMeta(l.crop).ar) ||
             OTHER_OFFICIAL_GROUP_DEF;
           return lGroup.id === group.id;
         });
-        const fPrices = matchingFarmers.map((l) => l.pricePerKgSyp || 0);
-        const farmerAvg =
-          fPrices.length > 0
-            ? Math.round(fPrices.reduce((s, p) => s + p, 0) / fPrices.length)
-            : null;
+        const weighted = computeWeightedFarmerStats(matchingFarmers, officialAvg);
+        const farmerAvg = weighted.weightedAvg;
 
         const diffPct =
           officialAvg && farmerAvg
@@ -890,7 +981,9 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           qualityNotes,
           isManualOverride,
           farmerAvg,
-          farmerCount: matchingFarmers.length,
+          farmerCount: weighted.includedCount,
+          excludedOutlierCount: weighted.excludedOutlierCount,
+          farmerTotalTons: weighted.totalTons,
           diffPct,
         };
       });
@@ -1116,9 +1209,8 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       60
     );
 
-    const path = 'marketListings';
     try {
-      await addDoc(collection(db, path), {
+      await createMarketListing({
         ownerUid: user.uid,
         sellerName: sanitizeText(
           sellerName.trim() || (isAr ? 'مزارع' : 'Farmer'),
@@ -1143,11 +1235,10 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
         notesAr: sanitizeText(notesAr || '-', 400),
         notesEn: sanitizeText(notesAr || '-', 400),
         isApproved: shouldAutoApprove,
-        status: shouldAutoApprove ? 'approved' : 'pending',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        offerStatus: 'available',
       });
 
+      onListingsChanged?.();
       setSellerName('');
       setRegionName('');
       setCustomCropName('');
@@ -1165,16 +1256,101 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
       setSubmitMsg(
         shouldAutoApprove
           ? isAr
-            ? 'تم اعتماد ونشر الإعلان مباشرة في بورصة المحاصيل.'
-            : 'Listing approved and published directly.'
+            ? 'تم اعتماد ونشر الإعلان مباشرة في جدول market_listings في Supabase.'
+            : 'Listing approved and published directly to Supabase market_listings.'
           : isAr
-            ? 'تم استلام إعلانك وهو الآن بحالة «بانتظار الاعتماد»، ولن يظهر للعامة إلا بعد مراجعته واعتماده من المشرفة العليا في لوحة الإدارة.'
-            : 'Your listing was saved as Pending Review and will appear publicly once approved by Super Admin.'
+            ? 'تم استلام إعلانك في Supabase وهو الآن بحالة «بانتظار الاعتماد»، ولن يظهر للعامة إلا بعد مراجعته واعتماده من المشرفة العليا.'
+            : 'Your listing was saved to Supabase as Pending Review until approved by Super Admin.'
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, path);
+      const parsed = extractSupabaseError(error);
+      setSubmitError(
+        isAr
+          ? `تعذر حفظ العرض في Supabase (${parsed.code}): ${parsed.message}`
+          : `Failed to save listing to Supabase (${parsed.code}): ${parsed.message}`
+      );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const openEditListingModal = (item: MarketListingRecord) => {
+    setEditError('');
+    setEditingListing(item);
+    setEditPriceSyp(
+      typeof item.pricePerKgSyp === 'number' && item.pricePerKgSyp > 0
+        ? String(item.pricePerKgSyp)
+        : ''
+    );
+    setEditQtyTons(String(item.quantityTons || 1));
+    setEditGovId(item.governorateId || 'damascus');
+    setEditOfferStatus(getEffectiveOfferStatus(item));
+  };
+
+  const handleSaveListingEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingListing) return;
+    setEditError('');
+    const parsedPrice = editPriceSyp.trim() ? Number(editPriceSyp.replace(/,/g, '')) : 0;
+    const parsedQty = Number(editQtyTons);
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+      setEditError(isAr ? 'يرجى إدخال كمية صالحة بالطن.' : 'Enter a valid quantity in tons.');
+      return;
+    }
+    if (editPriceSyp.trim() && (!Number.isFinite(parsedPrice) || parsedPrice <= 0)) {
+      setEditError(isAr ? 'يرجى إدخال سعر صالح أكبر من صفر.' : 'Enter a valid price greater than zero.');
+      return;
+    }
+    setEditSaving(true);
+    try {
+      await updateMarketListing(editingListing.id, {
+        pricePerKgSyp: parsedPrice > 0 ? Math.round(parsedPrice) : undefined,
+        quantityTons: Number(parsedQty.toFixed(2)),
+        quantityLabel: `${Number(parsedQty.toFixed(2))} ${isAr ? 'طن' : 'Tons'}`,
+        governorateId: editGovId,
+        offerStatus: editOfferStatus,
+      });
+      setEditingListing(null);
+      setManageFeedback(
+        isAr
+          ? 'تم تحديث بيانات العرض بنجاح في Supabase.'
+          : 'Listing updated successfully in Supabase.'
+      );
+      onListingsChanged?.();
+    } catch (error) {
+      const parsed = extractSupabaseError(error);
+      setEditError(
+        isAr
+          ? `فشل التحديث (${parsed.code}): ${parsed.message}`
+          : `Update failed (${parsed.code}): ${parsed.message}`
+      );
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleConfirmDeleteListing = async () => {
+    if (!deletingListing) return;
+    setDeleteBusy(true);
+    setDeleteError('');
+    try {
+      await deleteMarketListing(deletingListing.id);
+      setDeletingListing(null);
+      setManageFeedback(
+        isAr
+          ? 'تم حذف العرض من جدول market_listings بنجاح.'
+          : 'Listing deleted from Supabase market_listings.'
+      );
+      onListingsChanged?.();
+    } catch (error) {
+      const parsed = extractSupabaseError(error);
+      setDeleteError(
+        isAr
+          ? `فشل الحذف (${parsed.code}): ${parsed.message}`
+          : `Delete failed (${parsed.code}): ${parsed.message}`
+      );
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -1219,11 +1395,17 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
     const isFeatured = Boolean(item.isFeatured);
     const isVerifiedMerchant = Boolean(item.isMerchantVerified);
     const isAdminVerifiedDeal = Boolean(item.isAdminVerifiedDeal);
+    const effectiveStatus = getEffectiveOfferStatus(item);
     const liveDealStatus: DealTicketStatus =
       (item.dealCode ? dealStatusByCode.get(item.dealCode) : undefined) ||
-      item.dealStatus ||
-      'active';
+      (effectiveStatus === 'closed'
+        ? 'closed'
+        : effectiveStatus === 'negotiating'
+          ? 'in_progress'
+          : 'active');
     const isDealClosed = liveDealStatus === 'closed';
+    const canManageListing =
+      isSuperAdmin || Boolean(user && item.ownerUid && item.ownerUid === user.uid);
     const safeImg = getSafeImageSrc(item.imageDataUrl);
     const gradeText =
       !isDemand && item.qualityGrade === 'grade_2'
@@ -1326,22 +1508,50 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                   : 'For Sale'}
             </span>
 
-            {isAdminVerifiedDeal ? (
-              <span className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-600 text-white inline-flex items-center gap-1 shadow-xs">
-                <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>{isAr ? 'موثق من الإدارة ✓' : 'Verified by Admin ✓'}</span>
-              </span>
-            ) : isDemand && isVerifiedMerchant ? (
-              <span className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-600 text-white inline-flex items-center gap-1 shadow-xs">
-                <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>{isAr ? 'تاجر موثق' : 'Verified'}</span>
-              </span>
-            ) : gradeText ? (
-              <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/95 text-[#052E1C] flex items-center gap-1 shadow-xs">
-                <Award className="w-3 h-3 text-amber-600" />
-                <span>{gradeText}</span>
-              </span>
-            ) : null}
+            <div className="flex items-center gap-1.5">
+              {isAdminVerifiedDeal ? (
+                <span className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-600 text-white inline-flex items-center gap-1 shadow-xs">
+                  <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isAr ? 'موثق من الإدارة ✓' : 'Verified by Admin ✓'}</span>
+                </span>
+              ) : isDemand && isVerifiedMerchant ? (
+                <span className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-emerald-600 text-white inline-flex items-center gap-1 shadow-xs">
+                  <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isAr ? 'تاجر موثق' : 'Verified'}</span>
+                </span>
+              ) : gradeText ? (
+                <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/95 text-[#052E1C] flex items-center gap-1 shadow-xs">
+                  <Award className="w-3 h-3 text-amber-600" />
+                  <span>{gradeText}</span>
+                </span>
+              ) : null}
+
+              {canManageListing && (
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => openEditListingModal(item)}
+                    title={isAr ? 'تعديل العرض' : 'Edit listing'}
+                    aria-label={isAr ? 'تعديل العرض' : 'Edit listing'}
+                    className="w-7 h-7 rounded-lg bg-white/95 hover:bg-emerald-50 border border-[#052E1C]/20 text-[#052E1C] flex items-center justify-center shadow-xs cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteError('');
+                      setDeletingListing(item);
+                    }}
+                    title={isAr ? 'حذف العرض' : 'Delete listing'}
+                    aria-label={isAr ? 'حذف العرض' : 'Delete listing'}
+                    className="w-7 h-7 rounded-lg bg-white/95 hover:bg-red-50 border border-red-300 text-red-700 flex items-center justify-center shadow-xs cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -2633,12 +2843,27 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
                                               {formatSypPrice(r.farmerAvg, isAr)} / {isAr ? 'كغ' : 'kg'}
                                             </span>
                                             <div className="text-[10px] text-emerald-700/80 font-sans">
-                                              {isAr ? `${r.farmerCount} عرض معتمد` : `${r.farmerCount} offers`}
+                                              {isAr
+                                                ? `${r.farmerCount} عرض متاح · مرجّح بالكمية`
+                                                : `${r.farmerCount} available · qty-weighted`}
+                                              {r.excludedOutlierCount > 0 && (
+                                                <span className="text-amber-700 ms-1">
+                                                  {isAr
+                                                    ? `(استُبعد ${r.excludedOutlierCount} شاذ)`
+                                                    : `(${r.excludedOutlierCount} outlier excl.)`}
+                                                </span>
+                                              )}
                                             </div>
                                           </div>
                                         ) : (
                                           <span className="text-[11px] text-[#052E1C]/45 font-sans">
-                                            {isAr ? 'لا عروض بعد' : 'No offers yet'}
+                                            {r.excludedOutlierCount > 0
+                                              ? isAr
+                                                ? `استُبعد ${r.excludedOutlierCount} سعر شاذ`
+                                                : `${r.excludedOutlierCount} outlier excl.`
+                                              : isAr
+                                                ? 'لا عروض متاحة بعد'
+                                                : 'No available offers'}
                                           </span>
                                         )}
                                       </td>
@@ -2937,6 +3162,173 @@ export const DirectMarketSection: React.FC<DirectMarketSectionProps> = ({
           );
         }}
       />
+
+      {/* Manage Feedback Toast Banner */}
+      {manageFeedback && (
+        <div className="fixed bottom-5 end-5 z-[75] max-w-sm px-4 py-3 rounded-xl bg-[#052E1C] text-emerald-100 border border-emerald-400/50 shadow-xl flex items-center justify-between gap-3 text-xs font-bold">
+          <span>{manageFeedback}</span>
+          <button
+            type="button"
+            onClick={() => setManageFeedback('')}
+            className="text-white/75 hover:text-white cursor-pointer"
+            aria-label={isAr ? 'إغلاق' : 'Close'}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Edit Market Listing Modal (Admin / Owner only) */}
+      {editingListing && (
+        <div className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#052E1C]/15 max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold text-[#052E1C]">
+                  {isAr ? 'تعديل بيانات العرض' : 'Edit Market Listing'}
+                </h3>
+                <p className="text-xs text-[#052E1C]/65 mt-0.5">
+                  {editingListing.sellerName} · {getExchangeCropMeta(editingListing.crop)[isAr ? 'ar' : 'en']}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingListing(null)}
+                className="p-1 rounded-lg hover:bg-[#F3EFE6] text-[#052E1C]/70 cursor-pointer"
+                aria-label={isAr ? 'إغلاق' : 'Close'}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {editError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-red-800">
+                {editError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveListingEdit} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-[#052E1C] mb-1">
+                  {isAr ? 'السعر (ل.س جديدة / كغ)' : 'Price (New SYP / kg)'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={editPriceSyp}
+                  onChange={(e) => setEditPriceSyp(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular text-[#052E1C]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#052E1C] mb-1">
+                  {isAr ? 'الكمية (طن)' : 'Quantity (Tons)'}
+                </label>
+                <input
+                  type="number"
+                  min={0.01}
+                  step={0.01}
+                  required
+                  value={editQtyTons}
+                  onChange={(e) => setEditQtyTons(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-mono-tabular text-[#052E1C]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#052E1C] mb-1">
+                  {isAr ? 'المحافظة' : 'Governorate'}
+                </label>
+                <select
+                  value={editGovId}
+                  onChange={(e) => setEditGovId(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-bold text-[#052E1C]"
+                >
+                  {SYRIA_GOVERNORATES.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {isAr ? g.nameAr : g.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#052E1C] mb-1">
+                  {isAr ? 'حالة العرض' : 'Offer Status'}
+                </label>
+                <select
+                  value={editOfferStatus}
+                  onChange={(e) => setEditOfferStatus(e.target.value as MarketOfferStatus)}
+                  className="w-full h-10 px-3 rounded-lg border border-[#052E1C]/20 bg-[#FBF9F5] text-sm font-bold text-[#052E1C]"
+                >
+                  <option value="available">{isAr ? '🟢 متاحة (available)' : '🟢 Available'}</option>
+                  <option value="negotiating">{isAr ? '🟠 قيد التفاوض (negotiating)' : '🟠 Negotiating'}</option>
+                  <option value="closed">{isAr ? '🔒 مغلقة (closed)' : '🔒 Closed'}</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingListing(null)}
+                  className="px-4 py-2 rounded-lg border border-[#052E1C]/20 text-xs font-bold text-[#052E1C] cursor-pointer"
+                >
+                  {isAr ? 'إلغاء' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={editSaving}
+                  className="px-4 py-2 rounded-lg gloss-emerald text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {editSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isAr ? 'حفظ التعديلات في Supabase' : 'Save Changes'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Listing Confirmation Modal */}
+      {deletingListing && (
+        <div className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-red-200 max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
+            <h3 className="text-base font-extrabold text-red-900">
+              {isAr ? 'تأكيد حذف العرض' : 'Confirm Delete Listing'}
+            </h3>
+            <p className="text-xs text-[#052E1C]/80 leading-relaxed">
+              {isAr
+                ? `هل أنت متأكد من حذف عرض "${deletingListing.sellerName}" (${getExchangeCropMeta(deletingListing.crop).ar}) نهائياً من جدول market_listings في Supabase؟`
+                : `Are you sure you want to permanently delete "${deletingListing.sellerName}" (${getExchangeCropMeta(deletingListing.crop).en}) from Supabase market_listings?`}
+            </p>
+            {deleteError && (
+              <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-red-800">
+                {deleteError}
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingListing(null)}
+                className="px-4 py-2 rounded-lg border border-[#052E1C]/20 text-xs font-bold text-[#052E1C] cursor-pointer"
+              >
+                {isAr ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDeleteListing()}
+                disabled={deleteBusy}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {deleteBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isAr ? 'تأكيد الحذف' : 'Delete'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

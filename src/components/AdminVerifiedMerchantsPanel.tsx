@@ -21,6 +21,7 @@ import {
 import { getGovernorateById } from '../data/syriaData';
 import { OperationType, db, handleFirestoreError, sanitizeText } from '../firebase';
 import { normalizeSyrianPhone } from '../utils/phoneRegistry';
+import { updateMarketListing } from '../supabaseClient';
 
 interface AdminVerifiedMerchantsPanelProps {
   lang: Language;
@@ -99,15 +100,13 @@ export const AdminVerifiedMerchantsPanel: React.FC<AdminVerifiedMerchantsPanelPr
         status: 'pending',
         updatedAt: serverTimestamp(),
       });
+      await batch.commit();
       for (const listing of matchingActiveListings) {
-        batch.update(doc(db, 'marketListings', listing.id), {
+        await updateMarketListing(listing.id, {
           isApproved: false,
           isMerchantVerified: false,
-          status: 'pending',
-          updatedAt: serverTimestamp(),
-        });
+        }).catch(() => undefined);
       }
-      await batch.commit();
       await deleteDoc(doc(db, 'mapMarkers', merchant.id)).catch(() => undefined);
 
       onStatusMessage(
@@ -136,15 +135,13 @@ export const AdminVerifiedMerchantsPanel: React.FC<AdminVerifiedMerchantsPanelPr
         status: 'approved',
         updatedAt: serverTimestamp(),
       });
+      await batch.commit();
       for (const listing of matchingHiddenListings) {
-        batch.update(doc(db, 'marketListings', listing.id), {
+        await updateMarketListing(listing.id, {
           isApproved: true,
           isMerchantVerified: true,
-          status: 'approved',
-          updatedAt: serverTimestamp(),
-        });
+        }).catch(() => undefined);
       }
-      await batch.commit();
 
       await setDoc(doc(db, 'mapMarkers', merchant.id), {
         registrationId: merchant.id,

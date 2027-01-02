@@ -1,5 +1,12 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { FinancialCategory, FinancialRecord, FinancialRecordType } from './types';
+import type {
+  DealTicketStatus,
+  FinancialCategory,
+  FinancialRecord,
+  FinancialRecordType,
+  MarketListingRecord,
+  MarketOfferStatus,
+} from './types';
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
 const SUPABASE_ANON_KEY =
@@ -15,6 +22,7 @@ export const ELSO_DOCUMENTS_BUCKET = 'elso-documents';
 export const ACCREDITATION_REQUESTS_TABLE = 'accreditation_requests';
 export const FINANCIAL_ENTRIES_TABLE = 'financial_entries';
 export const MARKET_PRICES_HISTORY_TABLE = 'market_prices_history';
+export const MARKET_LISTINGS_TABLE = 'market_listings';
 
 export const SUPABASE_NOT_CONFIGURED_ERROR = {
   code: 'SUPABASE_NOT_CONFIGURED',
@@ -456,4 +464,304 @@ export async function insertMarketPriceHistory(
     throw error;
   }
   return data as MarketPriceHistoryRow;
+}
+
+export interface MarketListingRow {
+  id: string;
+  owner_uid?: string | null;
+  seller_name?: string | null;
+  listing_type?: string | null;
+  crop?: string | null;
+  quantity_tons?: number | string | null;
+  quantity_label?: string | null;
+  price_per_ton?: string | null;
+  price_per_kg_syp?: number | string | null;
+  quality_grade?: string | null;
+  whatsapp_phone?: string | null;
+  image_data_url?: string | null;
+  is_featured?: boolean | null;
+  is_merchant_verified?: boolean | null;
+  is_admin_verified_deal?: boolean | null;
+  deal_code?: string | null;
+  deal_status?: string | null;
+  offer_status?: string | null;
+  status?: string | null;
+  is_approved?: boolean | null;
+  payment_method?: string | null;
+  delivery_option?: string | null;
+  governorate_id?: string | null;
+  region_name?: string | null;
+  harvest_window?: string | null;
+  notes_ar?: string | null;
+  notes_en?: string | null;
+  mission_id?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface CreateMarketListingInput {
+  ownerUid: string;
+  sellerName: string;
+  listingType: 'supply_harvest' | 'factory_demand';
+  crop: string;
+  quantityTons: number;
+  quantityLabel?: string;
+  pricePerTon: string;
+  pricePerKgSyp?: number;
+  qualityGrade?: 'grade_1' | 'grade_2';
+  whatsappPhone?: string;
+  imageDataUrl?: string;
+  isFeatured?: boolean;
+  isMerchantVerified?: boolean;
+  isAdminVerifiedDeal?: boolean;
+  dealCode?: string;
+  dealStatus?: DealTicketStatus;
+  offerStatus?: MarketOfferStatus;
+  isApproved: boolean;
+  paymentMethod?: string;
+  deliveryOption?: string;
+  governorateId: string;
+  regionName?: string;
+  harvestWindow?: string;
+  notesAr?: string;
+  notesEn?: string;
+  missionId?: string;
+}
+
+export interface UpdateMarketListingInput {
+  pricePerKgSyp?: number;
+  pricePerTon?: string;
+  quantityTons?: number;
+  quantityLabel?: string;
+  governorateId?: string;
+  offerStatus?: MarketOfferStatus;
+  dealStatus?: DealTicketStatus;
+  isApproved?: boolean;
+  isFeatured?: boolean;
+  isMerchantVerified?: boolean;
+  qualityGrade?: 'grade_1' | 'grade_2';
+  notesAr?: string;
+  notesEn?: string;
+}
+
+function normalizeOfferStatus(raw: string | null | undefined, dealStatusRaw?: string | null): MarketOfferStatus {
+  const s = (raw || '').trim().toLowerCase();
+  if (s === 'available' || s === 'negotiating' || s === 'closed') return s;
+  const ds = (dealStatusRaw || '').trim().toLowerCase();
+  if (ds === 'closed') return 'closed';
+  if (ds === 'in_progress' || ds === 'negotiating') return 'negotiating';
+  return 'available';
+}
+
+function offerStatusToDealStatus(offerStatus: MarketOfferStatus): DealTicketStatus {
+  if (offerStatus === 'closed') return 'closed';
+  if (offerStatus === 'negotiating') return 'in_progress';
+  return 'active';
+}
+
+export function mapMarketListingRowToRecord(row: MarketListingRow): MarketListingRecord {
+  const rawType = (row.listing_type || '').trim();
+  const listingType: 'supply_harvest' | 'factory_demand' =
+    rawType === 'factory_demand' ? 'factory_demand' : 'supply_harvest';
+  const rawStatus = (row.status || '').trim().toLowerCase();
+  const isApproved =
+    typeof row.is_approved === 'boolean'
+      ? row.is_approved
+      : rawStatus === 'approved' || rawStatus === 'available' || rawStatus === 'negotiating' || rawStatus === 'closed';
+  const offerStatus = normalizeOfferStatus(row.offer_status || row.status, row.deal_status);
+  const approvalStatus: 'pending' | 'approved' | 'rejected' =
+    rawStatus === 'rejected'
+      ? 'rejected'
+      : isApproved
+        ? 'approved'
+        : 'pending';
+  const quantityTonsNum = Number(row.quantity_tons);
+  const priceKgNum = Number(row.price_per_kg_syp);
+  const safeQualityGrade: 'grade_1' | 'grade_2' =
+    row.quality_grade === 'grade_2' ? 'grade_2' : 'grade_1';
+
+  return {
+    id: String(row.id),
+    ownerUid: String(row.owner_uid || ''),
+    sellerName: String(row.seller_name || ''),
+    listingType,
+    crop: String(row.crop || ''),
+    quantityTons: Number.isFinite(quantityTonsNum) && quantityTonsNum > 0 ? quantityTonsNum : 1,
+    quantityLabel: row.quantity_label ? String(row.quantity_label) : undefined,
+    pricePerTon: String(row.price_per_ton || ''),
+    pricePerKgSyp: Number.isFinite(priceKgNum) && priceKgNum > 0 ? priceKgNum : 0,
+    qualityGrade: safeQualityGrade,
+    whatsappPhone: row.whatsapp_phone ? String(row.whatsapp_phone) : '',
+    imageDataUrl: row.image_data_url ? String(row.image_data_url) : '',
+    isFeatured: Boolean(row.is_featured),
+    isMerchantVerified: Boolean(row.is_merchant_verified),
+    isAdminVerifiedDeal: Boolean(row.is_admin_verified_deal),
+    dealCode: row.deal_code ? String(row.deal_code) : undefined,
+    dealStatus: offerStatusToDealStatus(offerStatus),
+    offerStatus,
+    isApproved,
+    status: approvalStatus,
+    paymentMethod: row.payment_method ? String(row.payment_method) : undefined,
+    deliveryOption: row.delivery_option ? String(row.delivery_option) : undefined,
+    governorateId: String(row.governorate_id || 'damascus'),
+    regionName: row.region_name ? String(row.region_name) : '',
+    harvestWindow: String(row.harvest_window || ''),
+    notesAr: String(row.notes_ar || ''),
+    notesEn: String(row.notes_en || ''),
+    missionId: row.mission_id ? String(row.mission_id) : undefined,
+    createdAt: row.created_at || undefined,
+    updatedAt: row.updated_at || undefined,
+  };
+}
+
+export async function fetchMarketListings(options?: {
+  onlyApproved?: boolean;
+  ownerUid?: string;
+  limitCount?: number;
+}): Promise<MarketListingRecord[]> {
+  const client = requireSupabase();
+  let q = client
+    .from(MARKET_LISTINGS_TABLE)
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(options?.limitCount ?? 200);
+
+  if (options?.onlyApproved) {
+    q = q.eq('is_approved', true);
+  }
+  if (options?.ownerUid) {
+    q = q.eq('owner_uid', options.ownerUid);
+  }
+
+  const { data, error } = await q;
+  if (error) {
+    throw error;
+  }
+  return ((data as MarketListingRow[]) || []).map(mapMarketListingRowToRecord);
+}
+
+export async function createMarketListing(
+  input: CreateMarketListingInput
+): Promise<MarketListingRecord> {
+  const client = requireSupabase();
+  const safeOfferStatus: MarketOfferStatus = input.offerStatus || 'available';
+  const payload = {
+    owner_uid: input.ownerUid,
+    seller_name: input.sellerName.trim().slice(0, 120),
+    listing_type: input.listingType,
+    crop: input.crop.trim().slice(0, 120),
+    quantity_tons: Math.max(0.01, Number(input.quantityTons) || 1),
+    quantity_label: (input.quantityLabel || `${input.quantityTons} طن`).trim().slice(0, 80),
+    price_per_ton: input.pricePerTon.trim().slice(0, 80),
+    price_per_kg_syp: Math.max(0, Math.round(Number(input.pricePerKgSyp) || 0)),
+    quality_grade: input.qualityGrade || 'grade_1',
+    whatsapp_phone: (input.whatsappPhone || '').trim().slice(0, 40),
+    image_data_url: input.imageDataUrl || '',
+    is_featured: Boolean(input.isFeatured),
+    is_merchant_verified: Boolean(input.isMerchantVerified),
+    is_admin_verified_deal: Boolean(input.isAdminVerifiedDeal),
+    deal_code: input.dealCode || null,
+    deal_status: input.dealStatus || offerStatusToDealStatus(safeOfferStatus),
+    status: safeOfferStatus,
+    is_approved: Boolean(input.isApproved),
+    payment_method: (input.paymentMethod || '').trim().slice(0, 120),
+    delivery_option: (input.deliveryOption || '').trim().slice(0, 120),
+    governorate_id: input.governorateId.trim().slice(0, 40),
+    region_name: (input.regionName || '').trim().slice(0, 80),
+    harvest_window: (input.harvestWindow || '').trim().slice(0, 80),
+    notes_ar: (input.notesAr || '').trim().slice(0, 400),
+    notes_en: (input.notesEn || '').trim().slice(0, 400),
+    mission_id: input.missionId || null,
+    updated_at: new Date().toISOString(),
+  };
+
+  const { data, error } = await client
+    .from(MARKET_LISTINGS_TABLE)
+    .insert(payload)
+    .select('*')
+    .single();
+  if (error) {
+    throw error;
+  }
+  return mapMarketListingRowToRecord(data as MarketListingRow);
+}
+
+export async function updateMarketListing(
+  id: string,
+  input: UpdateMarketListingInput
+): Promise<MarketListingRecord> {
+  const client = requireSupabase();
+  const payload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+
+  if (input.pricePerKgSyp !== undefined) {
+    const safePrice = Math.max(0, Math.round(Number(input.pricePerKgSyp) || 0));
+    payload.price_per_kg_syp = safePrice;
+    if (input.pricePerTon === undefined && safePrice > 0) {
+      payload.price_per_ton = `${safePrice.toLocaleString('en-US')} ل.س/كغ`;
+    }
+  }
+  if (input.pricePerTon !== undefined) {
+    payload.price_per_ton = input.pricePerTon.trim().slice(0, 80);
+  }
+  if (input.quantityTons !== undefined) {
+    const safeQty = Math.max(0.01, Number(input.quantityTons) || 1);
+    payload.quantity_tons = safeQty;
+    if (input.quantityLabel === undefined) {
+      payload.quantity_label = `${safeQty} طن`;
+    }
+  }
+  if (input.quantityLabel !== undefined) {
+    payload.quantity_label = input.quantityLabel.trim().slice(0, 80);
+  }
+  if (input.governorateId !== undefined) {
+    payload.governorate_id = input.governorateId.trim().slice(0, 40);
+  }
+  if (input.offerStatus !== undefined) {
+    payload.status = input.offerStatus;
+    payload.deal_status = input.dealStatus || offerStatusToDealStatus(input.offerStatus);
+  } else if (input.dealStatus !== undefined) {
+    payload.deal_status = input.dealStatus;
+  }
+  if (input.isApproved !== undefined) {
+    payload.is_approved = Boolean(input.isApproved);
+  }
+  if (input.isFeatured !== undefined) {
+    payload.is_featured = Boolean(input.isFeatured);
+  }
+  if (input.isMerchantVerified !== undefined) {
+    payload.is_merchant_verified = Boolean(input.isMerchantVerified);
+  }
+  if (input.qualityGrade !== undefined) {
+    payload.quality_grade = input.qualityGrade;
+  }
+  if (input.notesAr !== undefined) {
+    payload.notes_ar = input.notesAr.trim().slice(0, 400);
+  }
+  if (input.notesEn !== undefined) {
+    payload.notes_en = input.notesEn.trim().slice(0, 400);
+  }
+
+  const { data, error } = await client
+    .from(MARKET_LISTINGS_TABLE)
+    .update(payload)
+    .eq('id', id)
+    .select('*')
+    .single();
+  if (error) {
+    throw error;
+  }
+  return mapMarketListingRowToRecord(data as MarketListingRow);
+}
+
+export async function deleteMarketListing(id: string): Promise<void> {
+  const client = requireSupabase();
+  const { error } = await client
+    .from(MARKET_LISTINGS_TABLE)
+    .delete()
+    .eq('id', id);
+  if (error) {
+    throw error;
+  }
 }

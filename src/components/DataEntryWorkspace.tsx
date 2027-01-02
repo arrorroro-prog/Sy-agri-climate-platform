@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { CheckCircle2, Clock, Loader2, PlusCircle, Send, Sprout, UserCheck } from 'lucide-react';
 import { Language, MarketListingRecord, SeasonalMissionRecord } from '../types';
 import { SYRIA_GOVERNORATES, getGovernorateById } from '../data/syriaData';
 import { EXCHANGE_CROPS, getExchangeCropMeta } from '../data/marketCrops';
-import { OperationType, auth, db, handleFirestoreError, sanitizeText } from '../firebase';
+import { auth, sanitizeText } from '../firebase';
+import { createMarketListing, extractSupabaseError } from '../supabaseClient';
 import { SeasonalMissionsPanel } from './SeasonalMissionsPanel';
 
 interface DataEntryWorkspaceProps {
@@ -70,7 +70,7 @@ export const DataEntryWorkspace: React.FC<DataEntryWorkspaceProps> = ({
 
     setSubmitting(true);
     try {
-      await addDoc(collection(db, 'marketListings'), {
+      await createMarketListing({
         ownerUid: currentUser.uid,
         sellerName: cleanName,
         listingType,
@@ -93,10 +93,8 @@ export const DataEntryWorkspace: React.FC<DataEntryWorkspaceProps> = ({
         isMerchantVerified: false,
         isFeatured: false,
         isAdminVerifiedDeal: false,
-        status: 'pending',
+        offerStatus: 'available',
         ...(missionId ? { missionId } : {}),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
       setSellerName('');
       setPricePerTon('');
@@ -104,12 +102,16 @@ export const DataEntryWorkspace: React.FC<DataEntryWorkspaceProps> = ({
       setMissionId('');
       setStatusMsg(
         isAr
-          ? 'تم إرسال العرض/الطلب بنجاح كمسودة معلّقة بانتظار المراجعة والاعتماد النهائي من الإدارة العليا.'
-          : 'Offer/request submitted as pending for Super Admin final approval.'
+          ? 'تم إرسال العرض/الطلب إلى Supabase كمسودة معلّقة بانتظار المراجعة والاعتماد النهائي من الإدارة العليا.'
+          : 'Offer/request submitted to Supabase as pending for Super Admin final approval.'
       );
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, 'marketListings');
-      setErrorMsg(isAr ? 'تعذر إرسال العرض حالياً.' : 'Failed to submit listing.');
+      const parsed = extractSupabaseError(error);
+      setErrorMsg(
+        isAr
+          ? `تعذر إرسال العرض حالياً (${parsed.code}): ${parsed.message}`
+          : `Failed to submit listing (${parsed.code}): ${parsed.message}`
+      );
     } finally {
       setSubmitting(false);
     }

@@ -204,6 +204,8 @@ export interface AdvisoryRecord {
   updatedAt?: unknown;
 }
 
+export type MarketOfferStatus = 'available' | 'negotiating' | 'closed';
+
 export interface MarketListingRecord {
   id: string;
   ownerUid: string;
@@ -218,6 +220,7 @@ export interface MarketListingRecord {
   notesEn: string;
   isApproved: boolean;
   status?: 'pending' | 'approved' | 'rejected';
+  offerStatus?: MarketOfferStatus;
   qualityGrade?: 'grade_1' | 'grade_2';
   pricePerKgSyp?: number;
   whatsappPhone?: string;
